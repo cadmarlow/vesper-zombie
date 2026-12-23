@@ -46,6 +46,11 @@ export class InteractionSystem {
     if (this.run.session?.rescue?.nearby()) return;
     const i = this.nearInteraction();
     if (!i) return;
+    if (this.run.world.definition?.mission) {
+      this.run.mapGameplay.interact(i);
+      this.commands.updateHUD();
+      return;
+    }
     if (PERKS[i.kind] && this.run.meleeTimer > 0) return;
     const actor = {
       id: this.run.session?.id ?? null,
@@ -132,10 +137,7 @@ export class InteractionSystem {
       case "door":
         this.emit("toast", {
           title: "Nouvelle zone ouverte",
-          text:
-            this.run.map === "abyss"
-              ? `${i.name} · Cherchez les machines et les archives du secteur.`
-              : "Le générateur et les machines d’atouts sont accessibles.",
+          text: "Le générateur et les machines d’atouts sont accessibles.",
         });
         break;
       case "box":
@@ -277,9 +279,9 @@ export class InteractionSystem {
   nearInteraction() {
     if (!this.run.world || !this.run.player) return null;
     let near = null,
-      distance = 3.1;
+      distance = this.run.world.definition?.mission ? 1.94 : 3.1;
     for (const i of this.run.world.interactions) {
-      if (i.kind === "door" && i.open) continue;
+      if (i.used || (i.kind === "door" && i.open)) continue;
       const d = interactionDistance(i, this.run.player.position);
       if (d < distance) {
         near = i;

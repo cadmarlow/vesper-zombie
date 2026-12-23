@@ -7,6 +7,7 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 await page.goto(process.env.VESPER_URL || "http://localhost:5180");
+await page.click("[data-mode=abbey]");
 await page.click("#play-button");
 await page.waitForFunction(() => window.__vesper?.state === "playing");
 await page.evaluate(() => {

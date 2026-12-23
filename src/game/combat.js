@@ -93,7 +93,10 @@ export class CombatSystem {
       );
     this.view.gun = this.view.gunCache.get(key);
     this.view.gun.userData.flash.visible = false;
-    setSurfaceQuality(this.view.gun, this.run.settings.quality);
+    setSurfaceQuality(
+      this.view.gun,
+      this.view.surfaceQuality ?? this.run.settings.quality,
+    );
     this.view.gun.scale.setScalar(this.run.touch ? 0.68 : 0.78);
     this.view.gun.position.set(
       this.run.touch ? 0.18 : 0.24,
@@ -692,7 +695,8 @@ export class CombatSystem {
           type: enemy.type,
         });
       } else points = this.creditKill(base, head, enemy.type);
-      if (Math.random() < 0.17) this.commands.drop(enemy.model.position);
+      if (!this.run.world?.definition?.mission && Math.random() < 0.17)
+        this.commands.drop(enemy.model.position);
       if (ENEMIES[enemy.type].boss) {
         this.commands.drop(enemy.model.position, "ammo");
         this.commands.drop(
@@ -781,7 +785,8 @@ export class CombatSystem {
     this.run.player.kills++;
     if (head) this.run.player.headshots++;
     this.run.player.points += points;
-    this.emit("score", { points, head, type });
+    if (!this.run.world?.definition?.mission)
+      this.emit("score", { points, head, type });
     return points;
   }
   projectBlood(position, direction, headKill) {
@@ -862,8 +867,9 @@ export class CombatSystem {
     this.view.camera.getWorldDirection(dir);
     dir.y = 0;
     dir.normalize();
-    let target = null,
-      dist = 2.35;
+    const grappler = this.run.mapGameplay?.grappler;
+    let target = grappler && !grappler.dead ? grappler : null,
+      dist = target ? 0 : this.run.world?.definition?.mission ? 1.52 : 2.35;
     for (const e of this.run.enemies) {
       if (e.dead) continue;
       vec.copy(e.model.position).sub(this.run.player.position);

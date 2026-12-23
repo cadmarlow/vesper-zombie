@@ -1,4 +1,5 @@
 import * as T from "three";
+import { ImprovedNoise } from "three/addons/math/ImprovedNoise.js";
 import { BloodEffects } from "./blood-effects.js";
 
 const UP = new T.Vector3(0, 1, 0);
@@ -33,7 +34,7 @@ function markTexture() {
 
 // Fixed GPU allocations: automatic fire recycles slots instead of creating meshes.
 export class CombatEffects {
-  constructor(scene, mobile, camera) {
+  constructor(scene, mobile, camera, useSprites = false) {
     this.root = new T.Group();
     this.root.name = "combat-effects";
     scene.add(this.root);
@@ -127,6 +128,37 @@ export class CombatEffects {
       v: new T.Vector3(),
     }));
     this.smokeCursor = 0;
+    // WebGPU point primitives have a fixed footprint. Pool billboards for
+    // this backend so each plume can grow while it disperses.
+    if (useSprites) {
+      const size = 128,
+        noise = new ImprovedNoise();
+      const data = new Uint8Array(size * size * 4);
+      for (let i = 0; i < size * size; i++) {
+        const x = (2 * ((i % size) + 0.5)) / size - 1,
+          y = (2 * (Math.floor(i / size) + 0.5)) / size - 1;
+        const swirl =
+          noise.noise(x * 2.7, y * 2.7, 0.34) * 0.65 +
+          noise.noise(x * 6, y * 6, 0.78) * 0.24 +
+          noise.noise(x * 14, y * 14, 2) * 0.11;
+        const density =
+          (1 - T.MathUtils.smoothstep(Math.hypot(x, y), 0.01, 0.98)) *
+          T.MathUtils.clamp(0.49 + 0.93 * swirl, 0, 1);
+        data.set([115, 121, 114, Math.round(255 * density)], i * 4);
+      }
+      const map = new T.DataTexture(data, size, size);
+      map.magFilter = map.minFilter = T.LinearFilter;
+      map.needsUpdate = true;
+      for (const slot of this.smokeSlots) {
+        const sprite = new T.Sprite(
+          new T.SpriteMaterial({ map, transparent: true, depthWrite: false }),
+        );
+        sprite.visible = false;
+        slot.sprite = sprite;
+        this.root.add(sprite);
+      }
+      return;
+    }
     const geometry = new T.BufferGeometry();
     geometry.setAttribute(
       "position",
@@ -285,14 +317,23 @@ export class CombatEffects {
       if (t.life <= 0) t.mesh.visible = false;
       else t.mesh.material.opacity = 0.65 * (t.life / t.max);
     }
-    const pos = this.smoke.geometry.attributes.position,
-      age = this.smoke.geometry.attributes.age;
+    const pos = this.smoke?.geometry.attributes.position,
+      age = this.smoke?.geometry.attributes.age;
     let smoking = false;
     for (let i = 0; i < this.smokeSlots.length; i++) {
       const s = this.smokeSlots[i];
-      if (s.life <= 0 && age.getX(i) === 0) continue;
+      if (s.life <= 0 && !s.sprite?.visible && !age?.getX(i)) continue;
       s.life = Math.max(0, s.life - dt);
       s.p.addScaledVector(s.v, dt);
+      if (s.sprite) {
+        const f = s.life / s.max;
+        s.sprite.visible = f > 0;
+        s.sprite.position.copy(s.p);
+        s.sprite.scale.setScalar(0.52 * (1 - f));
+        s.sprite.material.rotation = i * 2.4 + f * 0.92;
+        s.sprite.material.opacity = Math.sin(Math.PI * f) * 0.11;
+        continue;
+      }
       pos.setXYZ(i, s.p.x, s.p.y, s.p.z);
       age.setX(i, s.life / s.max);
       smoking = true;
@@ -304,7 +345,7 @@ export class CombatEffects {
     this.root.traverse((o) => {
       // Instance buffers are released only through the mesh's own dispose event.
       if (o.isInstancedMesh) o.dispose();
-      o.geometry?.dispose();
+      if (!o.isSprite) o.geometry?.dispose();
       if (o.material) {
         o.material.map?.dispose();
         o.material.dispose();

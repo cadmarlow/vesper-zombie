@@ -4,13 +4,14 @@ import {
   MAX_PLAYERS,
   MAX_MESSAGE_BYTES,
   canRelay,
-  contentId,
 } from "./protocol.js";
-// Vesper relay server. Rooms of up to four players identified by a short
+// Nécrose relay server. Rooms of up to four players identified by a short
 // code. The server never simulates the game: the host runs it and every
 // message is forwarded, so a single small Node process serves many rooms.
 import http from "node:http";
 import { WebSocketServer } from "ws";
+
+const validDifficulty = (id) => ["story", "normal", "nightmare"].includes(id);
 
 export function createRelay({
   port = 8787,
@@ -153,7 +154,7 @@ export function createRelay({
             run: 0,
             ready: new Set(),
             map: "abbey",
-            difficulty: "normal",
+            difficulty: validDifficulty(m.difficulty) ? m.difficulty : "normal",
           };
           rooms.set(created.code, created);
           player.room = created;
@@ -182,9 +183,8 @@ export function createRelay({
           break;
         case "settings":
           if (room && room.host === player.id) {
-            if (contentId(m.map)) room.map = m.map;
-            if (["story", "normal", "nightmare"].includes(m.difficulty))
-              room.difficulty = m.difficulty;
+            if (m.map && m.map !== room.map) break;
+            if (validDifficulty(m.difficulty)) room.difficulty = m.difficulty;
             broadcast(room, roomInfo(room));
           }
           break;
@@ -281,7 +281,7 @@ if (
 ) {
   const relay = createRelay({ port: Number(process.env.PORT || 8787) });
   relay.ready.then((address) =>
-    console.log("Vesper relay listening on " + address.port),
+    console.log("Nécrose relay listening on " + address.port),
   );
   for (const signal of ["SIGINT", "SIGTERM"])
     process.on(signal, () => {

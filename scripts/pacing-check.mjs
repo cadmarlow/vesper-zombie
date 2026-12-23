@@ -36,7 +36,7 @@ try {
       isMobile: mobile,
     });
     page.on("pageerror", (error) => report.errors.push(error.message));
-    await openGameAudit(page);
+    await openGameAudit(page, "abbey");
     await page.click("#play-button");
     await page.waitForFunction(
       () => window.__vesper?.state === "playing",

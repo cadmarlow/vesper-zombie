@@ -30,7 +30,7 @@ try {
     page.on("console", (e) => {
       if (e.type() === "error") report.errors.push(e.text());
     });
-    await openGameAudit(page);
+    await openGameAudit(page, "abbey");
     await page.click("#play-button");
     await page.waitForFunction(
       () => window.__vesper?.state === "playing",
@@ -41,15 +41,7 @@ try {
       content:
         "#announcement,#toast-container,#wave-status{visibility:hidden!important}",
     });
-    for (const map of process.argv.includes("--profile")
-      ? ["abbey"]
-      : ["abbey", "station", "abyss"]) {
-      if (map !== "abbey")
-        await page.evaluate(
-          async ({ map, mobile }) =>
-            window.__vesper.start(map, "normal", mobile),
-          { map, mobile },
-        );
+    for (const map of ["abbey"]) {
       await page.evaluate(() => {
         const g = window.__vesper;
         g.phaseTimer = 1e6;
@@ -57,7 +49,7 @@ try {
         g.world.doors.forEach((d) => g.world.openDoor(d));
         g.updateNavigation(true);
         g.world.setPower();
-        g.player.position.set(0, 1.7, g.map === "abyss" ? 32 : 18);
+        g.player.position.set(0, 1.7, 18);
         g.yaw = -0.18;
         g.pitch = 0.07;
         g.weapons[0].id = "spectre";
@@ -93,7 +85,6 @@ try {
             excluded && sprites.every(([o, visible]) => o.visible === visible),
           probeBound: g.scene.environment === g.mapEnvironment.texture,
           batchedGate:
-            g.map === "abyss" ||
             g.world.doors[0].bars.children.filter((o) => o.isMesh).length <= 3,
           sunShadowOnce: !g.renderer.shadowMap.autoUpdate,
         };

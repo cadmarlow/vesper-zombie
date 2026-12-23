@@ -55,6 +55,7 @@ try {
       ? []
       : [
           "menu-check",
+          "ward-check",
           "updates-check",
           "smoke",
           "input-check",

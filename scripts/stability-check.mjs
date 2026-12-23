@@ -38,7 +38,7 @@ try {
         JSON.stringify({ quality: "medium", frameRate: 60 }),
       );
     });
-    await openGameAudit(p);
+    await openGameAudit(p, "abbey");
     return p;
   };
   host = await open(false);
@@ -56,7 +56,6 @@ try {
     () =>
       document.querySelectorAll(".lobby-players li:not(.empty)").length === 2,
   );
-  await host.selectOption("#coop-map", "abyss");
   await host.click("#coop-start");
   for (const p of [host, peer])
     await p.waitForFunction(() => window.__vesper?.state === "playing", null, {
@@ -68,19 +67,19 @@ try {
         const g = window.__vesper;
         g.phaseTimer = 9000;
         g.player.invulnerable = 1e9;
-        g.player.position.set(index ? 1 : 0, 1.7, 34);
+        g.player.position.set(index ? 1 : 0, 1.7, 18);
         g.time = 600;
       }, index),
     ),
   );
   await host.waitForTimeout(350);
   check(
-    "Desktop and touch peer share the Abyss run",
+    "Desktop and touch peer share the Abbey run",
     await peer.evaluate(
       () =>
         window.__vesper.touch &&
         window.__vesper.session.peer &&
-        window.__vesper.map === "abyss",
+        window.__vesper.map === "abbey",
     ),
   );
   check(

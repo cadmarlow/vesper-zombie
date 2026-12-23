@@ -32,7 +32,7 @@ try {
   });
   page = await context.newPage();
   page.on("pageerror", (e) => report.errors.push(e.message));
-  await openGameAudit(page);
+  await openGameAudit(page, "abbey");
   await page.locator("#play-button").tap();
   check(
     "Portrait explains landscape before starting any wave",
@@ -56,7 +56,7 @@ try {
       })),
     });
   }
-  for (const map of ["abbey", "station", "abyss"]) {
+  for (const map of ["abbey"]) {
     if (map !== "abbey")
       await page.evaluate(async (map) => {
         await window.__vesper.start(map, "normal", true);
@@ -265,7 +265,7 @@ try {
       await page.evaluate(() => window.__vesper.state === "playing"),
     );
   }
-  for (const map of ["abbey", "station"]) {
+  for (const map of ["abbey"]) {
     await page.evaluate(async (map) => {
       const g = window.__vesper;
       await g.start(map, "normal", true);
@@ -455,8 +455,8 @@ try {
     const options = { ...devices[profile] };
     page = await browser.newPage(options);
     page.on("pageerror", (e) => report.errors.push(e.message));
-    await openGameAudit(page);
-    await page.locator('[data-map="abyss"]').tap();
+    await openGameAudit(page, "abbey");
+
     await page.locator("#play-button").tap();
     check(
       `${profile}: rotation screen on WebKit`,

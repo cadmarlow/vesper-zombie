@@ -61,7 +61,7 @@ try {
           console.error(message);
         }
       });
-      await openGameAudit(page);
+      await openGameAudit(page, "abbey");
       await page.click("#play-button");
       await page.waitForFunction(
         () => window.__vesper?.state === "playing",
@@ -98,7 +98,7 @@ try {
           g.state = "paused";
           g.phaseTimer = 1e6;
           g.player.invulnerable = 1e6;
-          g.player.position.set(0, 1.7, g.map === "abyss" ? 32 : 20);
+          g.player.position.set(0, 1.7, 20);
           g.camera.position.copy(g.player.position);
           g.world.doors.forEach((d) => g.world.openDoor(d));
           g.world.setPower();
@@ -362,7 +362,7 @@ try {
         }),
       );
       if (!process.argv.includes("--quick")) {
-        for (const map of ["station", "abyss"]) {
+        for (const map of ["abbey"]) {
           stage = `loading and headshot ${map}`;
           const result = await page.evaluate(
             async ({ map, mobile }) => {
@@ -482,7 +482,7 @@ try {
             maxParticles: g.combatEffects.blood.particles.length,
           };
         });
-        report.performance.push({ profile, map: "abyss", ...performance });
+        report.performance.push({ profile, map: "abbey", ...performance });
         check(
           `${profile}: blood stress stays within its particle pool`,
           performance.enemies === 28 &&

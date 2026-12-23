@@ -1,5 +1,5 @@
 import * as T from "three";
-import { box, cylinder, mesh, mat, label } from "./assets.js";
+import { box, cylinder, mesh, mat } from "./assets.js";
 import { rng } from "./logic.js";
 
 const noiseGLSL = `
@@ -51,8 +51,7 @@ function instances(parent, geometry, material, transforms) {
 
 export function enrichWorld(world) {
   const { root, static: stage, materials: m } = world;
-  const abbey = world.theme === "abbey",
-    r = rng(abbey ? 20261 : 20262);
+  const r = rng(20261);
   const effects = new T.Group();
   effects.name = "atmosphere";
   root.add(effects);
@@ -96,7 +95,7 @@ export function enrichWorld(world) {
     ...contacts,
   ]);
   const wet = new T.MeshStandardMaterial({
-    color: abbey ? 0x243332 : 0x35545b,
+    color: 0x243332,
     roughness: 0.16,
     metalness: 0.08,
     map: decalTexture("water"),
@@ -126,7 +125,7 @@ export function enrichWorld(world) {
   debris.computeBoundingSphere();
   dressing.add(debris);
 
-  const paper = mat(abbey ? 0x9f9581 : 0xa9b0a5, 0.98, 0);
+  const paper = mat(0x9f9581, 0.98, 0);
   for (let i = 0; i < 38; i++) {
     const p = box(
       stage,
@@ -141,7 +140,7 @@ export function enrichWorld(world) {
     p.rotation.y = r() * 6;
   }
 
-  if (abbey) {
+  {
     // Worn mouldings, broken roof ribs, buttress caps and uneven wall crowns.
     for (const x of [-22.35, 22.35]) {
       for (const y of [0.25, 3.85]) box(stage, m.trim, x, y, 0, 0.17, 0.18, 57);
@@ -226,60 +225,6 @@ export function enrichWorld(world) {
         stage,
       );
     }
-  } else {
-    // Industrial pipe collars, cable trays, vents, frost and readable local signage.
-    for (const side of [-1, 1]) {
-      const x = side * 22;
-      for (const y of [1.1, 3.35]) {
-        const pipe = cylinder(stage, m.rust, x, y, 0, 0.1, 55, 0.1, 12);
-        pipe.rotation.x = Math.PI / 2;
-        for (let z = -26; z < 27; z += 3) {
-          const cuff = cylinder(stage, m.metal, x, y, z, 0.145, 0.13, 0.145);
-          cuff.rotation.x = Math.PI / 2;
-          box(stage, m.dark, x + side * 0.11, y, z, 0.25, 0.42, 0.075);
-        }
-      }
-      for (let z = -23; z < 26; z += 8) {
-        box(stage, m.dark, x - side * 0.15, 2.7, z, 0.12, 1.4, 2.1);
-        for (let j = 0; j < 8; j++)
-          box(
-            stage,
-            m.metal,
-            x - side * 0.23,
-            2.15 + j * 0.15,
-            z,
-            0.13,
-            0.07,
-            1.85,
-          );
-      }
-      for (let z = -25; z < 26; z += 2.4) {
-        const ice = mesh(
-          new T.SphereGeometry(1, 10, 6),
-          m.snow,
-          stage,
-          side * (20.8 + r()),
-          0.04,
-          z,
-        );
-        ice.scale.set(0.6 + r() * 0.7, 0.09 + r() * 0.14, 0.7 + r());
-      }
-    }
-    const sign = label("SECTEUR 04  /  CONFINEMENT", "#c1b48b", 3.7, 0.48);
-    sign.position.set(8, 3, -27.05);
-    root.add(sign);
-    for (const z of [-18, -3, 13]) {
-      const points = [
-        new T.Vector3(-21, 6.9, z),
-        new T.Vector3(-14, 5.9, z + 0.5),
-        new T.Vector3(-7, 6.8, z),
-      ];
-      mesh(
-        new T.TubeGeometry(new T.CatmullRomCurve3(points), 18, 0.035, 5, false),
-        m.black,
-        stage,
-      );
-    }
   }
 
   const mistMat = new T.ShaderMaterial({
@@ -288,7 +233,7 @@ export function enrichWorld(world) {
     side: T.DoubleSide,
     uniforms: {
       time: { value: 0 },
-      tint: { value: new T.Color(abbey ? 0x82928b : 0x83a9b5) },
+      tint: { value: new T.Color(0x82928b) },
     },
     vertexShader: `varying vec2 vUv;varying float vDistance;void main(){vUv=uv;vec4 w=modelMatrix*vec4(position,1.);vDistance=distance(cameraPosition,w.xyz);gl_Position=projectionMatrix*viewMatrix*w;}`,
     fragmentShader: `${noiseGLSL} uniform float time;uniform vec3 tint;varying vec2 vUv;varying float vDistance;void main(){float n=fbm(vec2(vUv.x*6.-time*.035,vUv.y*3.+time*.012));float edge=sin(vUv.x*3.14159)*pow(sin(vUv.y*3.14159),2.);float a=smoothstep(.32,.76,n)*edge*.2*smoothstep(1.,5.,vDistance);gl_FragColor=vec4(tint,a);}`,
@@ -306,7 +251,7 @@ export function enrichWorld(world) {
     blending: T.AdditiveBlending,
     uniforms: {
       time: { value: 0 },
-      tint: { value: new T.Color(abbey ? 0x7d9ca5 : 0x518e99) },
+      tint: { value: new T.Color(0x7d9ca5) },
     },
     vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `${noiseGLSL}uniform float time;uniform vec3 tint;varying vec2 vUv;void main(){float width=.05+(1.-vUv.y)*.44;float a=(1.-smoothstep(width*.35,width,abs(vUv.x-.5)))*sin(vUv.y*3.14159);a*=.065*(.65+fbm(vec2(vUv.x*9.,vUv.y*3.-time*.02))*.35);gl_FragColor=vec4(tint,a);}`,
@@ -329,7 +274,7 @@ export function enrichWorld(world) {
     side: T.DoubleSide,
     uniforms: {
       time: { value: 0 },
-      tint: { value: new T.Color(abbey ? 0x24343d : 0x263f50) },
+      tint: { value: new T.Color(0x24343d) },
     },
     vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `${noiseGLSL}uniform float time;uniform vec3 tint;varying vec2 vUv;void main(){float n=fbm(vUv*8.+vec2(time*.001,0.));float a=smoothstep(.4,.72,n)*.55;gl_FragColor=vec4(tint*(.65+n*.6),a);}`,

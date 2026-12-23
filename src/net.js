@@ -94,8 +94,8 @@ export class Net {
     if (this.socket?.readyState === 1)
       this.socket.send(JSON.stringify(message));
   }
-  create(name) {
-    this.send({ t: "create", name, version: PROTOCOL_VERSION });
+  create(name, difficulty = "normal") {
+    this.send({ t: "create", name, difficulty, version: PROTOCOL_VERSION });
   }
   join(code, name) {
     this.send({ t: "join", code, name, version: PROTOCOL_VERSION });

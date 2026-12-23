@@ -105,7 +105,7 @@ if (
   server.on("listening", () => {
     const url = `http://localhost:${port}`;
     console.log(
-      `\nVESPER — Les derniers vivants\n${url}\n\nGardez cette fenêtre ouverte pendant la partie. Ctrl+C pour arrêter.\n`,
+      `\nNÉCROSE\n${url}\n\nGardez cette fenêtre ouverte pendant la partie. Ctrl+C pour arrêter.\n`,
     );
     if (process.argv.includes("--open")) {
       const command =

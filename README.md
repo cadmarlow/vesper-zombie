@@ -1,6 +1,29 @@
-# VESPER — Les derniers vivants
+# NÉCROSE
 
-FPS de survie par vagues, jouable dans le navigateur sur ordinateur et mobile, en solo ou en coopération à quatre. Quatre cartes : l’Abbaye des Cendres, le Complexe Boréal, les Jardins Abyssaux et LACUNA — La Dernière Crue.
+FPS de survie jouable dans le navigateur sur ordinateur et mobile. La version 6.2 propose deux modes indépendants. Choisissez un mode, puis sa difficulté. Chaque mode garde son dernier réglage tant que la page reste ouverte. Le bouton **Changer de mode** ou la touche **Échap** ramène à la sélection.
+
+| Mode | Carte | Joueurs | Objectif |
+| --- | --- | --- | --- |
+| Survival | Pavillon 13 | Solo | Rétablir le courant, récupérer le badge et sortir de l’hôpital. |
+| Par vagues | L’Abbaye des Cendres | Solo ou coop à 2–4 | Survivre aux hordes et demander l’extraction à partir de la vague 10. |
+
+Les sauvegardes locales des versions précédentes restent lisibles. Seuls les records des deux cartes jouables sont affichés dans les archives.
+
+## Pavillon 13
+
+Choisissez **Survival**, réglez la difficulté puis cliquez sur **Jouer solo**. Suivez les panneaux vers les deux disjoncteurs, rétablissez le courant puis cherchez le badge dans la chambre froide. Le premier circuit déclenche le confinement des ailes. Repassez par l’accueil pour atteindre l’autre aile. Au retour, attendez le voyant vert et actionnez la sortie.
+
+- Un infecté au repos peut réagir à votre lampe, à un sprint ou à un coup de feu. Avancez accroupi, lampe éteinte, pour rester discret. Un casque aide à repérer les pas derrière une porte.
+- Décalez-vous dès que le coureur se ramasse. En cas de saisie, frappez vite au couteau avec **V**, le clic du stick droit ou la touche tactile du couteau.
+- La santé ne se régénère pas. Les armoires murales à usage unique donnent 50 PV ou 12 cartouches.
+- Le niveau de difficulté change les réserves de départ, la pression de la horde et la durée de l’alarme. Comptez 12 secondes en Éclaireur, 18 en Survivant et 24 en Cauchemar.
+- Les secousses de caméra se désactivent dans les paramètres. Le pavillon contient des éclairages intermittents et des sons soudains.
+
+### Rendu de Pavillon 13
+
+La mission utilise Three.js avec WebGPU lorsque le navigateur et la machine le permettent. Le mode actif est visible dans le menu de pause. WebGPU nécessite un contexte sécurisé (HTTPS ou localhost). Sur un téléphone connecté en HTTP par le réseau local, le jeu utilise généralement WebGL 2. Les modes par vagues conservent leur rendu WebGL 2.
+
+Sur ordinateur, la qualité élevée active les reflets dans les flaques et l’occlusion de contact. La résolution adaptative peut les réduire sous forte charge. Pour comparer le rendu de secours, ouvrez le jeu avec `?renderer=webgl`. Pour exiger WebGPU pendant le test du pavillon, lancez `VESPER_REQUIRE_WEBGPU=1 npm run test:ward` avec le serveur de développement actif.
 
 ## Jouer en local
 
@@ -20,7 +43,7 @@ Pour jouer entre amis, ouvrir un second terminal :
 npm run relay
 ```
 
-Le relais écoute sur le port 8787. Ouvrir **Jouer entre amis**, créer un salon et partager son code. L’hôte choisit carte et difficulté. Tous les participants doivent avoir terminé leur chargement pour que la partie démarre. Si l’hôte quitte, les autres reviennent au menu ; le salon permet de relancer une partie.
+Le relais écoute sur le port 8787. Choisir **Par vagues**, puis **Coop 2–4**, créer un salon et partager son code. L’hôte peut ajuster la difficulté avant le départ. Tous les participants doivent avoir terminé leur chargement pour que la partie démarre. Si l’hôte quitte, les autres reviennent au menu ; le salon permet de relancer une partie.
 
 `npm run dev` sert les sources avec rechargement automatique sur `http://localhost:5180` et écoute aussi sur le réseau local. Le port de développement est fixé à 5180 pour éviter de tomber sur un autre jeu lancé sur le port 5173 ; si 5180 est occupé, Vite signale l’erreur. Le serveur `npm start` écoute uniquement sur cet ordinateur. Pour un essai sur téléphone en Wi-Fi, utiliser l’adresse réseau affichée par Vite et laisser également tourner le relais. WebGL 2 et l’accélération graphique sont nécessaires ; sur mobile, jouer en paysage.
 
@@ -46,11 +69,11 @@ Les réglages et records sont enregistrés dans le navigateur. Chaque joueur a s
 
 ## Version 5.4 — Ateliers et Rituels
 
-Le générateur, le ravitailleur et la Transfiguration possèdent désormais leurs propres modèles détaillés : cadrans, bobines, cartouches, leviers et pièces mobiles, avec une signalétique intégrée aux machines sur les quatre cartes.
+Le générateur, le ravitailleur et la Transfiguration possèdent désormais leurs propres modèles détaillés : cadrans, bobines, cartouches, leviers et pièces mobiles, avec une signalétique intégrée aux machines à l’Abbaye.
 
 Acheter un atout déclenche un rituel de 2,75 secondes : arme abaissée, bouteille saisie, capsule ouverte, gorgées puis reprise de l’arme. Les quatre toniques ont leur étiquette. L’effet arrive à la première gorgée ; une interruption avant celle-ci rembourse les essences. Le joueur peut se déplacer et courir pendant la consommation. La pause suspend l’animation et les effets.
 
-Le **Reliquaire — Projet IX** est un coffre creux en bois patiné et métal, avec couvercle voûté, doubles verrous et chambre d’induction. Son tirage de 4,8 secondes passe de l’éveil au défilement puis au ralentissement final. Lumière, particules et accord sonore suivent la rareté du résultat. Une fiche contextuelle indique les statistiques, l’arme remplacée et les 18 secondes disponibles ; le sceau au sol se vide et l’arme redescend à l’approche de l’expiration. Prix : 950 essences. Le tirage et la récupération restent décidés par l’hôte en coopération. Vérification dédiée : `npm run test:reliquary` (quatre cartes, bureau et mobile, captures dans `artifacts/reliquary/`).
+Le **Reliquaire — Projet IX** est un coffre creux en bois patiné et métal, avec couvercle voûté, doubles verrous et chambre d’induction. Son tirage de 4,8 secondes passe de l’éveil au défilement puis au ralentissement final. Lumière, particules et accord sonore suivent la rareté du résultat. Une fiche contextuelle indique les statistiques, l’arme remplacée et les 18 secondes disponibles ; le sceau au sol se vide et l’arme redescend à l’approche de l’expiration. Prix : 950 essences. Le tirage et la récupération restent décidés par l’hôte en coopération. Vérification dédiée : `npm run test:reliquary` (Abbaye, bureau et mobile, captures dans `artifacts/reliquary/`).
 
 Les quatre bonus au sol sont des objets 3D : trousse médicale, caisse de cartouches, médaillons ×2 et crâne dans son reliquaire. Chaque distributeur d’atout possède sa carrosserie, son emblème, ses instruments et ses plaques de prix. Les vitrines et témoins suivent le courant. Les modèles disposent de versions allégées sur mobile et sont également utilisés en coopération.
 
@@ -73,9 +96,11 @@ npm run verify
 npm run verify:full
 ```
 
-`verify` vérifie formatage, imports et dépendances, tests unitaires/réseau, build de production, menu, combat, assauts et intentions des zombies, tactile Chrome/WebKit, coopération, relances et 260 vagues simulées. `verify:full` ajoute les suites de sensations, livraison, parcours navigateur, mémoire graphique, zombies et locomotion, Néréide, rendu et sang. Les mesures GPU s’exécutent successivement. Ces commandes ferment leurs propres serveurs et n’utilisent pas une partie déjà ouverte.
+`verify` vérifie formatage, imports et dépendances, tests unitaires/réseau, build de production, menu, combat, assauts et intentions des zombies, tactile Chrome/WebKit, coopération, relances et 60 vagues simulées. `verify:full` ajoute les suites de sensations, livraison, parcours navigateur, mémoire graphique, zombies et locomotion, rendu et sang. Les mesures GPU s’exécutent successivement. Ces commandes ferment leurs propres serveurs et n’utilisent pas une partie déjà ouverte.
 
 Commandes rapides : `npm test`, `npm run lint`, `npm run format`. Les scripts `test:*` permettent de cibler un audit sur un serveur déjà lancé ; définir `VESPER_URL` vers le build et, au besoin, `VESPER_RELAY` vers un relais de test. `CHROME_PATH` permet de choisir Chrome. Sur Linux, installer aussi les bibliothèques système avec `npx playwright install --with-deps chromium webkit`.
+
+`npm run verify -- ward-check` compile le jeu et teste la mission sur un serveur temporaire. Les captures du couloir, de l’attaque, de l’alarme et de la vue tactile sont dans `artifacts/ward/`.
 
 `npm run test:input` vérifie la molette et le changement d’arme dans une vraie partie Chrome sur le dernier build de `dist/`, avec un serveur temporaire si `VESPER_URL` n’est pas défini. Il couvre les petites impulsions, le défilement horizontal, l’inertie, les gestes précis et les crans en lignes/pages, en marchant et en courant. Il couvre aussi les sticks, les gâchettes et les boutons d’une manette simulée, avec une reprise sans capture de la souris.
 
@@ -83,13 +108,13 @@ Commandes rapides : `npm test`, `npm run lint`, `npm run format`. Les scripts `t
 
 La CI utilise `npm run verify -- menu-check waves-check` : formatage, architecture, tests unitaires et réseau, build, menus et vagues simulées. Les essais de commandes en temps réel, de coopération dans le navigateur et de rendu nécessitent une machine graphique ; exécuter `npm run verify` sur cette machine avant une livraison. Les rapports et captures sont produits dans `artifacts/`, exclu de Git. Les résultats et limites des vérifications sont consignés dans [VERIFICATION.md](VERIFICATION.md).
 
-`npm run profile:thermal -- mon-essai` mesure le build dans son propre navigateur : trois cartes avec et sans horde, pause, 30/60 images/s et fin de partie. Il produit les temps CPU, appels de rendu et compteurs graphiques bruts dans `artifacts/thermal-mon-essai/`. Ne pas lancer d'autre audit graphique en même temps. Les compteurs ne mesurent ni la température ni les watts. `npm run test:thermal` vérifie la mise au repos et l'identité du rendu.
+`npm run profile:thermal -- mon-essai` mesure le build dans son propre navigateur : Abbaye avec et sans horde, pause, 30/60 images/s et fin de partie. Il produit les temps CPU, appels de rendu et compteurs graphiques bruts dans `artifacts/thermal-mon-essai/`. Ne pas lancer d'autre audit graphique en même temps. Les compteurs ne mesurent ni la température ni les watts. `npm run test:thermal` vérifie la mise au repos et l'identité du rendu.
 
 `npm run test:relay-load` lance séparément un essai local borné de 1 000 clients synthétiques dans 250 salons. Il vérifie la livraison des messages et mesure la latence du relais, sans tester une infrastructure distante. Pour relancer quelques suites avec leurs serveurs isolés : `npm run verify -- coop-check foundation-check`.
 
 ## Mise en ligne
 
-La version du jeu vient de `package.json` et apparaît dans le menu, la pause et les paramètres, y compris sur mobile. Un clic sur la version ouvre le **journal des versions**. Ses notes sont dans `src/content/changelog.js` : à chaque livraison, augmenter la version et ajouter son entrée en tête de liste (un test vérifie la correspondance). `version.json` est généré automatiquement avec l'identifiant de la publication, le titre et les points forts de la version. Un jeu déjà ouvert peut ainsi annoncer les nouveautés avant de recharger. Après une mise à jour, un joueur qui connaissait une version précédente voit une fois la carte « Nouveau » au menu. Ce numéro est distinct de la version du protocole réseau.
+La version du jeu vient de `package.json` et apparaît dans le menu, la pause et les paramètres, y compris sur mobile. Un clic sur la version ouvre le **journal des versions**. Ses notes sont dans `src/content/changelog.js` : à chaque livraison, augmenter la version et ajouter son entrée en tête de liste (un test vérifie la correspondance). `version.json` est généré automatiquement avec l'identifiant de la publication, le titre et les points forts de la version. Un jeu déjà ouvert peut ainsi annoncer les nouveautés avant de recharger. Pour les joueurs qui reviennent, la mention « Nouveau » reste à côté du numéro de version jusqu’à la consultation du journal. Ce numéro est distinct de la version du protocole réseau.
 
 Une app déjà ouverte vérifie les nouvelles publications à son retour au premier plan, au menu et avant une nouvelle partie ou connexion coopérative. La mise à jour recharge la page avec une adresse renouvelée et conserve les sauvegardes/réglages locaux. Une partie en cours n'est pas rechargée. Les paramètres permettent également de vérifier manuellement. HTML, manifeste et métadonnées de version ne sont pas conservés en cache ; les ressources du jeu gardent leur cache normal.
 
@@ -99,13 +124,7 @@ Le client est un site statique : `npm ci`, `npm run build`, publier `dist/`. La 
 
 La coopération nécessite un relais WebSocket distinct. `railway.json` et `nixpacks.toml` lancent `node server/index.js`, avec le port fourni par `PORT`. Le dossier `server/` peut également être déployé seul. La route HTTP `/` donne l’état du relais. Définir **`VITE_RELAY_URL=wss://adresse-du-relais` avant le build du client**. Sans cette variable, la coopération distante n’est pas configurée ; le solo reste disponible.
 
-Client et relais doivent utiliser la même version de protocole, actuellement **4**. La version 3.2.0 synchronise les gestes et contacts des zombies avec leur présentation chez les invités ; publier le client et le relais ensemble. La version 4.0.0 conserve le protocole 4 : les nouveaux champs (rampants, zombie à l’origine d’un coup) sont facultatifs et ignorés par les anciens clients. Publier le client suffit ; republier le relais ajoute seulement leur validation. Une ancienne page ouverte doit être rechargée après cette mise à jour. Le relais garde ses salons en mémoire : un redémarrage les ferme. Il héberge la communication ; la simulation reste sur le navigateur de l’hôte. Les essais locaux ne mesurent pas la capacité d’une infrastructure déployée ni les performances d’un téléphone physique.
-
-## LACUNA — 5.1.0
-
-La quatrième destination est une ville thermale alpine en quarantaine, de nuit, dominée par un barrage. Trois vannes déclenchent des purges locales ; le Carillon des Absents attire la horde vers le quai. Après avoir utilisé les trois vannes, la Grande Décrue enchaîne les trois quartiers et récompense chaque joueur une seule fois. Les fortes purges rétractent la passerelle centrale ; deux ponts permanents permettent toujours de traverser. Le parcours et les commandes de vérification sont dans [docs/lacuna/PLAYTEST.md](docs/lacuna/PLAYTEST.md).
-
-La coopération conserve le protocole 4. L’état hydraulique est un champ facultatif des snapshots, transmis tel quel par le relais existant. La mise à jour du relais ajoute sa validation ; elle n’est pas requise pour jouer à LACUNA avec le nouveau client. Tous les participants doivent charger la version 5.1.0 pour choisir cette destination.
+Pour la version 6.2, publier le client et le relais ensemble. Le relais limite les salons à l’Abbaye et reprend la difficulté choisie par l’hôte. Client et relais utilisent le protocole **4**. Le relais garde ses salons en mémoire : un redémarrage les ferme. Il héberge la communication ; la simulation reste sur le navigateur de l’hôte. Les essais locaux ne mesurent pas la capacité d’une infrastructure déployée ni les performances d’un téléphone physique.
 
 ## L’armurerie — 5.0.0
 

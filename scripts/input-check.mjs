@@ -75,7 +75,7 @@ const advance = async (seconds) => {
 };
 const shots = () => page.evaluate(() => window.__vesper.player.shots);
 try {
-  await openGameAudit(page);
+  await openGameAudit(page, "abbey");
   await page.click("#fullscreen-button");
   await page.waitForFunction(
     () => document.fullscreenElement === document.documentElement,

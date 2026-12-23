@@ -31,10 +31,10 @@ test("failed surface channels are retried on the next load", async (t) => {
     calls++;
     throw new Error("offline");
   });
-  await prepareSurfaces(false, "station");
+  await prepareSurfaces(false, "ward");
   const initial = calls;
-  assert.equal(initial, 24);
-  await prepareSurfaces(false, "station");
+  assert.equal(initial, 8 * 3 + 1); // Eight PBR sets plus the infected face.
+  await prepareSurfaces(false, "ward");
   assert.equal(calls, initial * 2);
 });
 test("switching a teammate weapon releases the old model instead of orphaning it", (t) => {

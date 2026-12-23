@@ -35,7 +35,7 @@ try {
     page.on("console", (e) => {
       if (e.type() === "error") report.errors.push(e.text());
     });
-    await openGameAudit(page);
+    await openGameAudit(page, "abbey");
     await page.click("#play-button");
     await page.waitForFunction(
       () => window.__vesper?.state === "playing",
@@ -186,7 +186,7 @@ try {
       });
     }
     // Actual wave-one lighting and player camera, with every enemy type nearby.
-    for (const map of ["abbey", "station"]) {
+    for (const map of ["abbey"]) {
       await page.evaluate(
         async ({ map, mobile }) => {
           const g = window.__vesper;
@@ -346,11 +346,11 @@ try {
     ["Silhouettes · ordinateur", "desktop", "body"],
     ["Visages · mobile émulé", "mobile", "face"],
     ["Combat · Abbaye des Cendres", "desktop-abbey", "combat"],
-    ["Combat · Complexe Boréal · mobile émulé", "mobile-station", "combat"],
+    ["Combat · Abbaye des Cendres · mobile émulé", "mobile-abbey", "combat"],
   ];
   fs.writeFileSync(
     `${out}/gallery.html`,
-    `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VESPER 2.1 · Les cinq zombies</title><style>body{background:#11171a;color:#dbe1dc;font:16px/1.5 system-ui;margin:32px auto;max-width:1600px;padding:0 20px}h1{font-weight:600}p{color:#a9b3b2}section{margin:44px 0}h2{font-size:20px}div{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}figure{margin:0;background:#1b2428}img{display:block;width:100%;height:auto}figcaption{padding:12px}a{color:inherit}small{color:#a9b3b2}</style><h1>VESPER 2.1 · Les cinq zombies</h1><p>Captures des modèles réellement rendus dans le build local. Les portraits utilisent un éclairage de contrôle ; les captures de combat utilisent les cartes et la caméra du joueur. Mobile émulé sur Mac.</p>${sections
+    `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NÉCROSE · Les cinq zombies</title><style>body{background:#11171a;color:#dbe1dc;font:16px/1.5 system-ui;margin:32px auto;max-width:1600px;padding:0 20px}h1{font-weight:600}p{color:#a9b3b2}section{margin:44px 0}h2{font-size:20px}div{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}figure{margin:0;background:#1b2428}img{display:block;width:100%;height:auto}figcaption{padding:12px}a{color:inherit}small{color:#a9b3b2}</style><h1>NÉCROSE · Les cinq zombies</h1><p>Captures des modèles réellement rendus dans le build local. Les portraits utilisent un éclairage de contrôle ; les captures de combat utilisent les cartes et la caméra du joueur. Mobile émulé sur Mac.</p>${sections
       .map(
         ([title, prefix, suffix]) =>
           `<section><h2>${title}</h2><div>${Object.entries(names)

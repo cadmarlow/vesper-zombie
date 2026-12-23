@@ -46,19 +46,11 @@ for (const touch of [false, true]) {
       }
     });
     await openGameAudit(page);
-    await page.locator("#whats-new").waitFor({ state: "visible" });
+    await page.locator("#version-news").waitFor({ state: "visible" });
     check(
-      "a returning player sees what is new once",
-      (await page.locator("#whats-new").innerText())
-        .toLowerCase()
-        .includes(current.title.toLowerCase()),
-    );
-    await page.click("#whats-new-close");
-    check(
-      "dismissing the card records the version as seen",
-      (await page.evaluate(() =>
-        localStorage.getItem("vesper-seen-version"),
-      )) === current.version,
+      "Returning players can start either mode with the version badge visible",
+      (await page.locator("[data-mode=ward]").isVisible()) &&
+        (await page.locator("[data-mode=abbey]").isVisible()),
     );
     await page.evaluate(() =>
       localStorage.setItem("update-proof", "saved-settings"),
@@ -71,7 +63,7 @@ for (const touch of [false, true]) {
         ]
       : [{ width: 1280, height: 720 }]) {
       await page.setViewportSize(size);
-      const version = page.locator(".menu-footer .app-version");
+      const version = page.locator(".start-footer .app-version");
       await version.scrollIntoViewIfNeeded();
       check(
         `version visible at ${size.width}×${size.height}`,
@@ -89,6 +81,13 @@ for (const touch of [false, true]) {
     await page.locator("#version-button").click();
     await page.waitForSelector("#panel:not(.hidden) .release-lead");
     check(
+      "Only opening the journal marks the version as seen",
+      (await page.locator("#version-news").isHidden()) &&
+        (await page.evaluate(() =>
+          localStorage.getItem("vesper-seen-version"),
+        )) === current.version,
+    );
+    check(
       "the version opens the release journal at the current release",
       (await page.locator(".release-lead .release-version").innerText()) ===
         `v${current.version}`,
@@ -98,6 +97,7 @@ for (const touch of [false, true]) {
       (await page.locator(".release").count()) > 1,
     );
     await page.click("#close-panel");
+    await page.click("[data-mode=abbey]");
     if (touch) await page.locator("#play-button").tap();
     else await page.click("#play-button");
     await page.waitForFunction(() => window.__vesper?.state === "playing");
@@ -174,7 +174,7 @@ for (const touch of [false, true]) {
       ),
     );
     // A deploy between opening the menu and pressing Play is also caught.
-    await page.waitForSelector("#play-button");
+    await page.click("[data-mode=abbey]");
     available = { version: "3.2.1", build: "test-before-launch" };
     await page.click("#play-button");
     await page.waitForURL(/updated=test-before-launch/);

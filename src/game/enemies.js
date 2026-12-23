@@ -140,10 +140,15 @@ export class EnemySystem {
       type,
       this.run.touch || this.run.settings.quality === "low" ? "lite" : "full",
       id,
+      this.run.mapGameplay?.cast?.(type, id),
     );
-    setSurfaceQuality(model, this.run.settings.quality);
+    setSurfaceQuality(
+      model,
+      this.view.surfaceQuality ?? this.run.settings.quality,
+    );
     model.position.copy(pos);
     model.position.y = model.userData.horde ? -EMERGE_DEPTH : -1.9;
+    if (this.run.world.definition?.mission) model.position.y = 0;
     const gait = hordeGait(type, id, this.run.wave);
     model.rotation.y = Math.atan2(
       this.run.player.position.x - pos.x,
@@ -195,7 +200,10 @@ export class EnemySystem {
   }
   updateEnemies(dt) {
     if (this.run.session?.peer) return this.run.session.updateRemoteEnemies(dt);
-    const cleanup = isWaveCleanup(this.run);
+    const mission = this.run.world.definition?.mission
+      ? this.run.mapGameplay
+      : null;
+    const cleanup = !mission && isWaveCleanup(this.run);
     this.run.playerYaw = this.input?.yaw || 0;
     prepareEnemyIntentions(this.run, cleanup);
     for (const e of this.run.enemies) {
@@ -239,9 +247,17 @@ export class EnemySystem {
         e.nextDetailCheck = this.run.time + 0.4;
         this.applyDetail(e, dLocal);
       }
+      if (e.prone && mission) {
+        const phase = mission.wakeProgress(e);
+        animateZombie(e.model, this.run.time, 0, false, 0, {
+          dt,
+          patient: phase,
+        });
+        continue;
+      }
       // Keep a standing target stable, with a small bias toward shared pressure.
       let focus = enemyFocus(this.run, e);
-      focus = this.run.mapGameplay?.enemyFocus(e, focus) || focus;
+      focus = this.run.mapGameplay?.enemyFocus?.(e, focus) || focus;
       const prey = focus ? focus.position : this.run.player.position;
       const preyLocal = !focus || focus.local;
       const d = focus
@@ -263,15 +279,9 @@ export class EnemySystem {
           : large
             ? this.run.largeNavigation
             : this.run.navigation;
-      const tacticalGoal = enemyTacticalGoal(
-        this.run,
-        e,
-        focus,
-        navigation,
-        d,
-        blocked,
-        cleanup,
-      );
+      const tacticalGoal =
+        !mission &&
+        enemyTacticalGoal(this.run, e, focus, navigation, d, blocked, cleanup);
       presentEnemyIntent(e, this.run.time);
       target =
         tacticalGoal ||
@@ -315,9 +325,11 @@ export class EnemySystem {
       if (length > 0) delta.divideScalar(length);
       const falling = this.run.time < (e.crawlFall || 0);
       const speed =
+        (mission?.pace(e, d, blocked) ?? 1) *
         (e.crawler
           ? crawlSpeed(e, this.run.wave, this.run.time)
-          : enemySpeed(e, this.run.wave)) * (e.stagger > 0 ? 0.2 : 1);
+          : enemySpeed(e, this.run.wave)) *
+        (e.stagger > 0 ? 0.2 : 1);
       const beforeX = e.model.position.x,
         beforeZ = e.model.position.z;
       // Arm's length from the prey: bodies stop there and spread around it
@@ -353,12 +365,17 @@ export class EnemySystem {
       if (leapAction) {
         const duration = enemyActionDuration("melee", e.type);
         const phase = (this.run.time - leapAction.startTime) / duration;
-        const gap = d - LEAP.reach;
+        const destination = leapAction.destination || prey;
+        const gap =
+          Math.hypot(
+            destination.x - e.model.position.x,
+            destination.z - e.model.position.z,
+          ) - (mission?.leapReach ?? LEAP.reach);
         if (phase > LEAP.from && phase < LEAP.to && gap > 0) {
           const left = Math.max(dt, (LEAP.to - phase) * duration);
           const step = Math.min(gap, (gap * dt) / left);
-          const ax = prey.x - e.model.position.x,
-            az = prey.z - e.model.position.z,
+          const ax = destination.x - e.model.position.x,
+            az = destination.z - e.model.position.z,
             al = Math.hypot(ax, az) || 1;
           moveSlide(
             e.model.position,
@@ -399,7 +416,10 @@ export class EnemySystem {
       const gx = e.model.position.x - prey.x,
         gz = e.model.position.z - prey.z,
         gap = Math.hypot(gx, gz),
-        minimum = stop - 0.12;
+        minimum =
+          mission && (leapAction || mission.grappler === e)
+            ? mission.leapReach
+            : stop - 0.12;
       if (!blocked && gap < minimum && gap > 1e-4)
         moveSlide(
           e.model.position,
@@ -460,12 +480,17 @@ export class EnemySystem {
         !blocked &&
         !e.crawler &&
         facingPrey &&
-        d >= LEAP.near &&
-        d <= LEAP.far &&
-        hordeCanLeap(e.type, this.run.wave) &&
-        hordeRandom(e.id, 900 + (e.action?.sequence || 0)) < LEAP.chance;
+        (mission
+          ? mission.canPounce(e, d)
+          : d >= LEAP.near &&
+            d <= LEAP.far &&
+            hordeCanLeap(e.type, this.run.wave) &&
+            hordeRandom(e.id, 900 + (e.action?.sequence || 0)) < LEAP.chance);
       const contact = updateEnemyAction(e, this.run.time, {
-        melee: !focus?.bait && (inMeleeRange || leapReady),
+        melee:
+          !focus?.bait &&
+          mission?.grappler !== e &&
+          (inMeleeRange || leapReady),
         leap: !focus?.bait && leapReady,
         spit:
           arrivalReady &&
@@ -476,6 +501,8 @@ export class EnemySystem {
           d < 17 &&
           !blocked,
       });
+      if (mission && e.action?.leap && !e.action.destination)
+        mission.commit(e, prey);
       const motion = enemyActionPresentation(
         e.action,
         this.run.time,
@@ -483,6 +510,8 @@ export class EnemySystem {
         e.id,
         (e.motion ||= {}),
       );
+      motion.ward = !!mission;
+      motion.gripping = mission?.grappler === e;
       motion.dt = dt;
       motion.velocityX = e.velocityX;
       motion.velocityZ = e.velocityZ;
@@ -528,7 +557,8 @@ export class EnemySystem {
           const damage = Math.round(
             ENEMIES[e.type].damage * (e.crawler ? 0.7 : 1),
           );
-          if (preyLocal) this.commands.hurt(damage, e.model.position);
+          if (mission) mission.strike(e, damage, reach);
+          else if (preyLocal) this.commands.hurt(damage, e.model.position);
           else
             this.run.session.send(focus.id, {
               k: "damage",

@@ -1,6 +1,18 @@
-# VESPER — Vérification
+# NÉCROSE — Vérification
 
 Les rapports et captures mentionnés dans l’historique sont des fichiers de travail locaux, exclus de Git. Les scripts conservés dans `scripts/` permettent de générer de nouveaux rapports dans `artifacts/`.
+
+## Version 6.2.0 — NÉCROSE
+
+Pour rejouer les contrôles du menu et des deux modes, lancer `npm run verify -- menu-check updates-check ward-check coop-check smoke waves-check foundation-check`.
+
+- 153 tests unitaires et réseau réussis, contrôle des imports, du formatage et compilation de production.
+- 391 tailles de fenêtre testées sur trois écrans sous Chromium (1 173 combinaisons). Les contrôles couvrent l’accueil, les réglages de chaque mode, le retour par Échap, la conservation de chaque difficulté pendant la session, les anciens records et les six illustrations de l’Arsenal. Le journal des versions a été vérifié sous Chrome et WebKit tactile.
+- Pavillon 13 testé avec WebGPU et en repli WebGL 2, de l’entrée à l’extraction puis au retour dans l’Abbaye.
+- 42 contrôles d’intégration réussis. Sur les six parcours de l’Abbaye, les 60 vagues simulées se terminent sans apparition invalide. Les achats d’atouts et le Reliquaire restent disponibles.
+- Relais local testé entre deux et quatre navigateurs, avec difficulté du salon, changement d’orientation, relance et déconnexion. Les changements de difficulté de l’hôte sont visibles chez les invités. Leur préférence solo est conservée à la sortie du salon.
+
+Les contrôles tactiles utilisent des navigateurs émulés sur ordinateur.
 
 ## Version 5.4.0 — Ateliers et Rituels
 

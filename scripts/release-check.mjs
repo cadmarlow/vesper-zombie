@@ -48,15 +48,20 @@ try {
     await page.setViewportSize({ width, height });
     await page.goto(BUILD_URL);
     const layout = await page.evaluate(() => {
-      const ids = [".hero-copy", "#play-button", ".deployment", ".menu-footer"];
+      const ids = [
+        ".mode-card[data-map=ward]",
+        "[data-mode=abbey]",
+        ".mode-card[data-map=abbey]",
+        ".start-footer",
+      ];
       const b = Object.fromEntries(
         ids.map((id) => {
           const r = document.querySelector(id).getBoundingClientRect();
           return [id, { x: r.x, y: r.y, right: r.right, bottom: r.bottom }];
         }),
       );
-      const a = b[".hero-copy"],
-        d = b[".deployment"];
+      const a = b[".mode-card[data-map=ward]"],
+        d = b[".mode-card[data-map=abbey]"];
       return {
         overflow: document.documentElement.scrollWidth > innerWidth,
         overlap:
@@ -76,6 +81,7 @@ try {
     "Production build has no debug API",
     await page.evaluate(() => window.__vesper === undefined),
   );
+  await page.click("[data-mode=abbey]");
   await page.click("#play-button");
   await page.waitForSelector("#hud:not(.hidden)");
   await page.waitForTimeout(600);
@@ -100,7 +106,7 @@ try {
   check("Production pause works", await page.locator("#pause").isVisible());
   check("All production assets are local", external.length === 0);
   process.env.VESPER_URL ||= BUILD_URL;
-  await openGameAudit(page);
+  await openGameAudit(page, "abbey");
   await page.click("#play-button");
   await page.waitForFunction(() => window.__vesper?.state === "playing");
   await page.evaluate(() => {

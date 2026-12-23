@@ -77,7 +77,7 @@ function inscription() {
   c.textAlign = "center";
   c.fillStyle = "#cbb895";
   c.font = "500 26px Georgia";
-  c.fillText("VESPER  /  DIVISION DES PHÉNOMÈNES", 512, 64);
+  c.fillText("NÉCROSE  /  DIVISION DES PHÉNOMÈNES", 512, 64);
   c.font = "bold 74px Georgia";
   c.fillText("LE RELIQUAIRE", 512, 149);
   c.font = "24px monospace";

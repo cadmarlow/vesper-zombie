@@ -231,7 +231,9 @@ export class PlayerSystem {
       !this.run.meleeTimer;
     p.sprinting = sprint;
     const speed =
-      (p.crouched ? 1.8 : sprint ? 7.15 : 3.65) * (aiming ? 0.62 : 1);
+      (this.run.mapGameplay?.movementScale?.() ?? 1) *
+      (p.crouched ? 1.8 : sprint ? 7.15 : 3.65) *
+      (aiming ? 0.62 : 1);
     p.crouchAmount = T.MathUtils.damp(
       p.crouchAmount,
       p.crouched ? 1 : 0,
@@ -278,6 +280,7 @@ export class PlayerSystem {
     }
     if (
       !this.run.downed &&
+      !this.run.world?.definition?.mission &&
       this.run.time - p.lastHurt > 5 &&
       p.health < p.maxHealth
     )

@@ -1,8 +1,7 @@
 import { RELEASES } from "../content/changelog.js";
 import { escapeHtml, icon } from "./dom.js";
 
-// Release notes: the journal panel, the one-time "what's new" card after an
-// update, and the version the player has already seen.
+// Keep the existing storage key so the badge appears once per update.
 const SEEN_KEY = "vesper-seen-version";
 const MONTHS = [
   "janvier",
@@ -34,7 +33,7 @@ export const currentRelease = () => RELEASES[0];
 
 /**
  * What the player has not seen yet. A fresh install has nothing to catch up
- * on: only players who played an earlier version get the card.
+ * on: only players who played an earlier version get the new-version badge.
  */
 export function unseenRelease(version) {
   const seen = read(SEEN_KEY);
@@ -53,23 +52,13 @@ export function markSeen(version) {
   } catch {}
 }
 
-/** The card shown once on the menu after an update. */
-export function whatsNewCard(release) {
-  return `<div class="whats-new-art" style="background-image:url(${release.art})"></div><div class="whats-new-copy"><span class="eyebrow">${icon("bolt")} NOUVEAU · VERSION ${release.version}</span><h3>${escapeHtml(release.title)}</h3><p>${escapeHtml(release.tagline)}</p><ul>${release.highlights
-    .slice(0, 3)
-    .map((h) => `<li>${escapeHtml(h)}</li>`)
-    .join(
-      "",
-    )}</ul><div class="whats-new-actions"><button class="primary-button" id="whats-new-open">VOIR LES NOUVEAUTÉS ${icon("arrow")}</button><button class="text-button" id="whats-new-close">PLUS TARD</button></div></div>`;
-}
-
 /** Update status block: where the player follows what is coming. */
 function followBlock(version, status) {
   const latest = status.latest;
   const line = status.checking
     ? "Recherche d’une nouvelle version…"
     : latest
-      ? `<b>Vesper ${escapeHtml(latest.version)}${latest.title ? ` · ${escapeHtml(latest.title)}` : ""}</b> est disponible.`
+      ? `<b>Nécrose ${escapeHtml(latest.version)}${latest.title ? ` · ${escapeHtml(latest.title)}` : ""}</b> est disponible.`
       : status.error
         ? "Vérification impossible pour le moment. Réessayez avec une connexion."
         : "Vous jouez à la dernière version.";
@@ -98,7 +87,7 @@ function releaseCard(release, index, version) {
 }
 
 export function changelogPanel(version, status) {
-  return `<div class="eyebrow">JOURNAL DES VERSIONS</div><h2>Ce qui a changé.</h2><p class="panel-description">Chaque nuit, Vesper grandit. Voici tout ce qui a changé, version après version.</p>${followBlock(version, status)}<div class="release-list">${RELEASES.map(
+  return `<div class="eyebrow">JOURNAL DES VERSIONS</div><h2>Ce qui a changé.</h2><p class="panel-description">Retrouvez les dernières mises à jour de NÉCROSE.</p>${followBlock(version, status)}<div class="release-list">${RELEASES.map(
     (r, i) => releaseCard(r, i, version),
   ).join("")}</div>`;
 }

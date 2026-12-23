@@ -83,26 +83,21 @@ export class World {
     return m;
   }
   environment() {
-    const s = this.scene,
-      abbey = this.theme === "abbey";
-    s.background = new T.Color(abbey ? 0x101b24 : 0x102330);
-    s.fog = new T.FogExp2(abbey ? 0x151e21 : 0x142730, 0.012);
+    const s = this.scene;
+    s.background = new T.Color(0x101b24);
+    s.fog = new T.FogExp2(0x151e21, 0.012);
     this.lighting = {
-      ambient: abbey ? 0.88 : 0.92,
+      ambient: 0.88,
       powerAmbient: 0.2,
       fill: 0.24,
       powerFill: 0.35,
-      poweredBrightness: abbey ? 0.56 : 0.54,
+      poweredBrightness: 0.56,
     };
-    const hemi = new T.HemisphereLight(
-      abbey ? 0xadc7de : 0x9ddef0,
-      abbey ? 0x454238 : 0x344c58,
-      1.05,
-    );
+    const hemi = new T.HemisphereLight(0xadc7de, 0x454238, 1.05);
     this.root.add(hemi);
     this.hemi = hemi;
     this.root.add(new T.AmbientLight(0x9faeac, 0.08));
-    const sun = new T.DirectionalLight(abbey ? 0xc4d7e4 : 0xb4d7e6, 2.8);
+    const sun = new T.DirectionalLight(0xc4d7e4, 2.8);
     sun.position.set(-19, 28, 8);
     sun.castShadow = true;
     sun.shadow.mapSize.setScalar(this.quality === "high" ? 2048 : 1024);
@@ -118,13 +113,13 @@ export class World {
     sun.shadow.bias = -0.0002;
     this.root.add(sun);
     this.sun = sun;
-    const fill = new T.DirectionalLight(abbey ? 0xc36d43 : 0x4dcccd, 0.55);
+    const fill = new T.DirectionalLight(0xc36d43, 0.55);
     fill.position.set(15, 8, 18);
     this.root.add(fill);
     this.fill = fill;
     this.fill.intensity = 0.2;
     this.scene.environmentIntensity = 0.27;
-    if (abbey) {
+    {
       const eclipse = new T.Group();
       eclipse.position.set(7, 31, -63);
       this.root.add(eclipse);
@@ -156,24 +151,6 @@ export class World {
         );
         cor.position.z = -0.05;
       }
-    } else {
-      const geo = new T.PlaneGeometry(160, 26, 64, 8);
-      const aurora = new T.Mesh(
-        geo,
-        new T.ShaderMaterial({
-          transparent: true,
-          depthWrite: false,
-          side: T.DoubleSide,
-          uniforms: { time: { value: 0 } },
-          vertexShader:
-            "varying vec2 vUv; uniform float time; void main(){vUv=uv;vec3 p=position;p.z+=sin(p.x*.08+time*.1)*6.;p.y+=sin(p.x*.06)*8.;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}",
-          fragmentShader:
-            "varying vec2 vUv; uniform float time; void main(){float a=sin(vUv.x*45.+sin(vUv.x*16.+time*.1)*3.)*.3+.5;a*=pow(sin(vUv.y*3.14159),2.)*.22;gl_FragColor=vec4(mix(vec3(.13,.25,.7),vec3(.15,.9,.7),vUv.y),a);}",
-        }),
-      );
-      aurora.position.set(0, 38, -75);
-      this.root.add(aurora);
-      this.aurora = aurora;
     }
     const stars = new T.BufferGeometry(),
       p = [];
@@ -334,8 +311,7 @@ export class World {
     g.add(bars);
     for (let x = -10; x <= 10; x += 0.5) {
       box(bars, m.black, x, 2.5, 0, 0.085, 5, 0.12);
-      if (this.theme === "abbey")
-        mesh(new T.ConeGeometry(0.14, 0.42, 4), m.gold, bars, x, 5.2, 0);
+      mesh(new T.ConeGeometry(0.14, 0.42, 4), m.gold, bars, x, 5.2, 0);
     }
     for (let y of [0.4, 2, 4]) box(bars, m.rust, 0, y, 0, 21, 0.1, 0.18);
     for (let s of [-1, 1]) {
@@ -484,15 +460,14 @@ export class World {
     }
   }
   dressing() {
-    const m = this.materials,
-      abbey = this.theme === "abbey";
+    const m = this.materials;
     const canvas = document.createElement("canvas");
     canvas.width = 256;
     canvas.height = 512;
     const ctx = canvas.getContext("2d");
-    ctx.fillStyle = abbey ? "#452b2a" : "#29464a";
+    ctx.fillStyle = "#452b2a";
     ctx.fillRect(0, 0, 256, 512);
-    ctx.strokeStyle = abbey ? "#bb9470" : "#a1c5ba";
+    ctx.strokeStyle = "#bb9470";
     ctx.lineWidth = 3;
     ctx.strokeRect(17, 15, 222, 472);
     ctx.lineWidth = 2;
@@ -517,9 +492,9 @@ export class World {
     ctx.font = "20px serif";
     ctx.textAlign = "center";
     ctx.fillStyle = "#a99779";
-    ctx.fillText(abbey ? "MEMENTO MORI" : "BOREAL / VII", 128, 345);
+    ctx.fillText("MEMENTO MORI", 128, 345);
     ctx.font = "12px serif";
-    ctx.fillText(abbey ? "LUX IN TENEBRIS" : "PROTOCOL VESPER", 128, 378);
+    ctx.fillText("LUX IN TENEBRIS", 128, 378);
     for (let i = 0; i < 2800; i++) {
       ctx.fillStyle = `rgba(0,0,0,${this.random() * 0.25})`;
       ctx.fillRect(
@@ -566,17 +541,7 @@ export class World {
       for (let j = 0; j < 3; j++) {
         const xx = (j % 2) * 0.75 - 0.35,
           zz = Math.floor(j / 2) * 0.7;
-        const barrel = cylinder(
-          g,
-          abbey ? m.rust : m.metal,
-          xx,
-          0.55,
-          zz,
-          0.3,
-          1.1,
-          0.3,
-          14,
-        );
+        const barrel = cylinder(g, m.rust, xx, 0.55, zz, 0.3, 1.1, 0.3, 14);
         for (let h of [0.12, 0.4, 0.95]) {
           const hoop = mesh(
             new T.TorusGeometry(0.31, 0.025, 6, 18),
@@ -592,7 +557,7 @@ export class World {
       }
       this.obstacle(x + 0.1, z + 0.3, 1.5, 1.5, 1.1);
     }
-    if (abbey) {
+    {
       const ritual = new T.Group();
       ritual.position.set(0, 0.025, -12);
       ritual.rotation.x = -Math.PI / 2;
@@ -626,15 +591,14 @@ export class World {
     }
     const geo = new T.BufferGeometry();
     geo.setAttribute("position", new T.BufferAttribute(positions, 3));
-    const snow = this.theme === "station";
     const particleTex = glowSprite().material.map;
     this.particles = new T.Points(
       geo,
       new T.PointsMaterial({
-        color: snow ? 0xc5e8ee : 0xf5ac70,
-        size: snow ? 0.07 : 0.04,
+        color: 0xf5ac70,
+        size: 0.04,
         transparent: true,
-        opacity: snow ? 0.6 : 0.5,
+        opacity: 0.5,
         map: particleTex,
         depthWrite: false,
         blending: T.AdditiveBlending,
@@ -694,7 +658,7 @@ export class World {
         buckets.set(key, { material: o.material, geos: [] });
       const part = geo.index ? geo.toNonIndexed() : geo;
       buckets.get(key).geos.push(part);
-      if (castShadow) {
+      if (castShadow && !this.definition.mission) {
         if (!shadowBuckets.has(o.material)) shadowBuckets.set(o.material, []);
         shadowBuckets.get(o.material).push(part);
       }
@@ -714,7 +678,7 @@ export class World {
       const merged = mergeGeometries(geos, false);
       if (merged) {
         const m = new T.Mesh(merged, material);
-        m.castShadow = false;
+        m.castShadow = !!this.definition.mission;
         m.receiveShadow = true;
         this.root.add(m);
       }
@@ -778,7 +742,7 @@ export class World {
     groups.forEach(merge);
   }
   electricalNetwork() {
-    const color = this.theme === "abbey" ? 0xffcf88 : 0x69ecf2;
+    const color = 0xffcf88;
     this.materials.cyan.emissiveIntensity = 0.035;
     this.coreHalo.material.opacity = 0.045;
     for (const [index, z] of [-20, -7, 7, 20].entries()) {
@@ -823,12 +787,11 @@ export class World {
   update(dt, time) {
     this.time = time;
     this.detail.update(dt, time);
+    if (this.definition.mission) return;
     if (this.power) this.powerTime += dt;
     this.powerLevel = this.power ? Math.min(1, this.powerTime / 3.2) : 0;
     // Soften powered highlights while keeping ambient visibility on each map.
-    const poweredBrightness =
-      this.lighting?.poweredBrightness ??
-      (this.theme === "abbey" ? 0.86 : 0.84);
+    const poweredBrightness = this.lighting?.poweredBrightness ?? 0.86;
     const glowLevel = this.powerLevel * poweredBrightness;
     for (const c of this.circuits) {
       const ramp = this.power
@@ -911,10 +874,9 @@ export class World {
               dt * (i % 2 ? 1 : -1) * (0.015 + this.powerLevel * 0.35);
         });
     }
-    if (this.aurora) this.aurora.material.uniforms.time.value = time;
     const p = this.particles.geometry.attributes.position;
     for (let i = 0; i < p.count; i++) {
-      p.array[i * 3 + 1] += dt * (this.theme === "station" ? -1.1 : 0.3);
+      p.array[i * 3 + 1] += dt * 0.3;
       p.array[i * 3] += Math.sin(time * 0.5 + i) * dt * 0.14;
       if (p.array[i * 3 + 1] > 22) p.array[i * 3 + 1] = 0;
       if (p.array[i * 3 + 1] < 0) p.array[i * 3 + 1] = 22;
@@ -942,9 +904,10 @@ export class World {
     if (power?.lever) power.lever.rotation.x = 0.6;
     return true;
   }
-  setQuality(quality, mobile = false) {
+  setQuality(quality, mobile = false, surfaceQuality = quality) {
     this.quality = quality;
-    setSurfaceQuality(this.root, quality);
+    setSurfaceQuality(this.root, surfaceQuality);
+    if (this.definition.mission) return this.detail.setQuality(quality, mobile);
     const shadowSize =
       quality === "high" && !mobile ? 2048 : quality === "low" ? 512 : 1024;
     if (this.sun.shadow.mapSize.x !== shadowSize) {

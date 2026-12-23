@@ -9,12 +9,15 @@ import * as T from "three";
 // All instances share one program; only uniform values differ.
 
 export const WOUNDS = 8;
-const VERSION = "vesper-horde-surface-2";
+const VERSION = "vesper-horde-surface-3";
 
 export function hordeUniforms() {
   return {
     hordeTint: { value: new T.Color(1, 1, 1) },
     hordeBlood: { value: 0 },
+    wardSkin: { value: 0 },
+    wardFace: { value: null },
+    wardEyes: { value: new T.Vector4() },
     hordeEye: { value: new T.Color(1, 0.5, 0.1) },
     // Bullet paths in bind space: point on the path + radius, direction.
     // Wounds mark the body where it crosses the path (entry and exit).
@@ -53,6 +56,9 @@ export function prepareHordeMaterial(material, { mobile = false } = {}) {
 varying vec3 vHordeBind;
 uniform vec3 hordeTint;
 uniform float hordeBlood;
+uniform float wardSkin;
+uniform sampler2D wardFace;
+uniform vec4 wardEyes;
 uniform vec3 hordeEye;
 uniform vec4 hordeWounds[HORDE_WOUNDS];
 uniform vec4 hordeWoundDirs[HORDE_WOUNDS];
@@ -83,6 +89,44 @@ float hordeClot = hordeNoise(vHordeBind * 38.0);
 vec3 hordeBloodColor = mix(vec3(0.05, 0.006, 0.004), vec3(0.13, 0.008, 0.005), hordeClot);
 diffuseColor.rgb = mix(diffuseColor.rgb, hordeBloodColor, hordeFresh * 0.9);
 float hordeWet = hordeFresh;
+float wardMask=0.;
+if(wardSkin>.5){
+  // Scabbed patches and cold, bloodless skin on the head and neck. Eye whites
+  // reflect the beam, with only a pinprick of residual light when it goes out.
+  float face=smoothstep(1.38,1.58,vHordeBind.y);
+  float tissue=hordeNoise(vHordeBind*vec3(73.,38.,73.));
+  float pore=hordeNoise(vHordeBind*364.);
+  float bruising=smoothstep(.57,.84,tissue*.6+.32*hordeClot+.22*pore);
+  float milk=pow(1.-hordeMask.a,2.);
+  float spray=hordeNoise(vHordeBind*vec3(52.,19.,42.))*.44+pore*.29+tissue*.27;
+  float fibers=smoothstep(.43,.69,spray);
+  float clot=smoothstep(.31,.77,hordeMask.r+.25*spray)*fibers;
+  vec3 dirt=mix(vec3(.29,.23,.17),vec3(.061,.012,.008),clot);
+  diffuseColor.rgb*=mix(vec3(1.),dirt,clamp(fibers*.51+clot*.46,0.,1.));
+  // The head atlas occupies the right half of every body. Restrict the
+  // extra scan to the shared facial island, leaving eyes, hair and teeth intact.
+  vec2 faceUV=vec2(vMapUv.x*2.-1.,vMapUv.y);
+  vec2 radial=(faceUV-vec2(.5,.333))*vec2(4.21,3.8);
+  wardMask=(1.-smoothstep(.72,1.05,length(radial)))*(1.-milk);
+  vec3 complexion=texture2D(wardFace,faceUV).rgb;
+  diffuseColor.rgb=mix(diffuseColor.rgb,complexion*vec3(.88,.97,1.02),wardMask*wardSkin);
+  hordeWet*=1.-wardMask*.65;
+  diffuseColor.rgb*=mix(vec3(1.),vec3(.47,.54,.48),hordeFresh*(1.-wardMask));
+  vec3 skin=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.3,.55,.15))),.36);
+  skin*=mix(vec3(1.29,1.36,1.23),vec3(.61,.43,.48),bruising);
+  diffuseColor.rgb=mix(diffuseColor.rgb,skin,face*(1.-hordeFresh));
+  diffuseColor.rgb*=.8+.35*pore;
+  // Bind-space irises stay attached to the eye geometry through each LOD.
+  vec2 retina=vHordeBind.xy-(vHordeBind.x>0.?wardEyes.xy:wardEyes.zw);
+  float radius=length(retina+vec2(.0003,-.0006));
+  float iris=1.-smoothstep(.0053,.0067,radius);
+  float pupil=1.-smoothstep(.0022,.0033,radius);
+  vec3 sclera=vec3(.164,.153,.127)*(.62+.52*pore);
+  vec3 cataract=mix(vec3(.019,.024,.021),vec3(.107,.145,.131),1.-smoothstep(.001,.0055,radius));
+  vec3 eye=mix(sclera,cataract,iris)*(1.-.89*pupil);
+  diffuseColor.rgb=mix(diffuseColor.rgb,eye,milk);
+  hordeWet=max(hordeWet,max(milk,.38*face*tissue));
+}
 // Bullet wounds: dark hole, raw rim, blood running down the body.
 for (int i = 0; i < HORDE_WOUNDS; i++) {
   vec4 w = hordeWounds[i];
@@ -117,7 +161,8 @@ diffuseColor.rgb *= 1.0 - hordeBurn * 0.85;`,
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.28, hordeWet * 0.85);`,
+roughnessFactor = mix(roughnessFactor, 0.28, hordeWet * 0.85);
+if(wardSkin>.5) roughnessFactor=max(roughnessFactor,.41+.095*hordeClot-.12*wardMask);`,
       )
       .replace(
         "#include <emissivemap_fragment>",

@@ -31,16 +31,14 @@ try {
     page.on("console", (m) => {
       if (m.type() === "error") report.errors.push(m.text());
     });
-    await openGameAudit(page);
+    await openGameAudit(page, "abbey");
     await page.click("#play-button");
     await page.waitForFunction(
       () => window.__vesper?.state === "playing",
       null,
       { timeout: 90000 },
     );
-    for (const map of process.env.RELIC_FIRST_MAP
-      ? ["abbey"]
-      : ["abbey", "station", "abyss", "lacuna"]) {
+    for (const map of ["abbey"]) {
       await page.evaluate(
         async ({ map, touch }) => {
           const g = window.__vesper;

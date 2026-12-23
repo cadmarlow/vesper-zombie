@@ -98,7 +98,7 @@ export function captureEnvironment(renderer, scene, world, mobile) {
     minFilter: T.LinearMipmapLinearFilter,
   });
   const camera = new T.CubeCamera(0.2, world.viewDistance || 145, cube);
-  camera.position.set(0, 3.3, world.id === "abyss" ? 8 : 10);
+  camera.position.set(0, 3.3, 10);
   const previous = scene.environment,
     intensity = scene.environmentIntensity;
   const shadowUpdate = renderer.shadowMap.autoUpdate;
@@ -126,6 +126,8 @@ export const cinematicShader = {
     time: { value: 0 },
     hurt: { value: 0 },
     cold: { value: 0 },
+    bodyCam: { value: 0 },
+    impact: { value: 0 },
     texel: { value: new T.Vector2(1, 1) },
     sharpen: { value: 0.2 },
     // Rifle scope: coverage (0..1), eye-box offset (screen heights), the
@@ -142,6 +144,7 @@ export const cinematicShader = {
   // world camera's field of view.
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform vec2 texel;
+    uniform float bodyCam,impact;
     uniform float time,hurt,cold,sharpen,scope,scopeOpen,scopeGlow; uniform vec2 scopeShift; varying vec2 vUv;
     float line(float d, float w, float px){ return 1.0 - smoothstep(w * 0.5, w * 0.5 + px, abs(d)); }
     void main(){
@@ -188,13 +191,27 @@ export const cinematicShader = {
         vec3 plain = texture2D(tDiffuse, vUv).rgb;
         c = mix(plain, c, scope);
       } else {
-        c=texture2D(tDiffuse,vUv).rgb;
-        vec3 n=texture2D(tDiffuse,vUv+vec2(0.,texel.y)).rgb;
-        vec3 s=texture2D(tDiffuse,vUv-vec2(0.,texel.y)).rgb;
-        vec3 e=texture2D(tDiffuse,vUv+vec2(texel.x,0.)).rgb;
-        vec3 w=texture2D(tDiffuse,vUv-vec2(texel.x,0.)).rgb;
+        // Inverse radial distortion keeps the central sight ray fixed.
+        vec2 uv=vUv, lens=(vUv-.5)*vec2(1.48,1.12);
+        float r2=dot(lens,lens);
+        if(bodyCam > .5){
+          uv=.5+(vUv-.5)*(.91+.139*r2+.04*r2*r2);
+          uv.x+=sin(vUv.y*5.7+time*.019)*.004*impact*r2;
+        }
+        c=texture2D(tDiffuse,uv).rgb;
+        vec3 n=texture2D(tDiffuse,uv+vec2(0.,texel.y)).rgb;
+        vec3 s=texture2D(tDiffuse,uv-vec2(0.,texel.y)).rgb;
+        vec3 e=texture2D(tDiffuse,uv+vec2(texel.x,0.)).rgb;
+        vec3 w=texture2D(tDiffuse,uv-vec2(texel.x,0.)).rgb;
         vec3 lo=min(c,min(min(n,s),min(e,w))),hi=max(c,max(max(n,s),max(e,w)));
         c=clamp(c+(c-(n+s+e+w)*.25)*sharpen,lo,hi);
+        if(bodyCam>.5){
+          vec2 offset=(uv-.5)*r2*(.004+impact*.024);
+          c.rb=vec2(texture2D(tDiffuse,uv+offset).r,texture2D(tDiffuse,uv-offset).b);
+          vec2 frame=abs(uv-.5);
+          c*=1.-smoothstep(.484,.501,max(frame.x,frame.y));
+          c*=1.-smoothstep(.12,.87,r2)*.73;
+        }
       }
       float l=dot(c,vec3(.2126,.7152,.0722));
       c=mix(vec3(l),c,.95);
@@ -203,7 +220,17 @@ export const cinematicShader = {
       float vignette=smoothstep(.25,.77,length((vUv-.5)*vec2(1.,.86)));
       c*=1.-vignette*.15;
       float grain=fract(sin(dot(gl_FragCoord.xy+mod(time,1000.),vec2(12.9898,78.233)))*43758.5453)-.5;
-      c+=grain*.0035;
+      if(bodyCam>.5){
+        float grey=dot(c,vec3(.2126,.7152,.0722));
+        c=mix(vec3(grey),c,.78);
+        c=c*1.07-.016;
+        c+=vec3(.008,.015,.022)*(1.-smoothstep(.0,.32,grey));
+        // Fine luminance noise increases with sensor gain in the shadows.
+        vec2 seed=gl_FragCoord.xy+floor(time*.03);
+        float noise=fract(52.982*fract(dot(seed,vec2(.06711056,.00583715))))-.5;
+        c+=noise*mix(.047,.016,smoothstep(.03,.52,grey));
+        c*=1.-vignette*(.29+impact*.42);
+      }else c+=grain*.0035;
       c=mix(c,vec3(.36,.027,.018),hurt*vignette*.72);
       gl_FragColor=vec4(max(c,0.),1.);
     }

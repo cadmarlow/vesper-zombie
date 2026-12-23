@@ -61,16 +61,14 @@ try {
       const page = await context.newPage();
       page.on("pageerror", (e) => report.errors.push(e.message));
       process.env.VESPER_URL = version === "baseline" ? baseline : url;
-      await openGameAudit(page);
+      await openGameAudit(page, "abbey");
       await page.click("#play-button");
       await page.waitForFunction(
         () => window.__vesper?.state === "playing",
         null,
         { timeout: 90000 },
       );
-      for (const map of profile === "webkit"
-        ? ["abbey", "lacuna"]
-        : ["abbey", "station", "abyss", "lacuna"]) {
+      for (const map of ["abbey"]) {
         const result = await page.evaluate(
           async ({ map, version }) => {
             const g = window.__vesper;
@@ -85,25 +83,6 @@ try {
                 [8, 26],
                 [8, 9],
                 [-8, 9],
-              ],
-              station: [
-                [-8, 26],
-                [8, 26],
-                [8, 8],
-                [-8, 8],
-              ],
-              abyss: [
-                [0, 36],
-                [-25, 34],
-                [-28, -11],
-                [27, 8],
-              ],
-              lacuna: [
-                [0, 69],
-                [-40, 33],
-                [-52, -6],
-                [0, -68],
-                [46, 27],
               ],
             };
             const route = routes[map];

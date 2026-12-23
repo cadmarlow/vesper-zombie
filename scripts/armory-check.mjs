@@ -53,7 +53,7 @@ const check = (label, ok, detail) => {
 };
 const IDS = ["vigil", "spectre", "marauder", "requiem", "longinus", "eclipse"];
 try {
-  await openGameAudit(page);
+  await openGameAudit(page, "abbey");
   if (mobile) await page.evaluate(() => (window.__vesperTouch = true));
   await page.click("#play-button");
   await page.waitForFunction(() => window.__vesper?.state === "playing", null, {

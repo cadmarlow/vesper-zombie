@@ -42,11 +42,7 @@ export async function prepareSurfaces(mobile = false, map = "abbey") {
       "cloth",
       ...(map === "abbey"
         ? ["ashlar", "plaster"]
-        : map === "lacuna"
-          ? ["ashlar", "plaster", "steel", "concrete"]
-          : map === "station"
-            ? ["steel", "concrete", "plaster"]
-            : ["steel"]),
+        : ["steel", "concrete", "plaster"]),
     ];
     libraries.set(
       key,
@@ -77,6 +73,13 @@ export async function prepareSurfaces(mobile = false, map = "abbey") {
     );
   }
   active = await libraries.get(key);
+  if (map === "ward") {
+    const face = await loadTexture("/textures/creatures/ward-face.webp", true);
+    if (face) {
+      face.flipY = false;
+      active.set("infectedFace", [face]);
+    }
+  }
   if (map === "abbey") {
     const glass = await loadTexture(
       `/textures/architecture/vesper-glass-${size}.webp`,

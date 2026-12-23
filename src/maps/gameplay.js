@@ -1,7 +1,6 @@
-import { LacunaGameplay } from "./lacuna/gameplay.js";
+import { WardMission } from "./ward/gameplay.js";
 
 export function createMapGameplay(context, commands) {
-  return context.run.map === "lacuna"
-    ? new LacunaGameplay(context, commands)
-    : null;
+  if (context.run.map === "ward") return new WardMission(context, commands);
+  return null;
 }

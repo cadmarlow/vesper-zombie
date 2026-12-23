@@ -15,6 +15,15 @@ export const formatTime = (t) =>
   String(Math.floor(t % 60)).padStart(2, "0");
 export const icon = (name, cls = "") => {
   const shapes = {
+    brand:
+      '<path fill="currentColor" stroke="none" d="M3 22 5 3l4-1 7 12L17 2l4-1-2 20-4 1L8 10 7 21zM1 17 22 5 12 13z"/>',
+    play: '<path fill="currentColor" stroke="none" d="M5 2v20l16-10Z"/>',
+    solo: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 5 0 0 1 16 0v2"/>',
+    coop: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-2a7 5 0 0 1 14 0v2M16 4a4 4 0 0 1 0 8m2 3q4 1 4 6"/>',
+    headphones:
+      '<path d="M3 15v-3a9 9 0 1 1 18 0v3M3 13h4v8H5a2 2 0 0 1-2-2zm18 0h-4v8h2a2 2 0 0 0 2-2z"/>',
+    mute: '<path d="m3 9 5 0 5-4v14l-5-4H3zM17 10l5 5m0-5-5 5"/>',
+    flashlight: '<path d="M7 3h10v5l-2 4v9H9v-9L7 8ZM7 7h10M12 12v2"/>',
     eclipse:
       '<circle cx="12" cy="12" r="8"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/><path d="m8 8 4 10 4-10"/>',
     arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',

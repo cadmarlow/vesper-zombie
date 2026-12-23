@@ -29,16 +29,22 @@ const open = async (label) => {
     if (m.type() === "error")
       console.log(label, "CONSOLE", m.text().slice(0, 200));
   });
-  await openGameAudit(page);
+  await openGameAudit(page, "abbey");
   return page;
 };
 const host = await open("host"),
   peer = await open("peer");
-// Host creates a room
+// Host creates a room using the difficulty from the menu.
+await host.click("[data-difficulty=story]");
 await host.click("#coop-button");
 await host.fill("#coop-name", "Alpha");
 await host.click("#coop-create");
 await host.waitForSelector(".lobby-code", { timeout: 15000 });
+check(
+  "Lobby inherits the host difficulty",
+  (await host.inputValue("#coop-difficulty")) === "story",
+);
+await host.selectOption("#coop-difficulty", "normal");
 const code = await host.locator(".lobby-code").innerText();
 check("Host gets a four-letter room code", /^[A-Z]{4}$/.test(code), code);
 // Peer joins
@@ -53,8 +59,11 @@ await host.waitForFunction(
   { timeout: 10000 },
 );
 check("Both see two players in the lobby", true);
-// Host picks map and starts
-await host.selectOption("#coop-map", "station");
+// Check mission isolation before launching a wave game
+check(
+  "Wave lobby displays the Abbey",
+  (await host.locator(".lobby-choice").innerText()).includes("Abbaye"),
+);
 await host.waitForTimeout(300);
 await host.click("#coop-start");
 await host.waitForFunction(() => window.__vesper?.state === "playing", null, {
@@ -74,9 +83,9 @@ const roles = await Promise.all(
 );
 console.log(JSON.stringify(roles));
 check(
-  "Both start on the station, roles assigned",
-  roles[0].map === "station" &&
-    roles[1].map === "station" &&
+  "Both start in the abbey, roles assigned",
+  roles[0].map === "abbey" &&
+    roles[1].map === "abbey" &&
     roles[0].host === true &&
     roles[1].host === false &&
     roles[0].players === 1 &&

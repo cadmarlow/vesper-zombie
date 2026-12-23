@@ -2,7 +2,7 @@ import { chromiumOptions } from "./browser.mjs";
 // Deep play-through with real inputs only: keyboard, pointer-locked mouse
 // deltas and UI buttons. The game state is READ to decide inputs (like a
 // player reading the screen), never written.
-//   MODE=solo|coop  WAVES=6  MAP=abbey|station|abyss  DIFFICULTY=normal
+//   MODE=solo|coop  WAVES=6  DIFFICULTY=normal
 //   Dev server (5180) by default; VESPER_URL=http://localhost:4173 for the build.
 //   Co-op needs `npm run relay` running.
 import { chromium } from "@playwright/test";
@@ -12,7 +12,6 @@ const URL = process.env.VESPER_URL || "http://localhost:5180";
 const MODE = process.env.MODE || "solo"; // solo | coop
 const TARGET_WAVE = Number(process.env.WAVES || 6);
 const DIFFICULTY = process.env.DIFFICULTY || "normal";
-const MAP = process.env.MAP || "abbey";
 const OUT = `artifacts/deep-${MODE}-${Date.now()}`;
 fs.mkdirSync(OUT, { recursive: true });
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -49,7 +48,7 @@ async function openPage(label) {
     const { openGameAudit } = await import("./game-audit.mjs");
     await openGameAudit(page);
   } else await page.goto(URL);
-  await page.waitForSelector("#play-button");
+  await page.click("[data-mode=abbey]");
   return page;
 }
 
@@ -510,7 +509,6 @@ class Bot {
 }
 
 async function startSolo(page) {
-  await page.click(`[data-map="${MAP}"]`);
   await page.click(`[data-difficulty="${DIFFICULTY}"]`);
   await page.click("#play-button");
   await page.waitForFunction(() => window.__vesper?.state === "playing", null, {
@@ -535,7 +533,6 @@ async function startCoop(host, peer) {
     null,
     { timeout: 10000 },
   );
-  await host.selectOption("#coop-map", MAP);
   await host.selectOption("#coop-difficulty", DIFFICULTY);
   await sleep(300);
   await host.click("#coop-start");

@@ -30,7 +30,7 @@ try {
     page.on("console", (m) => {
       if (m.type() === "error") report.errors.push(m.text());
     });
-    await openGameAudit(page);
+    await openGameAudit(page, "abbey");
     await page.click("#play-button");
     await page.waitForFunction(() => window.__vesper?.state === "playing");
     await page.evaluate(() => {

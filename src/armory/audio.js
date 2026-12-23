@@ -46,26 +46,20 @@ const RELEASE = {
 
 /** Venue reverbs: seconds, decay rate, brightness (0 dark .. 1 bright). */
 const ROOMS = {
+  // Close tiled walls, with a later reflection from the end of the hall.
+  ward: {
+    seconds: 1.65,
+    decay: 4.2,
+    tone: 0.79,
+    wet: 0.46,
+    early: [0.009, 0.014, 0.024, 0.082],
+  },
   abbey: {
     seconds: 3.4,
     decay: 2.2,
     tone: 0.55,
     wet: 0.5,
     early: [0.021, 0.037, 0.054, 0.071],
-  },
-  station: {
-    seconds: 2.2,
-    decay: 3.2,
-    tone: 0.75,
-    wet: 0.42,
-    early: [0.012, 0.019, 0.033, 0.047],
-  },
-  abyss: {
-    seconds: 2.8,
-    decay: 2.6,
-    tone: 0.28,
-    wet: 0.55,
-    early: [0.017, 0.031, 0.045],
   },
 };
 

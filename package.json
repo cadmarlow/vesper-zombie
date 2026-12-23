@@ -1,6 +1,6 @@
 {
-  "name": "vesper-survival",
-  "version": "5.5.0",
+  "name": "necrose-survival",
+  "version": "6.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -19,6 +19,7 @@
     "test:feel": "node scripts/feel-check.mjs",
     "test:release": "node scripts/release-check.mjs",
     "test:online": "node scripts/online-check.mjs",
+    "test:ward": "node scripts/ward-check.mjs",
     "test:menu": "node scripts/menu-check.mjs",
     "test:visual": "node scripts/visual-check.mjs",
     "test:upgrade": "node scripts/upgrade-check.mjs",
@@ -29,7 +30,6 @@
     "test:supplies": "node scripts/supplies-check.mjs",
     "supplies:build": "node scripts/supplies/build.mjs",
     "test:locomotion": "node scripts/locomotion-check.mjs",
-    "test:abyss": "node scripts/abyss-check.mjs",
     "test:remaster": "node scripts/remaster-check.mjs",
     "test:blood": "node scripts/blood-check.mjs",
     "test:crawlers": "node scripts/crawler-check.mjs",

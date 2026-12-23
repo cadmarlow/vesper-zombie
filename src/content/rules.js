@@ -41,21 +41,21 @@ export const UPGRADE = {
 export const DIFFICULTIES = {
   story: {
     name: "Éclaireur",
-    desc: "Pour découvrir la nuit.",
+    desc: "Vagues moins denses et dégâts réduits.",
     damage: 0.65,
     health: 0.8,
     count: 0.8,
   },
   normal: {
     name: "Survivant",
-    desc: "La véritable expérience Vesper.",
+    desc: "Vagues et dégâts au niveau standard.",
     damage: 1,
     health: 1,
     count: 1,
   },
   nightmare: {
     name: "Cauchemar",
-    desc: "La nuit ne vous fera aucun cadeau.",
+    desc: "Hordes plus denses, infectés plus résistants et dégâts accrus.",
     damage: 1.4,
     health: 1.2,
     count: 1.25,

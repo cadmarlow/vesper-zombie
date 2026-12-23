@@ -57,6 +57,7 @@ export class TouchControls {
         game.interact();
       } else if (action === "grenade") game.grenade();
       else if (action === "melee") game.melee();
+      else if (action === "light") game.toggleLight();
       else if (action === "switch") game.switchWeapon(1 - game.slot);
       else if (action === "jump") game.jump();
       else if (action === "crouch") game.toggleCrouch();

@@ -178,16 +178,11 @@ export function createMaterials(map = "abbey") {
       0xb1afa2,
       map === "abbey" ? 4.2 : 3.5,
     ),
-    trim: worldSurface(map === "abyss" ? "stone" : "plaster", 0xb5ac96, 1.7, {
+    trim: worldSurface("plaster", 0xb5ac96, 1.7, {
       normalScale: new T.Vector2(0.4, 0.4),
     }),
     dark: mat(0x1a2329, 0.63, 0.5),
-    floor: worldSurface(
-      map === "station" ? "concrete" : "floor",
-      0xa2a39b,
-      map === "station" ? 5 : 3.2,
-      { roughness: 0.81 },
-    ),
+    floor: worldSurface("floor", 0xa2a39b, 3.2, { roughness: 0.81 }),
     metal: worldSurface(map === "abbey" ? "metal" : "steel", 0x8b9c9b, 2.8, {
       roughness: 0.69,
       metalness: 0.45,
@@ -197,7 +192,6 @@ export function createMaterials(map = "abbey") {
     gold: mat(0x665d46, 0.47, 0.75),
     copper: mat(0xbf7a50, 0.42, 0.75),
     black: mat(0x0f171b, 0.48, 0.6),
-    snow: mat(0xa8c2c9, 0.97, 0.03, { map: floor }),
     red: glow(0xff683a, 3),
     cyan: glow(0x4defe7, 3),
     white: glow(0xe9f0d6, 2),

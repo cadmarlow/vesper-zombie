@@ -12,7 +12,7 @@ import { ENEMIES, WEAPONS } from "../src/config.js";
 test("portrait rotation keeps the complete co-op launch request", async () => {
   const gate = new LaunchGate();
   const request = {
-    map: "station",
+    map: "abbey",
     difficulty: "nightmare",
     touch: true,
     coop: { run: 3, host: 7, players: [7, 9] },

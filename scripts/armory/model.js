@@ -6,8 +6,10 @@ import { createWeapon } from "/src/armory/models.js";
 import { tickArmory } from "/src/armory/material.js";
 
 const params = new URLSearchParams(location.search);
+const preview = params.has("preview");
 const renderer = new T.WebGLRenderer({
   antialias: true,
+  alpha: preview,
   preserveDrawingBuffer: true,
 });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio));
@@ -21,7 +23,7 @@ scene.environment = new T.PMREMGenerator(renderer).fromScene(
   0.04,
 ).texture;
 scene.environmentIntensity = 0.75;
-scene.background = new T.Color(0x1a2126);
+if (!preview) scene.background = new T.Color(0x1a2126);
 scene.add(new T.HemisphereLight(0xc4dae7, 0x242929, 1.2));
 const key = new T.DirectionalLight(0xfff4e6, 2.4);
 key.position.set(-1.5, 2.5, 1.2);
@@ -29,6 +31,15 @@ scene.add(key);
 const rim = new T.DirectionalLight(0x9fc2d0, 1.6);
 rim.position.set(2, 0.8, -1.5);
 scene.add(rim);
+if (preview) {
+  key.position.set(1.7, 2.8, -1.6);
+  key.intensity = 4;
+  rim.color.set(0xff3527);
+  rim.intensity = 4.8;
+  rim.position.set(-2.2, 1.4, 0.7);
+  scene.environmentIntensity = 1.25;
+  renderer.toneMappingExposure = 1.22;
+}
 const camera = new T.PerspectiveCamera(30, innerWidth / innerHeight, 0.01, 20);
 const viewer = {
   weapon: null,

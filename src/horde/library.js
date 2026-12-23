@@ -1,4 +1,5 @@
 import * as T from "three";
+import { deinterleaveGeometry } from "three/addons/utils/BufferGeometryUtils.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { ENEMIES } from "../content/enemies.js";
@@ -215,6 +216,11 @@ function preparePack(gltf, id, mobile) {
     if (!o.isSkinnedMesh) return;
     o.castShadow = true;
     o.receiveShadow = true;
+    // Headshots replace the geometry while keeping the same skinned mesh.
+    // Use the same vertex layout as the clipped bodies from the first draw,
+    // including the shadow pass. This also keeps WebGPU from widening the
+    // entire interleaved byte stream when uploading four joint indices.
+    deinterleaveGeometry(o.geometry);
     // Animated bounds include lunges and deaths without per-frame work.
     o.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0.9, 0), 1.6);
     o.frustumCulled = true;
@@ -471,8 +477,11 @@ function oldWounds(mesh, seed) {
 }
 
 /** A new zombie body for a network id (deterministic choice of body). */
-export function hordeModel(type, detail = "full", seed = 0) {
-  const cast = castFor(type);
+export function hordeModel(type, detail = "full", seed = 0, roles) {
+  const preferred = roles
+    ?.map((id) => state.packs.get(`${state.profile}:${id}`))
+    .filter(Boolean);
+  const cast = preferred?.length ? preferred : castFor(type);
   if (!cast.length || !state.clips) return null;
   const pack = cast[Math.floor(hordeRandom(seed, 11) * cast.length)];
   const template = pack.templates.get(detail) || pack.templates.get("lite");

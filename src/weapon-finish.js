@@ -69,7 +69,7 @@ export function weaponMarking(id, upgraded) {
   const c = canvas.getContext("2d");
   c.fillStyle = upgraded ? "#c3a879" : "#a5aaa5";
   c.font = "500 36px monospace";
-  c.fillText(`VESPER / ${id.toUpperCase()}`, 18, 48);
+  c.fillText(`NÉCROSE / ${id.toUpperCase()}`, 18, 48);
   c.font = "20px monospace";
   c.fillText("CAL. 04   /   N° 071-238", 18, 86);
   const r = rng(730);

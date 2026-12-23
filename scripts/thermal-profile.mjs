@@ -41,7 +41,7 @@ try {
   page.on("console", (message) => {
     if (message.type() === "error") report.errors.push(message.text());
   });
-  await openGameAudit(page);
+  await openGameAudit(page, "abbey");
   await page.click("#play-button");
   await page.waitForFunction(() => window.__vesper?.state === "playing", null, {
     timeout: 60000,
@@ -238,7 +238,7 @@ try {
       }),
     );
   }
-  for (const map of ["abbey", "station", "abyss"]) {
+  for (const map of ["abbey"]) {
     await page.evaluate(async (map) => {
       const g = window.__vesper;
       if (g.map !== map) await g.start(map, "normal", false);
@@ -254,7 +254,7 @@ try {
       g.world.doors.forEach((door) => g.world.openDoor(door));
       g.updateNavigation(true);
       g.world.setPower();
-      g.player.position.set(0, 1.7, map === "abyss" ? 32 : 18);
+      g.player.position.set(0, 1.7, 18);
       g.yaw = 0;
       g.pitch = 0.025;
     }, map);

@@ -19,6 +19,7 @@ export default defineConfig({
   // Local audit worktrees can contain different Three.js versions. Only scan
   // this app and the horde labs, never archived HTML under artifacts/.
   optimizeDeps: {
+    include: ["three/webgpu", "three/tsl"],
     entries: [
       "index.html",
       "scripts/horde/lab.html",
@@ -54,8 +55,21 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
+          // Keep the shared math and scene classes out of the optional WebGPU download.
+          includeDependenciesRecursively: false,
           groups: [
-            { name: "three-core", test: /node_modules\/three\/build/ },
+            {
+              name: "three-webgpu",
+              test: /node_modules\/three\/build\/three\.(webgpu|tsl)/,
+            },
+            {
+              name: "three-core",
+              test: /node_modules\/three\/build\/three\.core/,
+            },
+            {
+              name: "three-webgl",
+              test: /node_modules\/three\/build\/three\.module/,
+            },
             { name: "three-effects", test: /node_modules\/three\/examples/ },
           ],
         },

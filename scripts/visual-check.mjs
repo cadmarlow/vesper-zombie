@@ -30,7 +30,7 @@ try {
     page.on("console", (e) => {
       if (e.type() === "error") report.errors.push(e.text());
     });
-    await openGameAudit(page);
+    await openGameAudit(page, "abbey");
     await page.click("#play-button");
     await page
       .waitForFunction(() => window.__vesper?.state === "playing", null, {
@@ -53,12 +53,7 @@ try {
     await page.addStyleTag({
       content: "#announcement,#toast-container{visibility:hidden!important}",
     });
-    for (const map of ["abbey", "station"]) {
-      if (map === "station")
-        await page.evaluate(
-          async (mobile) => window.__vesper.start("station", "normal", mobile),
-          mobile,
-        );
+    for (const map of ["abbey"]) {
       await page.evaluate(() => {
         const g = window.__vesper;
         g.applySettings({ ...g.settings, quality: "high" });

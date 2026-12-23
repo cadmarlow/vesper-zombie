@@ -32,7 +32,7 @@ try {
     });
     const page = await context.newPage();
     page.on("pageerror", (error) => report.errors.push(error.message));
-    await openGameAudit(page);
+    await openGameAudit(page, "abbey");
     await page.click("#play-button");
     await page.waitForFunction(
       () => window.__vesper?.state === "playing",
@@ -274,7 +274,7 @@ try {
     .join("");
   fs.writeFileSync(
     `${out}/gallery.html`,
-    `<!doctype html><meta charset="utf-8"><title>VESPER · Locomotion</title><style>body{background:#12191f;color:#eee;font:16px system-ui;margin:30px}div{display:flex;flex-wrap:wrap;gap:10px}img{width:calc(33% - 10px)}h2{margin-top:40px}</style><h1>VESPER · Démarches et appuis</h1><p>Captures du jeu compilé. Mobile émulé, pas une mesure de téléphone physique.</p>${groups}`,
+    `<!doctype html><meta charset="utf-8"><title>NÉCROSE · Locomotion</title><style>body{background:#12191f;color:#eee;font:16px system-ui;margin:30px}div{display:flex;flex-wrap:wrap;gap:10px}img{width:calc(33% - 10px)}h2{margin-top:40px}</style><h1>NÉCROSE · Démarches et appuis</h1><p>Captures du jeu compilé. Mobile émulé, pas une mesure de téléphone physique.</p>${groups}`,
   );
   console.log(out);
   await browser.close();

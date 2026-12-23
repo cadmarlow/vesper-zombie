@@ -1,10 +1,8 @@
 import { createReliquaryHUD } from "./reliquary.js";
 import { MAPS, WEAPONS, PERKS, UPGRADE } from "../config.js";
 import { $, icon, escapeHtml, formatTime } from "./dom.js";
-import { createLacunaHUD } from "./lacuna.js";
 /** Receives serializable HUD data; never reaches into the game or Three.js. */
-export function createHUD({ onDismissMapHints } = {}) {
-  const lacuna = createLacunaHUD(onDismissMapHints);
+export function createHUD() {
   const reliquary = createReliquaryHUD();
   const minimap = $("#minimap"),
     mc = minimap.getContext("2d");
@@ -17,12 +15,14 @@ export function createHUD({ onDismissMapHints } = {}) {
   }
   let miniFrame = 0;
   return function renderHUD(h) {
-    lacuna(h.mapStatus, h.settings.lacunaHints !== false);
+    const ward = h.map === "ward" ? h.mapStatus : null;
     reliquary(h.reliquary);
     $("#wave-number").textContent = String(h.wave).padStart(2, "0");
-    $("#hud-map").textContent = h.sector
-      ? `${MAPS.find((m) => m.id === h.map).sectorPrefix || ""} · ${h.sector.toUpperCase()}`
-      : MAPS.find((m) => m.id === h.map).short;
+    $("#hud-map").textContent = ward
+      ? "PAVILLON 13"
+      : h.sector
+        ? `${MAPS.find((m) => m.id === h.map).sectorPrefix || ""} · ${h.sector.toUpperCase()}`
+        : MAPS.find((m) => m.id === h.map).short;
     $("#wave-status").textContent =
       h.phase === "rest"
         ? `PROCHAINE DANS ${h.timer} S${h.touch || h.peer ? "" : h.gamepad ? " · [↑]" : " · [N]"}`
@@ -197,7 +197,20 @@ export function createHUD({ onDismissMapHints } = {}) {
     );
     $(".grenade-row kbd").textContent = h.gamepad ? "RB" : "G";
     let title, sub;
-    if (h.extraction !== null) {
+    if (ward) {
+      title = ward.title;
+      sub = ward.sub + " · " + ward.distance + " m";
+      $("#power-state").textContent = ward.alarm
+        ? "ALARME · CONFINEMENT"
+        : h.power
+          ? "ACCÈS AUTORISÉ"
+          : "PAVILLON 13";
+      $("#record-time").textContent = "00:" + formatTime(h.time);
+      $("#grip").classList.toggle("hidden", !ward.grip);
+      $("#grip").textContent =
+        (h.touch ? "COUTEAU" : h.gamepad ? "STICK D" : "[ V ]") +
+        "   DÉGAGEZ-VOUS";
+    } else if (h.extraction !== null) {
       title = `Extraction · ${h.extraction} s`;
       sub = "Restez près de la balise (rayon de 4,5 m).";
     } else if (!h.door) {
@@ -219,14 +232,15 @@ export function createHUD({ onDismissMapHints } = {}) {
     }
     $("#objective-title").textContent = title;
     $("#objective-subtitle").textContent = sub;
-    $("#objective-progress").style.width = Math.min(100, h.wave * 10) + "%";
+    $("#objective-progress").style.width =
+      Math.min(100, h.wave * (ward ? 25 : 10)) + "%";
     const angle = ((((-h.yaw * 180) / Math.PI) % 360) + 360) % 360;
     const dirs = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
     setHtml(
       "#compass-directions",
       `<span>${dirs[(Math.round(angle / 45) + 7) % 8]}</span> ${dirs[Math.round(angle / 45) % 8]} <span>${dirs[(Math.round(angle / 45) + 1) % 8]}</span>`,
     );
-    if (++miniFrame % 3 === 0) {
+    if (!ward && ++miniFrame % 3 === 0) {
       mc.clearRect(0, 0, 180, 180);
       mc.save();
       mc.beginPath();

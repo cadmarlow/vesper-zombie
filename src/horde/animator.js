@@ -105,6 +105,9 @@ export function createHordeAnimator(
     recoil: 0,
     recoilSide: 1,
     lookYaw: 0,
+    // The clips have no jaw track. Start from the bind pose on every frame
+    // so the procedural opening angle does not accumulate between updates.
+    jawRest: horde.bones.jaw?.quaternion.clone(),
     jaw: 0,
     jawTarget: 0,
     jawNext: 0,
@@ -213,6 +216,25 @@ export function animateHorde(
       : clock - anim.lastClock;
   dt = clamp(dt, 0, 0.25);
   anim.lastClock = clock;
+  // This get-up starts from a fully visible, motionless body. Sample the
+  // whole capture once, keeping the live bones available to gun hit tests.
+  if (motion.patient !== undefined) {
+    if (!anim.overlay) startOverlay(anim, "patient", "getup_back", clock, 1);
+    const action = anim.overlay?.action;
+    if (action) {
+      anim.idle?.setEffectiveWeight(0);
+      anim.move?.setEffectiveWeight(0);
+      action.setEffectiveWeight(1);
+      action.time = motion.patient * action.getClip().duration;
+      anim.mixer.update(0);
+      model.updateMatrixWorld(true);
+      if (motion.patient === 1) {
+        anim.overlay.fading = true;
+        anim.overlay.weight = 1;
+      }
+    }
+    return;
+  }
   // Distant bodies animate at a reduced rate; accumulated time is kept.
   anim.accum += dt;
   const interval = data.detail === "far" ? 1 / 20 : 0;
@@ -563,6 +585,30 @@ export function animateHorde(
     rotateWorld(model, b.head, 0, -0.2 * load + 0.3 * release);
     anim.jawTarget = Math.max(anim.jawTarget, 0.35 * load + 0.55 * release);
   }
+  if (motion.ward && lookAllowed && !anim.crawling) {
+    // Uneven neck tension and a rapid double twitch resolve into a stare.
+    const phase = (clock * 1.27 + anim.id * 1.81) % 4.65;
+    const twitch = Math.sin(phase * 27) * Math.exp(-phase * 8);
+    const lunge = motion.actionLeap
+      ? Math.sin(Math.PI * smooth(0.09, 0.8, motion.actionPhase))
+      : 0;
+    rotateWorld(
+      model,
+      b.neck,
+      twitch * 0.41,
+      0.085 * Math.sin(3.2 * clock + anim.id) - 0.23 * lunge,
+    );
+    rotateWorld(
+      model,
+      b.head,
+      -0.12 * Math.sin(clock * 1.7 + anim.id),
+      -0.13 + twitch * 0.18,
+    );
+    anim.grip = damp(anim.grip || 0, motion.gripping ? 1 : 0, 19, dt);
+    const reach = Math.max(anim.grip, lunge);
+    if (motion.viewer) wardPose(model, b, clock, motion.viewer, reach);
+    anim.jawTarget = Math.max(anim.jawTarget, 0.18 + 0.44 * reach);
+  }
   // Jaw: moans between long pauses, gaping during attacks.
   if (clock >= anim.jawNext) {
     const r = hordeRandom(anim.id, Math.floor(clock * 3));
@@ -578,12 +624,14 @@ export function animateHorde(
   }
   anim.jaw = damp(anim.jaw, anim.jawTarget, 10, dt);
   if (b.jaw) {
-    b.jaw.quaternion.multiply(
-      tmpQ.setFromAxisAngle(
-        JAW_AXIS,
-        -clamp(anim.jaw, 0, data.jawLimit ?? 0.5),
-      ),
-    );
+    b.jaw.quaternion
+      .copy(anim.jawRest)
+      .multiply(
+        tmpQ.setFromAxisAngle(
+          JAW_AXIS,
+          clamp(anim.jaw, 0, data.jawLimit ?? 0.5),
+        ),
+      );
   }
 }
 
@@ -892,6 +940,12 @@ export function startHordeDeath(enemy) {
   const data = model.userData;
   const anim = data.horde?.anim;
   if (!anim) return;
+  if (enemy.prone) {
+    // A fatal shot on the floor must never blend into a standing fall.
+    anim.death = { done: true, time: 0, duration: 0 };
+    hordeEvent(model, "death");
+    return;
+  }
   const pools = anim.pools;
   // Headshots drop straight down; heavy frontal blows throw the body back;
   // otherwise the pool decides (falling backward only when hit from the front).
@@ -955,4 +1009,90 @@ export function animateHordeDeath(enemy, dt) {
   anim.mixer.update(dt);
   if (death.time > death.duration + 0.2) death.done = true;
   return true;
+}
+
+// Retarget the grab to the actual camera. Bind rotations differ between the
+// two Biped skeletons. Solve in world space, then return to the parent's frame.
+const orientation = new T.Quaternion(),
+  local = new T.Quaternion(),
+  pivot = new T.Vector3(),
+  endpoint = new T.Vector3(),
+  reachDir = new T.Vector3(),
+  frame = new T.Matrix4(),
+  rotation = new T.Euler();
+function wardPose(model, b, time, viewer, reach) {
+  const horde = model.userData.horde;
+  const rest = (horde.wardRest ??= new Map());
+  function aim(bone, pitch, yaw, roll, weight) {
+    if (!bone) return;
+    let bind = rest.get(bone);
+    if (!bind) {
+      const i = horde.skeleton.bones.indexOf(bone);
+      if (i < 0) return;
+      frame.copy(horde.skeleton.boneInverses[i]).invert();
+      bind = new T.Quaternion().setFromRotationMatrix(
+        frame.extractRotation(frame),
+      );
+      rest.set(bone, bind);
+    }
+    orientation
+      .setFromEuler(rotation.set(pitch, yaw, roll, "YXZ"))
+      .premultiply(model.quaternion)
+      .multiply(bind);
+    bone.parent.getWorldQuaternion(local).invert();
+    bone.quaternion.slerp(local.multiply(orientation), weight);
+    bone.updateMatrixWorld(true);
+  }
+  const t = time * 7.2 + horde.seed,
+    lean = Math.sin(t) * 0.05;
+  const crouch = clamp(1.48 - viewer.y, 0, 0.53);
+  if (reach > 0.01) {
+    aim(b.spine, 0.45 + crouch * 0.48, 0, lean, reach);
+    aim(b.spine1, 0.63 + crouch * 0.65, 0, lean, reach);
+    aim(b.chest, 0.76 + crouch * 0.72, 0.16 * Math.sin(t), lean, reach);
+    aim(b.neck, 0.73 + crouch, 0.03, lean, reach);
+    // Direct each upper arm outwards and the forearm back towards the shoulder
+    // it seizes. The hands retain the captured wrist and finger poses.
+    for (const side of ["L", "R"]) {
+      const sign = side === "L" ? 1 : -1;
+      const arm = b["arm" + side],
+        elbow = b["forearm" + side],
+        hand = b["hand" + side];
+      if (!arm || !elbow || !hand) continue;
+      function direct(parent, child, x, y, z) {
+        parent.getWorldPosition(pivot);
+        child.getWorldPosition(endpoint);
+        endpoint.sub(pivot).normalize();
+        reachDir.set(x, y, z).applyQuaternion(model.quaternion).normalize();
+        orientation.setFromUnitVectors(endpoint, reachDir);
+        parent.parent.getWorldQuaternion(local);
+        orientation
+          .premultiply(tmpQ.copy(local).invert())
+          .multiply(local)
+          .multiply(parent.quaternion);
+        parent.quaternion.slerp(orientation, reach);
+        parent.updateMatrixWorld(true);
+      }
+      direct(arm, elbow, sign * 0.6, -0.16 + sign * lean, 1);
+      direct(elbow, hand, -sign * 0.45, 0.45 + lean, 1);
+    }
+  }
+  if (!b.head) return;
+  b.head.getWorldPosition(pivot);
+  const d = Math.hypot(viewer.x - pivot.x, viewer.z - pivot.z);
+  const look = clamp(
+    Math.atan2(pivot.y + 0.08 - viewer.y, Math.max(d, 0.38)),
+    -0.5,
+    0.51,
+  );
+  const lock = 1 - smooth(1.4, 6, d);
+  const twitch =
+    Math.sin(t * 5.2) * Math.pow(Math.max(0, Math.sin(t * 0.43)), 12);
+  aim(
+    b.head,
+    look - 0.08 + 0.05 * Math.sin(t * 1.8),
+    0.05 * Math.cos(t) + 0.08 * twitch,
+    0.16 * Math.sin(t * 0.34) + 0.18 * twitch,
+    Math.max(reach, 0.48 + 0.48 * lock),
+  );
 }

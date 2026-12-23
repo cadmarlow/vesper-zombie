@@ -1,6 +1,31 @@
-# VESPER — Asset provenance
+# NÉCROSE — Asset provenance
+
+## Version 6.2 — Main menu
+
+The new [menu illustration and generation prompt](docs/necrose-art.md) are documented separately. The title mark and app icons are original. The six transparent inventory renders in `public/art/arsenal/` are generated from the game models with `node scripts/armory/previews.mjs` while the Vite dev server is running. The former cover images and playable levels for Boréal, Néréide and Lacuna have been retired. Earlier production notes below are historical.
 
 Apart from the third-party assets documented below (surface scans, horde characters, motion capture and sound recordings), gameplay geometry, rigs, animations, particle systems, UI symbols, procedural skin/weapon texture patterns and audio synthesis are authored for this project. No Call of Duty asset, map, logo or audio sample is included.
+
+## Version 6.0.0 — Pavillon 13
+
+The hospital, alarm, shutters, cabinets, props, signs, dynamic flashlight, camera effects and procedural pose adjustments are original in-engine work. The infected use the existing Rocketbox-derived skinned meshes and motion library credited below. The wall and floor materials use the existing licensed scans. All three new media files ship locally.
+
+- [Menu key art](public/art/ward.webp) was created with the built-in OpenAI image generation tool and encoded as WebP. This image is used in the menu and release notes.
+- [Facial material](public/textures/creatures/ward-face.webp) was created with the built-in OpenAI image editing tool from the project's `runner-10` head atlas, then encoded as WebP. The material shader blends it into the shared head UVs of the animated meshes. The eyeballs are shaded separately.
+- [Hospital ambience](public/audio/ward.mp3) is a 36-second original sound generated with OpenAI Sound. The ventilation recording was gain-adjusted, faded at the boundaries and encoded as MP3 using FFmpeg. The game adds spatial voices and footfalls from its existing sound bank, and synthesizes the heartbeat and alarm.
+
+<details>
+<summary>Image generation prompts</summary>
+
+**Menu key art**
+
+Create a photorealistic widescreen 16:9 horizontal key art photograph with absolutely no typography, logos or borders for an original French survival horror game. Interior, very dark abandoned 1970s French isolation ward at night. A real location photograph, not an illustration. Composition: keep the entire left 42 percent nearly black in the shadow of a door, as quiet space for text to be added later. On the RIGHT at x=68% a single unsettling infected adult male in torn dirty hospital clothing leans unnaturally around a worn hospital doorway in the middle foreground, facing toward camera, hunched, face half obscured by shadow, deathly pale waxy mottled skin, strands of wet dark hair, mouth just open in a sick silent scream, very human uncanny milky eyes catching the light without glowing, dark dried blood smears, no explicit gore. Behind his silhouette a deep receding hospital hallway lit sparsely by one cold flickering dirty fluorescent tube and one dim distant red emergency bulkhead. Peeling sea-green lower walls, grubby off-white tile, exposed pipes, abandoned metal gurney, wet floor reflecting light. Tangible dust in a narrow flashlight beam from our point of view. Visceral documentary realism, subtle sensor noise, dark crushed shadows, authentic textured decay and tiny glints of moisture, muted colors, no neon. He must be large and legible with his face in upper right third, NOT dead center. Nothing written anywhere.
+
+**Head texture edit**
+
+Edit this square UV texture atlas for a 3D adult fictional zombie head. This is a technical game material, preserve the EXACT existing flattened UV layout, identical islands, identical positions, outlines and proportions on the same square black canvas. The face is deliberately very spread out horizontally. Maintain exact alignment of every feature. Both eye SOCKETS must stay SMALL, EMPTY and dark centered at 43% and 57% horizontally, 28.5% vertically. Nostrils at 50%,35.5%, closed dark thin lip seam at 50%,39.5%. Both existing ears in exactly the same place. Keep all separate islands near bottom in place. Replace the washed-out flat painted skin and bland red blobs with extremely photoreal horror makeup surface details: cadaverous mottled pale grey human skin, fine fractured capillaries and sickly dark branching veins, dark purple orbits, dry cracked chapped black lips, decaying skin, wrinkles and fine pores, natural dried brownish dark maroon blood streaking down the lips and chin and neck, stippled blood droplets and grime, sweaty matted dark hair. Remove those very bright red circles around the face. The infected adult is terrifying and sick, subtle and anatomically credible. No open mouth and no new eyeballs, no extra objects, no added text. Diffuse color only, flat shadowless perpendicular texture scan, no highlights or lighting. Square 1:1, same proportions, same black background.
+
+</details>
 
 ## Version 5.4.0 — service machines and drinking ritual
 
@@ -119,8 +144,8 @@ The skinned zombies in `src/creatures.js`, first-person weapon rigs in `src/weap
 Generated using the built-in imagegen tool, then copied into this workspace. These illustrations are menu artwork; the playable maps are rendered by Three.js from the authored geometry in `src/world.js`.
 
 - `public/art/abbey.webp`
-- `public/art/station.webp`
-- `public/art/abyss.webp` — prompt and source documented above.
+- `public/art/ward.webp`
+- `public/art/necrose.webp`
 
 ### Abbey prompt
 
@@ -144,4 +169,4 @@ Barlow, Barlow Condensed and Rajdhani are bundled locally through Fontsource und
 ## Version 1.2.0 additions
 
 - `src/main.js`, `src/mobile.css`: original touch-control SVG symbols and interface styling.
-- `public/icons/vesper-192.png`, `public/icons/vesper-512.png`: PNG renderings of the project's original `public/favicon.svg`, used by the home-screen manifest. No external icon pack.
+- `public/icons/necrose-192.png`, `public/icons/necrose-512.png`: PNG renderings of the project's original `public/favicon.svg`, used by the home-screen manifest. No external icon pack.

@@ -27,6 +27,7 @@ export class RunLifecycle {
   constructor(
     context,
     {
+      spawnEnemy,
       cancelTonic,
       resize,
       updateNavigation,
@@ -55,6 +56,7 @@ export class RunLifecycle {
   ) {
     Object.assign(this, context);
     this.commands = {
+      spawnEnemy,
       cancelTonic,
       resize,
       updateNavigation,
@@ -132,11 +134,22 @@ export class RunLifecycle {
     this.view.film.uniforms.cold.value = mapDefinition(map).cold;
     this.run.difficulty = DIFFICULTIES[difficulty];
     this.run.difficultyId = difficulty;
+    if (mapDefinition(map).mission) {
+      await this.view.enableWardGPU();
+      checkpoint();
+    }
+    this.view.setBodyCamera(mapDefinition(map).mission === true);
     this.run.world = new World(this.view.scene, map, this.run.settings.quality);
     this.view.camera.far = this.run.world.viewDistance || 160;
     this.view.camera.updateProjectionMatrix();
     this.run.world.viewer = this.view.camera;
-    this.run.world.setQuality(this.run.settings.quality, touch);
+    this.run.world.setQuality(
+      this.run.settings.quality,
+      touch,
+      this.view.surfaceQuality,
+    );
+    if (this.view.gpu)
+      setSurfaceQuality(this.view.viewScene, this.view.surfaceQuality);
     this.run.world.update(0, 0);
     // Compilation and the one-off reflection capture happen behind the loader.
     // The far level shares its shaders with these; it is built after the
@@ -151,14 +164,20 @@ export class RunLifecycle {
       );
     warmup.forEach((model) => {
       this.view.scene.add(model);
-      setSurfaceQuality(model, this.run.settings.quality);
+      setSurfaceQuality(
+        model,
+        this.view.surfaceQuality ?? this.run.settings.quality,
+      );
     });
     const drops = ["health", "ammo", "double", "insta"].map((type) =>
       createPickup(type),
     );
     for (const model of drops) {
       this.view.scene.add(model);
-      setSurfaceQuality(model, this.run.settings.quality);
+      setSurfaceQuality(
+        model,
+        this.view.surfaceQuality ?? this.run.settings.quality,
+      );
     }
     try {
       await this.view.renderer.compileAsync(this.view.scene, this.view.camera);
@@ -178,12 +197,14 @@ export class RunLifecycle {
       }
     }
     checkpoint();
-    this.view.mapEnvironment = captureEnvironment(
-      this.view.renderer,
-      this.view.scene,
-      this.run.world,
-      touch,
-    );
+    this.view.mapEnvironment = this.view.gpu
+      ? this.view.gpu.capture(this.view.scene)
+      : captureEnvironment(
+          this.view.renderer,
+          this.view.scene,
+          this.run.world,
+          touch,
+        );
     this.view.scene.environment = this.view.mapEnvironment.texture;
     this.view.viewScene.environment = this.view.environmentTarget.texture;
     this.view.viewScene.environmentIntensity = 0.68;
@@ -191,6 +212,7 @@ export class RunLifecycle {
       this.view.scene,
       touch,
       this.view.camera,
+      !!this.view.gpu,
     );
     this.view.contactShadows = new ContactShadows(this.view.scene);
     this.view.hordeEyes = new HordeEyes(this.view.scene, touch);
@@ -199,7 +221,9 @@ export class RunLifecycle {
     if (touch) {
       const anisotropy = Math.min(
         8,
-        this.view.renderer.capabilities.getMaxAnisotropy(),
+        this.view.gpu
+          ? this.view.renderer.getMaxAnisotropy()
+          : this.view.renderer.capabilities.getMaxAnisotropy(),
       );
       this.run.world.root.traverse((o) => {
         for (const material of Array.isArray(o.material)
@@ -287,6 +311,8 @@ export class RunLifecycle {
     this.run.extractionTimer = 0;
     this.run.lastHurtEffect = 0;
     this.run.saved = false;
+    this.run.hurtKick = null;
+    this.run.shellReload = null;
     this.run.navTimer = 0;
     this.view.camera.position.copy(this.run.player.position);
     this.view.camera.rotation.set(0, 0, 0);
@@ -353,9 +379,13 @@ export class RunLifecycle {
     this.run.last = performance.now();
     this.view.nextShadowFrame = 0;
     this.warmupDistantModels();
-    this.preloadArmory();
+    if (!this.run.world.definition.mission) this.preloadArmory();
     this.commands.updateHUD();
     this.emit("state", "playing");
+    if (this.run.world.definition.mission) {
+      if (!touch) this.commands.lock();
+      return;
+    }
     this.emit("announce", {
       eyebrow: MAPS.find((m) => m.id === map).region,
       title: MAPS.find((m) => m.id === map).short,
@@ -490,5 +520,6 @@ export class RunLifecycle {
     }
     for (const gun of this.view.gunCache.values()) disposeModel(gun);
     this.view.gunCache.clear();
+    this.view.restoreWebGL();
   }
 }

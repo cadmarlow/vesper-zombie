@@ -1093,7 +1093,7 @@ function creatureTemplate(type, detail) {
   if (!templates.has(key)) templates.set(key, build(type, detail));
   return templates.get(key);
 }
-export function zombieModel(type, detail = "full", seed) {
+export function zombieModel(type, detail = "full", seed, cast) {
   detail = normalizeDetail(detail);
   // Motion-captured Rocketbox bodies when their packs are loaded; the
   // procedural species remains the fallback of every type.
@@ -1101,6 +1101,7 @@ export function zombieModel(type, detail = "full", seed) {
     type,
     detail,
     seed === undefined ? (Math.random() * 0x7fffffff) | 0 : creatureSeed(seed),
+    cast,
   );
   if (horde) return horde;
   const template = creatureTemplate(type, detail);

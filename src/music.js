@@ -51,9 +51,14 @@ export class Score {
     if (!this.track) this.startRun();
     else this.play();
   }
-  tick({ state = "menu", hidden = false }) {
+  tick({ state = "menu", hidden = false, map }) {
     const level =
-      this.volume * (hidden ? 0 : state === "playing" ? 0.72 : 0.18);
+      this.volume *
+      (hidden || (map === "ward" && state !== "menu")
+        ? 0
+        : state === "playing"
+          ? 0.72
+          : 0.18);
     if (level !== this.lastLevel) {
       this.bus.gain.setTargetAtTime(level, this.ctx.currentTime, 0.2);
       this.lastLevel = level;

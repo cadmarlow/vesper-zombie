@@ -68,6 +68,7 @@ export class Game {
       setGun: () => this.setGun(),
     });
     this.lifecycle = new RunLifecycle(context, {
+      spawnEnemy: (...args) => this.spawnEnemy(...args),
       cancelTonic: () => this.tonics.cancel(),
       resize: (...args) => this.resize(...args),
       updateNavigation: (...args) => this.updateNavigation(...args),
@@ -158,7 +159,9 @@ export class Game {
           this.run.phaseTimer = Math.min(this.run.phaseTimer, 0.2);
       },
       toggleLight: () => {
-        this.view.flashlight.visible = !this.view.flashlight.visible;
+        if (this.run.mapGameplay?.toggleLight)
+          this.run.mapGameplay.toggleLight();
+        else this.view.flashlight.visible = !this.view.flashlight.visible;
       },
       resumeWithGamepad: () => this.emit("gamepad-resume"),
     };
@@ -170,6 +173,7 @@ export class Game {
     );
     this.gamepadControls = new GamepadControls(this.run, this.input, commands);
     this.inputPort = createInputPort(this.run, this.input, {
+      toggleLight: commands.toggleLight,
       shoot: (...args) => this.shoot(...args),
       reload: (...args) => this.reload(...args),
       interact: (...args) => this.interact(...args),
@@ -187,6 +191,18 @@ export class Game {
   }
   get touch() {
     return this.run.touch;
+  }
+  splashLens(strength) {
+    if (!this.view.gpu) return false;
+    this.view.lensSplash = {
+      time: this.run.time,
+      strength,
+      seed: Math.random() * 31,
+    };
+    return true;
+  }
+  get renderBackend() {
+    return this.view.gpu ? "webgpu" : "webgl";
   }
   get map() {
     return this.run.map;
@@ -209,9 +225,13 @@ export class Game {
     this.view.camera.fov = settings.fov;
     this.view.camera.updateProjectionMatrix();
     this.resize();
-    this.run.world?.setQuality(this.run.settings.quality, this.run.touch);
-    setSurfaceQuality(this.view.scene, this.run.settings.quality);
-    setSurfaceQuality(this.view.viewScene, this.run.settings.quality);
+    this.run.world?.setQuality(
+      this.run.settings.quality,
+      this.run.touch,
+      this.view.surfaceQuality,
+    );
+    setSurfaceQuality(this.view.scene, this.view.surfaceQuality);
+    setSurfaceQuality(this.view.viewScene, this.view.surfaceQuality);
   }
   async lock() {
     try {
@@ -235,12 +255,19 @@ export class Game {
       if (version !== this.loadVersion || this.destroyed)
         throw new DOMException("Run cancelled", "AbortError");
     };
-    mapDefinition(map);
+    if (mapDefinition(map).mission && session) throw new Error("Solo mission");
     if (!Object.hasOwn(DIFFICULTIES, difficulty))
       throw new Error("Unknown difficulty: " + difficulty);
     this.run.state = "loading";
     this.emit("state", "loading");
-    this.loading = this.load(map, difficulty, touch, session, checkpoint);
+    this.loading = this.load(map, difficulty, touch, session, checkpoint).catch(
+      (error) => {
+        if (!this.view.gpu || error.name === "AbortError") throw error;
+        this.view.restoreWebGL(error);
+        checkpoint();
+        return this.load(map, difficulty, touch, session, checkpoint);
+      },
+    );
     try {
       await this.loading;
       this.frameClock.reset();
@@ -350,6 +377,7 @@ export class Game {
     this.tonics.update(dt);
     this.updatePlayer(dt);
     this.run.mapGameplay?.update(dt);
+    if (this.run.state !== "playing") return;
     if (this.run.meleeSwing && this.run.meleeTimer <= MELEE_DURATION - 0.23) {
       this.run.meleeSwing = false;
       this.sound.knifeSwing();
@@ -371,7 +399,7 @@ export class Game {
     if (this.run.state !== "playing") return;
     this.run.session?.update(dt);
     if (!this.run.session?.peer) {
-      this.survival.update(dt);
+      if (!this.run.world.definition.mission) this.survival.update(dt);
       if (this.run.state !== "playing") return;
       this.interactions.update(dt);
     }
@@ -489,7 +517,6 @@ export class Game {
       settings: {
         crosshair: this.run.settings.crosshair,
         layout: this.run.settings.layout,
-        lacunaHints: this.run.settings.lacunaHints,
       },
     });
   }
@@ -504,7 +531,7 @@ export class Game {
     if (document.pointerLockElement) document.exitPointerLock();
     this.input.mouse.fire = this.input.mouse.aim = false;
     this.gamepadControls.reset();
-    this.sound.death();
+    if (!victory || !this.run.world.definition.mission) this.sound.death();
     const record = {
       map: this.run.map,
       difficulty: this.run.difficultyId,
@@ -584,11 +611,12 @@ export class Game {
       );
       this.update(delta);
       this.view.contactShadows?.update(this.run.enemies);
-      this.view.hordeEyes?.update(
-        this.run.enemies,
-        this.view.camera,
-        this.run.time,
-      );
+      if (!this.run.world.definition.mission)
+        this.view.hordeEyes?.update(
+          this.run.enemies,
+          this.view.camera,
+          this.run.time,
+        );
       this.view.hordeGibs?.update(delta);
       if (
         (this.run.touch
@@ -664,7 +692,13 @@ export class Game {
       }
       this.view.viewPass.enabled =
         this.run.state === "playing" || this.run.state === "paused";
-      this.view.composer.render();
+      try {
+        this.view.composer.render();
+      } catch (error) {
+        if (!this.view.gpu) throw error;
+        this.view.restoreWebGL(error);
+        this.view.composer.render();
+      }
       this.view.needsRender = false;
     }
   }
@@ -701,7 +735,10 @@ export class Game {
       weapon: this.run.weapons[this.run.slot],
       position: this.run.player?.position.toArray(),
       power: this.run.world?.power,
-      drawCalls: this.view.renderer.info.render.calls,
+      renderer: this.renderBackend,
+      drawCalls: this.view.gpu
+        ? this.view.renderer.info.render.drawCalls
+        : this.view.renderer.info.render.calls,
       fps: Math.round(this.view.fps),
     };
   }

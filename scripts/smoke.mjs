@@ -49,16 +49,17 @@ try {
   await openGameAudit(page);
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${outputDir}/menu.png` });
-  check(
-    "Main menu and all four maps visible",
-    (await page.locator(".map-card").count()) === 4,
-  );
+  check("Both modes visible", (await page.locator(".mode-card").count()) === 2);
   check(
     "Menu primary action has clear spacing",
     await evaluate(
       () =>
-        document.querySelector(".play-meta").getBoundingClientRect().bottom <
-        document.querySelector(".section-label").getBoundingClientRect().top,
+        document
+          .querySelector(".mode-card[data-map=ward]")
+          .getBoundingClientRect().bottom <
+        document
+          .querySelector(".mode-card[data-map=abbey]")
+          .getBoundingClientRect().top,
     ),
   );
   await page.click('[data-panel="arsenal"]');
@@ -79,6 +80,7 @@ try {
   );
   await page.selectOption("#setting-quality", "high");
   await page.click("#close-panel");
+  await page.click("[data-mode=abbey]");
   await page.click("#play-button");
   await page.waitForFunction(() => window.__vesper?.state === "playing");
   await page.waitForTimeout(800);
@@ -405,19 +407,20 @@ try {
   );
   await page.screenshot({ path: `${outputDir}/victory.png` });
   await page.click("#end-menu");
-  await page.click('[data-map="station"]');
-  await page.screenshot({ path: `${outputDir}/menu-boreal.png` });
+  await page.click("[data-mode=abbey]");
+  await page.click('[data-difficulty="story"]');
+  await page.screenshot({ path: `${outputDir}/menu-story.png` });
   await page.click("#play-button");
   await page.waitForFunction(
     () =>
-      window.__vesper?.map === "station" &&
-      window.__vesper?.state === "playing",
+      window.__vesper?.map === "abbey" && window.__vesper?.state === "playing",
   );
   await evaluate(() => (window.__vesper.phaseTimer = 1000));
   await page.waitForTimeout(700);
   check(
-    "Second map loads and reuses the renderer",
-    (await active()).map === "station",
+    "New wave run starts on the selected difficulty",
+    (await active()).map === "abbey" &&
+      (await evaluate(() => window.__vesper.run.difficultyId === "story")),
   );
   await evaluate(() => {
     const g = window.__vesper;
@@ -427,7 +430,7 @@ try {
     g.pitch = 0.1;
   });
   await page.waitForTimeout(5500);
-  await page.screenshot({ path: `${outputDir}/station.png` });
+  await page.screenshot({ path: `${outputDir}/abbey-story.png` });
   await evaluate(() => {
     const g = window.__vesper;
     g.player.invulnerable = 0;
@@ -466,6 +469,7 @@ try {
     "Mobile menu fits viewport",
     await mobile.evaluate(() => document.documentElement.scrollWidth === 390),
   );
+  await mobile.tap("[data-mode=abbey]");
   await mobile.locator("#play-button").tap();
   check(
     "Portrait launch waits for landscape",

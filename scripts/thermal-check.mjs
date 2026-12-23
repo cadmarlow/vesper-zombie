@@ -24,7 +24,7 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error") report.errors.push(m.text());
   });
-  await openGameAudit(page);
+  await openGameAudit(page, "abbey");
   await page.click("#play-button");
   await page.waitForFunction(() => window.__vesper?.state === "playing");
   await page.evaluate(() => {
@@ -140,7 +140,7 @@ try {
     (await sample()).renders === 0,
   );
 
-  for (const map of ["abbey", "station", "abyss"]) {
+  for (const map of ["abbey"]) {
     await page.evaluate(async (map) => {
       const g = window.__vesper;
       await g.start(map, "normal", false);

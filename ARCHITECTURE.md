@@ -1,4 +1,4 @@
-# Architecture de VESPER
+# Architecture de NÉCROSE
 
 La base reste une application JavaScript avec Three.js et un relais WebSocket. Cette organisation conserve les décors, les règles et les optimisations existants. Elle donne un emplacement explicite aux évolutions du jeu, sans introduire de moteur générique ou de services supplémentaires.
 
@@ -50,9 +50,9 @@ Le HUD reçoit des données, sans pointeur vers le joueur, les scènes ou les mo
 ## Ajouter une carte
 
 1. Créer `src/maps/<id>/definition.js` en prenant une carte existante comme modèle : identifiant stable, libellés du menu, illustration, thème visuel, graine et ambiance froide.
-2. Créer `layout.js`. Le constructeur reçoit `World` et utilise ses primitives pour les murs, collisions, portes, points d’apparition et éléments spécifiques. Copier la structure d’Abbaye ou de Boréal pour réutiliser un thème ; Néréide montre un décor spécifique avec un contrôleur `detail`.
-3. Enregistrer les métadonnées dans `maps/catalog.js` et le constructeur dans `maps/builders.js`. Le menu utilise le catalogue. Un nouveau thème visuel demande également ses matériaux et son habillage dans les modules de rendu concernés.
-4. Pour le mode survie actuel, fournir un spawn joueur, des ancres ennemies, un générateur, un Reliquaire et une extraction. `validateWorld` refuse les données manquantes et les interactions avec le même identifiant. Donner un `id` explicite aux interactions lorsque leurs positions sont amenées à changer.
+2. Créer `layout.js`. Le constructeur reçoit `World` et utilise ses primitives pour les murs, collisions, portes, points d’apparition et éléments spécifiques. Prendre pour exemple l’Abbaye pour les vagues et le Pavillon 13 pour les missions solo.
+3. Enregistrer les métadonnées dans `maps/catalog.js` et le constructeur dans `maps/builders.js`. Le catalogue contient toutes les cartes dans `MAPS` et filtre les cartes sans mission dans `WAVE_MAPS` pour les salons et le record de vagues. Associer la carte à son mode dans `src/ui/menu.js` et au lancement dans `src/main.js`. Pour la coopération, vérifier aussi les cartes acceptées par le relais dans `server/index.js`. Un nouveau thème visuel demande également ses matériaux et son habillage dans les modules de rendu concernés.
+4. Pour le mode par vagues, fournir un spawn joueur, des ancres ennemies, un générateur, un Reliquaire et une extraction. `validateWorld` refuse les données manquantes et les interactions avec le même identifiant. Donner un `id` explicite aux interactions lorsque leurs positions sont amenées à changer.
 5. Ajouter des positions représentatives à `scripts/waves-check.mjs` pour vérifier les passages ouverts/fermés et l’accès aux joueurs. Compléter les listes de cartes des audits concernés, puis tester chargement, achats et relance en coopération.
 
 Ne pas enregistrer les cartes dans le protocole : il transporte leurs identifiants. Le client vérifie qu’il sait construire la carte choisie.
@@ -91,7 +91,7 @@ Les détours utilisent une recherche bornée sur le graphe de navigation existan
 
 L’hôte seul décide. Le champ facultatif `ai` des instantanés contient `[id, rôle, séquence, instant]` ; les invités présentent l’intention et son avertissement spatial sur leur horloge retardée, sans exécuter le directeur. Le protocole reste en version 4 et les instantanés sans `ai` sont acceptés.
 
-`npm run test:assaults` utilise le build de `dist/` avec son propre serveur temporaire : poursuite de 28 ennemis sur les quatre cartes, Chrome ordinateur/mobile et WebKit mobile, intentions, budgets d’attaques et quotas. `VESPER_BASELINE_DIR` peut désigner un autre checkout déjà construit pour comparer la même population et le même trajet. Les tests unitaires couvrent notamment l’annulation des détours, le carillon, les portes, les entrées encombrées, l’aggro et le répit ; `coop-check` vérifie les intentions à travers le vrai relais.
+`npm run test:assaults` utilise le build de `dist/` avec son propre serveur temporaire : poursuite de 28 ennemis à l’Abbaye, Chrome ordinateur/mobile et WebKit mobile, intentions, budgets d’attaques et quotas. `VESPER_BASELINE_DIR` peut désigner un autre checkout déjà construit pour comparer la même population et le même trajet. Les tests unitaires couvrent notamment l’annulation des détours, le carillon, les portes, les entrées encombrées, l’aggro et le répit ; `coop-check` vérifie les intentions à travers le vrai relais.
 
 ## Reliques et distributeurs
 
@@ -101,7 +101,7 @@ Les géométries et finitions des modèles sont partagées, comme les textures. 
 
 `RunLifecycle` compile les quatre bonus et initialise leurs textures avant de terminer le chargement. `EffectsSystem` conserve les effets et la durée des bonus ; leur lévitation se joue à l’intérieur du groupe, dont le point de ramassage reste stable. `WorldReplica` et `Multiplayer` utilisent le même modèle et la même animation. Le tuple réseau des bonus reste `[id, type, x, z]` et le protocole reste en version 4.
 
-`npm run test:supplies` couvre les quatre cartes avec Chrome ordinateur/mobile et l’Abbaye/LACUNA avec WebKit mobile, les quatre effets, l’expiration, 24 bonus simultanés et les ressources partagées. `coop-check` vérifie aussi le ramassage d’un bonus de l’hôte par l’invité. Le laboratoire de développement est dans `scripts/supplies/lab.html`.
+`npm run test:supplies` couvre l’Abbaye avec Chrome ordinateur/mobile et avec WebKit mobile, les quatre effets, l’expiration, 24 bonus simultanés et les ressources partagées. `coop-check` vérifie aussi le ramassage d’un bonus de l’hôte par l’invité. Le laboratoire de développement est dans `scripts/supplies/lab.html`.
 
 Le rituel d’atout appartient à `game/tonics.js` : achat réservé, horloge suspendue en pause, effet unique au premier contact de consommation, restitution avant ce contact si le joueur tombe ou quitte. Combat, rechargement, changements d’arme et réanimation respectent cette action ; les déplacements restent disponibles. Le joueur qui possède la transaction est conservé pour éviter de créditer la partie suivante. `armory/tonic.js` place bouteille, capsule, liquide et cibles des deux mains, puis passe la main à la reprise normale de l’arme. Les repères temporels communs sont dans `content/services.js`. Les quatre variantes de bouteille sont préparées et compilées avant le démarrage. Aucun champ réseau n’est ajouté ; chaque invité consomme son propre atout. `tonic-check` vérifie les prises, le contact à la bouche, les six armes, les commandes et l’interruption ; `coop-check` couvre la consommation d’un invité.
 
@@ -141,7 +141,7 @@ Toute évolution du format des messages doit adapter émetteur, validation et le
 
 `FrameClock` plafonne les images à 30 ou 60 Hz indépendamment de l'écran. La simulation utilise le temps écoulé entre les images acceptées. En pause et en fin de partie, le rendu s'arrête après la dernière image ; `view.needsRender` et `requestFrame()` permettent un nouveau rendu lors d'un redimensionnement ou d'un changement de réglage. Le menu et la pause conservent seulement un rappel audio à 10 Hz. Un onglet masqué suspend rendu et simulation ; le retour affiche la pause avant reprise explicite.
 
-La passe d'occlusion réutilise les matrices calculées par la passe du monde qui la précède. Conserver cet ordre de rendu. `thermal-check` compare les pixels avec la passe d'origine sur les trois cartes et vérifie pause, reprise, réglages, visibilité et destruction.
+La passe d'occlusion réutilise les matrices calculées par la passe du monde qui la précède. Conserver cet ordre de rendu. `thermal-check` compare les pixels avec la passe d'origine à l’Abbaye et vérifie pause, reprise, réglages, visibilité et destruction.
 
 `RunLifecycle` possède la construction et le nettoyage des ressources de partie. Un seul chargement peut être actif ; chaque étape asynchrone vérifie que la demande est encore valide. Échec, annulation et retour au menu libèrent les ressources déjà créées. `Game.destroy()` arrête aussi la boucle et les contrôles de la vue.
 

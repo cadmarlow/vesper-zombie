@@ -33,7 +33,7 @@ const open = async (mobile = false, portrait = false) => {
     )
       errors.push(message.text());
   });
-  await openGameAudit(page);
+  await openGameAudit(page, "abbey");
   return page;
 };
 const playing = (page) =>
@@ -69,6 +69,7 @@ try {
       () => !window.__vesper.world && !window.__vesper.enemies.length,
     ),
   );
+  await solo.click("[data-mode=abbey]");
   await solo.click("#play-button");
   await playing(solo);
   check(
@@ -84,7 +85,7 @@ try {
       new Promise((resolve) => {
         release = resolve;
       });
-    const starting = g.start("station", "normal", true);
+    const starting = g.start("abbey", "normal", true);
     while (!release) await new Promise((resolve) => setTimeout(resolve, 10));
     g.menu();
     g.renderer.compileAsync = compile;
@@ -101,12 +102,13 @@ try {
       () => window.__vesper.state === "menu" && !window.__vesper.world,
     ),
   );
+  await solo.click("[data-mode=abbey]");
   await solo.click("#play-button");
   await playing(solo);
   check("relaunch succeeds after cancelling loading", true);
   await solo.context().close();
 
-  for (const map of ["abbey", "station", "abyss"]) {
+  for (const map of ["abbey"]) {
     const host = await open(),
       peer = await open(true, map === "abbey");
     await host.click("#coop-button");
@@ -129,7 +131,6 @@ try {
         .innerText()
         .then((text) => text.includes("<b>Bravo</b>")),
     );
-    await host.selectOption("#coop-map", map);
     await host.click("#coop-start");
     if (map === "abbey") {
       await peer.waitForSelector("#mobile-orientation:not(.hidden)");

@@ -6,6 +6,7 @@ const scripts = process.argv.slice(2).length
   ? process.argv.slice(2)
   : [
       "menu-check",
+      "ward-check",
       "updates-check",
       "smoke",
       "input-check",
@@ -26,17 +27,16 @@ const scripts = process.argv.slice(2).length
       "thermal-check",
       "zombie-check",
       "locomotion-check",
-      "abyss-check",
       "remaster-check",
       "blood-check",
       "crawler-check",
     ];
 const allowed = new Set([
+  "ward-check",
   "updates-check",
   "foundation-check",
   "stability-check",
   "coop-check",
-  "abyss-check",
   "menu-check",
   "zombie-check",
   "locomotion-check",
@@ -58,7 +58,6 @@ const allowed = new Set([
   "remaster-check",
   "blood-check",
   "crawler-check",
-  "lacuna-check",
 ]);
 const report = {
   started: new Date().toISOString(),

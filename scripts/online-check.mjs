@@ -138,11 +138,15 @@ try {
   ]) {
     await page.setViewportSize({ width, height });
     const response = await page.goto(url);
-    await page.locator("#play-button").waitFor();
+    await page.locator("[data-mode=abbey]").waitFor();
     await page.evaluate(() => document.fonts.ready);
     const layout = await page.evaluate(() => {
-      const a = document.querySelector(".hero-copy").getBoundingClientRect();
-      const b = document.querySelector(".deployment").getBoundingClientRect();
+      const a = document
+        .querySelector(".mode-card[data-map=ward]")
+        .getBoundingClientRect();
+      const b = document
+        .querySelector(".mode-card[data-map=abbey]")
+        .getBoundingClientRect();
       return {
         overflow: document.documentElement.scrollWidth > innerWidth,
         overlap:
@@ -166,8 +170,8 @@ try {
   await page.locator("#close-panel").click();
   await page.locator('[data-panel="archives"]').click();
   check(
-    "Online archives contain all four maps, five enemy types and the Archonte",
-    (await page.locator(".archive-maps article").count()) === 4 &&
+    "Online archives contain both maps, five enemy types and the Archonte",
+    (await page.locator(".archive-maps article").count()) === 2 &&
       (await page.locator(".bestiary-grid article").count()) === 6,
   );
   await page.locator("#close-panel").click();
@@ -214,10 +218,11 @@ try {
       page = await context.newPage();
       observe(page, `${engine}-${profile}`);
       const touch = !!options.hasTouch;
-      for (const map of ["abbey", "station", "abyss", "lacuna"]) {
+      for (const map of ["abbey"]) {
         const label = `${engine} ${profile} ${map}`;
         await page.goto(url);
-        await press(`[data-map="${map}"]`, touch);
+
+        await press("[data-mode=" + map + "]", touch);
         const start = Date.now();
         await press("#play-button", touch);
         if (touch && page.viewportSize().width < page.viewportSize().height) {
@@ -238,9 +243,6 @@ try {
           (await page.locator("#hud-map").innerText()).includes(
             {
               abbey: "ABBAYE",
-              station: "BORÉAL",
-              abyss: "NÉRÉIDE",
-              lacuna: "LACUNA",
             }[map],
           ) && (await page.evaluate(() => window.__vesper === undefined)),
         );

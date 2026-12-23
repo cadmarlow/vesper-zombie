@@ -106,7 +106,7 @@ export class HordeAudio {
   }
   detach() {
     if (active === this) active = null;
-    for (const v of this.voices) this.stopVoice(v);
+    for (const v of [...this.voices]) this.stopVoice(v);
     this.voices = [];
     for (const b of this.beds) {
       try {
@@ -184,7 +184,11 @@ export class HordeAudio {
       // Air absorption: distant voices lose their top end.
       filter = ctx.createBiquadFilter();
       filter.type = "lowpass";
-      filter.frequency.value = 18000 / (1 + distance * 0.18);
+      const wall =
+        this.run.phase === "mission" &&
+        !this.run.navigation.clear(listener, position, 0);
+      filter.frequency.value = wall ? 810 : 18000 / (1 + distance * 0.18);
+      if (wall) out.gain.value *= 0.63;
       panner = ctx.createPanner();
       panner.panningModel = this.mobile ? "equalpower" : "HRTF";
       panner.distanceModel = "inverse";
@@ -409,6 +413,23 @@ export class HordeAudio {
     for (const voice of this.voices) {
       if (!voice.owner || !voice.panner) continue;
       const head = voice.owner.userData.head;
+      if (
+        this.run.phase === "mission" &&
+        this.run.time >= (voice.nextOcclusion || 0)
+      ) {
+        voice.nextOcclusion = this.run.time + 0.1;
+        const wall = !this.run.navigation.clear(
+          cam.position,
+          voice.owner.position,
+          0,
+        );
+        const d = voice.owner.position.distanceTo(cam.position);
+        voice.filter.frequency.setTargetAtTime(
+          wall ? 810 : 18000 / (1 + d * 0.18),
+          ctx.currentTime,
+          0.054,
+        );
+      }
       if (head)
         setPosition(
           voice.panner,
@@ -422,7 +443,8 @@ export class HordeAudio {
     let near = 0;
     for (const e of enemies) {
       const model = e.model;
-      if (!model.userData.horde || e.dead || model.position.y < -0.3) continue;
+      if (!model.userData.horde || e.dead || e.prone || model.position.y < -0.3)
+        continue;
       const d = model.position.distanceTo(cam.position);
       if (d < 26) near++;
       const v = this.voiceOf(model);

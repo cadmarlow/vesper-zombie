@@ -39,7 +39,7 @@ async function render(name) {
   await page.screenshot({ path: `${out}/${name}.png` });
 }
 try {
-  await openGameAudit(page);
+  await openGameAudit(page, "abbey");
   await page.locator("#play-button").click();
   await page.waitForFunction(() => window.__vesper?.state === "playing");
   await page.evaluate(() => {
@@ -49,7 +49,7 @@ try {
   await page.addStyleTag({
     content: "#announcement,#toast-container { visibility:hidden!important; }",
   });
-  for (const map of ["abbey", "station"]) {
+  for (const map of ["abbey"]) {
     await page.evaluate(async (map) => {
       const g = window.__vesper;
       await g.start(map, "normal", true);
@@ -200,7 +200,6 @@ try {
   // A nearby zombie survives the wind-up, then takes exactly one strike at contact.
   await page.evaluate(() => {
     const g = window.__vesper;
-    g.world.id = "station";
     g.spawnEnemy("brute", g.player.position.clone().set(0, 0, 18));
     g.enemies.at(-1).model.position.y = 0;
     g.enemies.at(-1).health = 1000;
@@ -312,13 +311,10 @@ try {
     isMobile: true,
   });
   mobile.on("pageerror", (e) => errors.push(e.message));
-  for (const [map, width, height] of [
-    ["abbey", 844, 390],
-    ["station", 844, 390],
-  ]) {
+  for (const [map, width, height] of [["abbey", 844, 390]]) {
     await mobile.setViewportSize({ width, height });
-    await openGameAudit(mobile);
-    await mobile.locator(`[data-map="${map}"]`).tap();
+    await openGameAudit(mobile, "abbey");
+
     await mobile.locator("#play-button").tap();
     await mobile.waitForFunction(() => window.__vesper?.state === "playing");
     await mobile.evaluate(() => {

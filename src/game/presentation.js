@@ -38,7 +38,7 @@ export class Presentation {
     this.scene = new T.Scene();
     const pmrem = new T.PMREMGenerator(this.renderer);
     const room = new RoomEnvironment();
-    this.environmentTarget = pmrem.fromScene(room, 0.045);
+    this.environmentTarget = pmrem.fromScene(room, 0.04);
     this.scene.environment = this.environmentTarget.texture;
     this.scene.environmentIntensity = 0.38;
     room.dispose();
@@ -114,6 +114,104 @@ export class Presentation {
     this.scene.add(this.flashlight, this.flashlight.target);
     this.flashlight.visible = true;
   }
+  // Three r185 caches each WebGPU material's bound textures across frames.
+  // Removing a normal or AO map invalidates that cache. Keep these bindings
+  // stable and scale resolution, screen effects and LOD on this backend.
+  get surfaceQuality() {
+    return this.gpu ? "high" : this.run.settings.quality;
+  }
+  async enableWardGPU() {
+    if (
+      !navigator.gpu ||
+      this.gpuFailed ||
+      new URLSearchParams(location.search).get("renderer") === "webgl"
+    )
+      return;
+    try {
+      const { createWardRenderer } = await import("../gpu/ward.js");
+      const gpu = await createWardRenderer(this);
+      if (this.run.state !== "loading") {
+        gpu.dispose();
+        return;
+      }
+      this.gl = {
+        renderer: this.renderer,
+        composer: this.composer,
+        environmentTarget: this.environmentTarget,
+      };
+      this.gpu = gpu;
+      this.renderer = gpu.renderer;
+      this.composer = gpu;
+      this.environmentTarget = gpu.studio;
+      this.viewScene.environment = this.scene.environment = gpu.studio.texture;
+      this.renderSize = null;
+      this.resize();
+    } catch (error) {
+      this.restoreWebGL(error);
+    }
+  }
+  restoreWebGL(error) {
+    if (error) {
+      console.warn("Pavillon 13 · retour à WebGL", error);
+      this.gpuFailed = true;
+    }
+    if (!this.gpu) return;
+    const gpu = this.gpu;
+    this.gpu = null;
+    this.lensSplash = null;
+    Object.assign(this, this.gl);
+    this.gl = null;
+    for (const camera of [this.camera, this.viewCamera]) {
+      camera.coordinateSystem = T.WebGLCoordinateSystem;
+      camera.updateProjectionMatrix();
+    }
+    this.scene.environment = this.viewScene.environment =
+      this.environmentTarget.texture;
+    if (this.mapEnvironment) {
+      this.mapEnvironment.dispose();
+      this.mapEnvironment = null;
+    }
+    this.flashlight.shadow.map?.dispose();
+    this.flashlight.shadow.map = null;
+    this.flashlight.shadow.camera.coordinateSystem = T.WebGLCoordinateSystem;
+    this.flashlight.shadow.camera.updateProjectionMatrix();
+    this.renderSize = null;
+    gpu.dispose();
+    this.resize();
+    if (error && this.run.world) this.setBodyCamera(true);
+  }
+  setBodyCamera(enabled) {
+    const lamp = this.flashlight;
+    this.film.uniforms.bodyCam.value = enabled ? 1 : 0;
+    this.film.uniforms.impact.value = 0;
+    this.renderer.toneMappingExposure = enabled ? 1.18 : 1.04;
+    this.bloom.strength = enabled ? 0.27 : 0.23;
+    this.bloom.threshold = enabled ? 0.93 : 1.35;
+    this.weaponKey.intensity = enabled ? 0.42 : 2.1;
+    this.weaponRim.intensity = enabled ? 0.34 : 1.5;
+    lamp.visible = true;
+    lamp.castShadow = enabled;
+    lamp.color.set(enabled ? 0xfff1d9 : 0xd5e8e3);
+    lamp.intensity = enabled ? 63 : 18;
+    lamp.distance = enabled ? 28 : 23;
+    lamp.angle = enabled ? 0.54 : 0.5;
+    lamp.penumbra = enabled ? 0.38 : 0.65;
+    lamp.map = null;
+    if (enabled) {
+      this.reflector ??= lampPattern();
+      lamp.map = this.reflector;
+      const resolution =
+        this.run.touch || this.run.settings.quality === "low" ? 512 : 1024;
+      if (lamp.shadow.mapSize.x !== resolution) {
+        lamp.shadow.map?.dispose();
+        lamp.shadow.map = null;
+      }
+      lamp.shadow.mapSize.setScalar(resolution);
+      lamp.shadow.normalBias = 0.018;
+      lamp.shadow.bias = -0.00022;
+      lamp.shadow.camera.near = 0.12;
+    }
+  }
   resize() {
     this.needsRender = true;
     const w = innerWidth,
@@ -151,10 +249,17 @@ export class Presentation {
     if (!previous || previous.w !== w || previous.h !== h)
       this.renderer.setSize(w, h);
     // The composer otherwise stays at 1× and stretches the world on Retina screens.
-    if (!previous || previous.composerRatio !== composerRatio)
-      this.composer.setPixelRatio(composerRatio);
-    if (!previous || previous.w !== w || previous.h !== h)
-      this.composer.setSize(w, h);
+    if (this.gpu) {
+      this.gpu.resize(
+        this.renderer.domElement.width,
+        this.renderer.domElement.height,
+      );
+    } else {
+      if (!previous || previous.composerRatio !== composerRatio)
+        this.composer.setPixelRatio(composerRatio);
+      if (!previous || previous.w !== w || previous.h !== h)
+        this.composer.setSize(w, h);
+    }
     this.renderSize = { w, h, ratio, composerRatio };
     this.antialias.uniforms.resolution.value.set(
       1 / (w * ratio),
@@ -179,6 +284,7 @@ export class Presentation {
     this.bloom.enabled = this.run.settings.quality !== "low";
   }
   dispose() {
+    this.restoreWebGL();
     this.viewEffects?.dispose();
     this.viewModel?.dispose();
     for (const pass of this.composer.passes) pass.dispose?.();
@@ -186,6 +292,34 @@ export class Presentation {
     disposeModel(this.knife);
     disposeModel(this.knifeTrail);
     this.environmentTarget.dispose();
+    this.flashlight.shadow.dispose();
+    this.reflector?.dispose();
     this.renderer.dispose();
   }
+}
+
+// A flashlight reflector projects a hot centre, spill and a narrow outer ring.
+// Use a linear texture so the values below directly modulate incident light.
+function lampPattern() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const ctx = c.getContext("2d");
+  const falloff = ctx.createRadialGradient(131, 126, 1, 128, 128, 128);
+  for (const [at, value] of [
+    [0, 255],
+    [0.15, 243],
+    [0.29, 186],
+    [0.34, 130],
+    [0.36, 144],
+    [0.42, 83],
+    [0.67, 53],
+    [0.76, 64],
+    [0.79, 46],
+    [0.96, 12],
+    [1, 0],
+  ])
+    falloff.addColorStop(at, `rgb(${value},${value},${value})`);
+  ctx.fillStyle = falloff;
+  ctx.fillRect(0, 0, 256, 256);
+  return new T.CanvasTexture(c);
 }
