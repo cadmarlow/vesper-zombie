@@ -1,6 +1,8 @@
 // Shared wire contract. No DOM, Three.js or Node dependencies.
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 export const MAX_PLAYERS = 4;
+/** What a team can play. The first is what a room opens on by default. */
+export const COOP_MAPS = Object.freeze(["ward", "abbey"]);
 export const MAX_MESSAGE_BYTES = 128 * 1024;
 export const PLAYER_FLAGS = Object.freeze({
   CROUCH: 1,
@@ -10,7 +12,12 @@ export const PLAYER_FLAGS = Object.freeze({
   AIM: 16,
   DEAD: 32,
   REVIVING: 64,
+  /** The lamp is on: in the dark, that is what the infected notice. */
+  LIGHT: 128,
+  /** Nobody at the controls: the horde leaves this body alone. */
+  AWAY: 256,
 });
+const ALL_FLAGS = Object.values(PLAYER_FLAGS).reduce((a, b) => a | b, 0);
 export const HOST_EVENTS = new Set([
   "damage",
   "score",
@@ -26,6 +33,22 @@ export const HOST_EVENTS = new Set([
   "pause",
   "revived",
   "eliminated",
+  "return",
+]);
+/**
+ * What must reach a player even if their connection drops at that very
+ * moment: the relay numbers these and hands them over when they are back.
+ */
+export const LASTING_EVENTS = new Set([
+  "score",
+  "reward",
+  "weapon",
+  "purchase",
+  "wave",
+  "end",
+  "revived",
+  "eliminated",
+  "return",
 ]);
 export const PEER_EVENTS = new Set([
   "input",
@@ -63,7 +86,7 @@ export function validPlayer(m) {
     integer(m.l, 0, 3) &&
     finite(m.hp, 0, 180) &&
     finite(m.mhp, 1, 180) &&
-    integer(m.f, 0, 127) &&
+    integer(m.f, 0, ALL_FLAGS) &&
     (m.r === undefined || integer(m.r, 0)) &&
     integer(m.points, 0) &&
     integer(m.grenades, 0, 5)
@@ -95,7 +118,10 @@ export function validEvent(m) {
         [m.vx, m.vy, m.vz].every((v) => finite(v, -20, 20))
       );
     case "pause":
-      return typeof m.paused === "boolean";
+      return (
+        typeof m.paused === "boolean" &&
+        (m.by === undefined || integer(m.by, 1))
+      );
     case "damage":
       return (
         finite(m.amount, 0, 10000) &&
@@ -132,8 +158,13 @@ export function validEvent(m) {
       return true;
     case "explode":
       return [m.x, m.y, m.z].every((v) => finite(v));
+    case "return":
+      return [m.x, m.z].every((v) => finite(v));
     case "end":
-      return typeof m.victory === "boolean";
+      return (
+        typeof m.victory === "boolean" &&
+        (m.wave === undefined || integer(m.wave))
+      );
     default:
       return false;
   }
@@ -150,7 +181,7 @@ export function validSnapshot(s) {
     integer(s.n) &&
     (s.time === undefined || finite(s.time, 0, 1e9)) &&
     integer(s.wave) &&
-    ["rest", "wave"].includes(s.phase) &&
+    ["rest", "wave", "mission"].includes(s.phase) &&
     finite(s.timer) &&
     integer(s.remaining) &&
     integer(s.power, 0, 1) &&
@@ -161,8 +192,14 @@ export function validSnapshot(s) {
         contentId(s.mapState.id) &&
         integer(s.mapState.revision, 1, 100) &&
         Array.isArray(s.mapState.data) &&
-        s.mapState.data.length <= 32 &&
-        s.mapState.data.every((value) => finite(value, 0, 1e9)))) &&
+        s.mapState.data.length <= 64 &&
+        s.mapState.data.every((value) => finite(value, -1, 1e9)))) &&
+    // Bodies still on the floor: how far each has got up, 0 flat, 1 standing.
+    (s.l === undefined ||
+      rows(s.l, 128, 2, (r) => integer(r[0], 1) && finite(r[1], 0, 1))) &&
+    // Who holds whom: an infected and the player in its grip.
+    (s.g === undefined ||
+      rows(s.g, MAX_PLAYERS, 2, (r) => integer(r[0], 1) && integer(r[1], 1))) &&
     (s.c === undefined ||
       (Array.isArray(s.c) &&
         s.c.length <= 128 &&

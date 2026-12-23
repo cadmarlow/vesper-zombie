@@ -1,7 +1,14 @@
-import * as T from "three";
 import { disposeModel } from "../resources.js";
-import { createPickup, animatePickup } from "../supplies.js";
+import { LIFE } from "../content/drops.js";
+import { animatePickup, createPickup, restingPlace } from "../maps/drops.js";
 import { reserveCapacity, canStand } from "../logic.js";
+import { flyBile } from "../effects/bile.js";
+import {
+  burstPoint,
+  clank,
+  flyGrenade,
+  fuseSmoke,
+} from "../effects/grenade.js";
 
 /** effects owns its rules; commands are the explicit cross-system operations. */
 export class EffectsSystem {
@@ -21,15 +28,19 @@ export class EffectsSystem {
               ? "double"
               : "insta");
     const id = this.run.nextPickupId++;
-    const model = createPickup(type, id);
-    model.position.copy(position);
-    model.position.y = 0.65;
+    const { world } = this.run;
+    const model = createPickup(
+      world,
+      type,
+      id,
+      restingPlace(position, id, world.obstacles),
+    );
     this.view.scene.add(model);
     this.run.pickups.push({
       id,
       mesh: model,
       type,
-      life: 24,
+      life: LIFE,
     });
   }
   collect(p) {
@@ -60,12 +71,6 @@ export class EffectsSystem {
     this.emit("toast", { title: names[p.type], text: "Anomalie récupérée" });
     p.life = 0;
   }
-  burst(position, color, count = 8, force = 1) {
-    this.view.combatEffects.burst(position, color, count, force);
-  }
-  tracer(start, end, color, radius) {
-    this.view.combatEffects.tracer(start, end, color, radius);
-  }
   updateEffects(dt) {
     this.view.combatEffects.update(dt);
     for (const e of this.run.effects) {
@@ -80,10 +85,19 @@ export class EffectsSystem {
     }
     for (const p of this.run.projectiles) {
       p.life -= dt;
+      if (p.type === "grenade") {
+        const knock = flyGrenade(p, dt, this.run.world, this.view);
+        clank(this.sound, p.mesh.position, knock);
+        fuseSmoke(p, dt, this.view.combatEffects.smoke);
+        if (p.life <= 0)
+          this.commands.explode(burstPoint(p, this.run.world), p.owner ?? null);
+        continue;
+      }
       const prev = p.mesh.position.clone();
-      if (p.type === "grenade") p.velocity.y -= dt * 9;
+      p.velocity.y -= dt * (p.weight || 0);
       p.mesh.position.addScaledVector(p.velocity, dt);
-      p.mesh.rotation.x += dt * 5;
+      flyBile(p.mesh, p.velocity, this.run.time);
+      this.view.combatEffects.trail(p, dt);
       if (p.mesh.position.y < 0.11) {
         p.mesh.position.y = 0.11;
         p.velocity.y = Math.abs(p.velocity.y) * 0.35;
@@ -108,7 +122,7 @@ export class EffectsSystem {
         p.mesh.position.distanceTo(this.view.camera.position) <
           (this.run.player.crouched ? 0.43 : 0.65)
       ) {
-        this.commands.hurt(13);
+        this.commands.hurt(13, null, { bile: true });
         p.life = 0;
       }
       if (p.type === "acid" && p.life > 0 && this.run.session?.host)
@@ -130,11 +144,8 @@ export class EffectsSystem {
             p.life = 0;
           }
         }
-      if (p.life <= 0 && p.type === "grenade")
-        this.commands.explode(
-          p.mesh.position.clone().add(new T.Vector3(0, 0.35, 0)),
-          p.owner ?? null,
-        );
+      if (p.life <= 0 && p.type === "acid")
+        this.view.combatEffects.splatter(p.mesh.position, p.velocity);
     }
     for (const p of this.run.pickups) {
       p.life -= dt;

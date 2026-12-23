@@ -1,9 +1,9 @@
-// Grip fitting for the armory lab: measures how the gloved hands meet the
-// weapon (penetration, contact) and closes each finger joint until its
-// phalanx rests on the surface, the way a hand closes on a grip. Offline:
-// the results are baked into src/armory/catalog.js.
-//   await lab.fit.report()            per-segment depth / contact
-//   await lab.fit.fingers("right")    contact curls for the rest grip
+// Grip fitting for the armory lab: closes the gloved hands on a weapon the way
+// a hand does. The wrist and every joint move together until the finger pads
+// rest on the surface, nothing passes through it and the hand stays close to
+// a natural pose. Offline: the results are baked into src/armory/catalog.js.
+//   lab.fit.report()                  depth and contact of each segment
+//   lab.fit.grasp("right", spec)      solve a rest grip (see grasp below)
 import * as T from "three";
 
 const CELL = 0.01;
@@ -14,21 +14,23 @@ const SEGMENTS = {
   3: ["3", "31", "32"],
   4: ["4", "41", "42"],
 };
-// Closing rates (MCP, PIP, DIP) and anatomical limits.
-const RATE = [1, 1.15, 0.75];
-const LIMIT = [1.6, 1.85, 1.3];
 // Thumb: [opposition, abduction, MCP flexion, IP flexion] ranges.
-const THUMB_RANGE = [
-  [-0.3, 1.5],
-  [-0.9, 0.9],
-  [-0.2, 1.1],
-  [-0.2, 1.3],
-];
-const FINGER_RANGE = [
-  [-0.1, 1.6],
-  [0, 1.85],
-  [0, 1.3],
-];
+const RANGE = {
+  thumb: [
+    [-0.6, 1.5],
+    [-0.9, 0.9],
+    [-0.25, 1.1],
+    [-0.35, 1.3],
+  ],
+  finger: [
+    [-0.25, 1.6],
+    [0, 1.85],
+    [-0.1, 1.2],
+  ],
+};
+// Distances beyond this are not told apart.
+const REACH = 0.02;
+const DIGITS = ["index", "middle", "ring", "pinky", "thumb"];
 
 const a = new T.Vector3(),
   b = new T.Vector3(),
@@ -171,547 +173,526 @@ export class Collider {
   }
 }
 
+/**
+ * Distance to a solid on a grid, negative inside. Space that cannot be
+ * reached from outside (magazine well, bore) counts as inside: a finger that
+ * went through a wall would otherwise feel free behind it.
+ */
+class Field {
+  constructor(collider, centre, half, step = 0.0025, hollow = true) {
+    this.step = step;
+    this.low = centre.clone().subScalar(half);
+    const n = (this.n = Math.ceil((2 * half) / step) + 1);
+    const d = (this.d = new Float32Array(n * n * n).fill(REACH));
+    const point = new T.Vector3();
+    const busy = new Map();
+    const cell = (v) => Math.floor(v / CELL);
+    const near = (x, y, z) => {
+      const key = cellKey(x, y, z);
+      if (!busy.has(key)) {
+        let found = false;
+        for (let i = -1; i < 2 && !found; i++)
+          for (let j = -1; j < 2 && !found; j++)
+            for (let k = -1; k < 2 && !found; k++)
+              found = collider.grid.has(cellKey(x + i, y + j, z + k));
+        busy.set(key, found);
+      }
+      return busy.get(key);
+    };
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < n; j++)
+        for (let k = 0; k < n; k++) {
+          point.set(i, j, k).multiplyScalar(step).add(this.low);
+          if (!near(cell(point.x), cell(point.y), cell(point.z))) continue;
+          const v = collider.distance(point, REACH);
+          if (v !== Infinity) d[(i * n + j) * n + k] = v;
+        }
+    if (hollow) this.fill();
+  }
+  fill() {
+    const { n, d, step } = this;
+    const side = [n * n, n, 1];
+    const open = new Uint8Array(d.length);
+    const stack = [];
+    const enter = (i) => {
+      if (open[i] || d[i] <= step / 2) return;
+      open[i] = 1;
+      stack.push(i);
+    };
+    const edge = (i) => {
+      const c = [Math.floor(i / side[0]), Math.floor(i / n) % n, i % n];
+      return c;
+    };
+    for (let i = 0; i < d.length; i++)
+      if (edge(i).some((v) => v === 0 || v === n - 1)) enter(i);
+    while (stack.length) {
+      const i = stack.pop(),
+        c = edge(i);
+      for (let a = 0; a < 3; a++) {
+        if (c[a] > 0) enter(i - side[a]);
+        if (c[a] < n - 1) enter(i + side[a]);
+      }
+    }
+    // Nodes next to the open air keep their exact distance; depth grows from
+    // them, in two sweeps.
+    const deep = new Float32Array(d.length).fill(-1);
+    for (let i = 0; i < d.length; i++) {
+      if (open[i]) deep[i] = d[i];
+      else {
+        const c = edge(i);
+        const shore = side.some(
+          (s, a) => (c[a] > 0 && open[i - s]) || (c[a] < n - 1 && open[i + s]),
+        );
+        if (shore) deep[i] = d[i];
+      }
+    }
+    const ways = [];
+    for (let x = -1; x < 2; x++)
+      for (let y = -1; y < 2; y++)
+        for (let z = -1; z < 2; z++) {
+          const o = x * side[0] + y * side[1] + z;
+          if (o < 0) ways.push([o, x, y, z, Math.hypot(x, y, z) * step]);
+        }
+    for (const sweep of [1, -1])
+      for (let t = 0; t < d.length; t++) {
+        const i = sweep > 0 ? t : d.length - 1 - t;
+        if (open[i]) continue;
+        const c = edge(i);
+        for (const [o, x, y, z, far] of ways) {
+          const q = [c[0] + x * sweep, c[1] + y * sweep, c[2] + z * sweep];
+          if (q.some((v) => v < 0 || v >= n)) continue;
+          const v = deep[i + o * sweep];
+          if (v > -1) deep[i] = Math.max(deep[i], v - far);
+        }
+      }
+    this.d = deep;
+  }
+  at(v) {
+    const { n, d, step, low } = this;
+    const x = (v.x - low.x) / step,
+      y = (v.y - low.y) / step,
+      z = (v.z - low.z) / step;
+    const i = Math.floor(x),
+      j = Math.floor(y),
+      k = Math.floor(z);
+    if (i < 0 || j < 0 || k < 0 || i > n - 2 || j > n - 2 || k > n - 2)
+      return REACH;
+    const f = x - i,
+      g = y - j,
+      h = z - k,
+      o = (i * n + j) * n + k;
+    const line = (o) => d[o] + (d[o + 1] - d[o]) * h;
+    const face = (o) => line(o) + (line(o + n) - line(o)) * g;
+    return face(o) + (face(o + n * n) - face(o)) * f;
+  }
+}
+
+/** Small seeded generator: a fit gives the same grip twice. */
+function normal(seed) {
+  const next = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return () =>
+    Math.sqrt(-2 * Math.log(1 - next())) * Math.cos(2 * Math.PI * next());
+}
+
+/** Matrix adaptation evolution strategy (Beyer and Sendhoff 2017). */
+function evolve(energy, start, { generations, seed, sigma = 1 }) {
+  const N = start.length,
+    random = normal(seed);
+  const count = 2 * (4 + Math.floor(3 * Math.log(N))),
+    parents = count / 2;
+  let w = Array.from(
+    { length: parents },
+    (_, i) => Math.log(parents + 0.5) - Math.log(i + 1),
+  );
+  const total = w.reduce((s, v) => s + v);
+  w = w.map((v) => v / total);
+  const mass = 1 / w.reduce((s, v) => s + v * v, 0);
+  const cs = (mass + 2) / (N + mass + 5),
+    c1 = 2 / ((N + 1.3) ** 2 + mass),
+    cm = Math.min(1 - c1, (2 * (mass - 2 + 1 / mass)) / ((N + 2) ** 2 + mass)),
+    ds = 1 + cs + 2 * Math.max(0, Math.sqrt((mass - 1) / (N + 1)) - 1),
+    norm = Math.sqrt(N) * (1 - 1 / (4 * N) + 1 / (21 * N * N));
+  let y = start.slice(),
+    path = new Array(N).fill(0),
+    M = start.map((_, i) => start.map((_, j) => +(i === j)));
+  const best = { x: start.slice(), value: energy(start) };
+  const times = (v) => M.map((row) => row.reduce((s, m, j) => s + m * v[j], 0));
+  for (let t = 0; t < generations; t++) {
+    const brood = Array.from({ length: count }, () => {
+      const z = start.map(random),
+        d = times(z),
+        x = y.map((v, i) => v + sigma * d[i]);
+      return { z, d, x, value: energy(x) };
+    }).sort((a, b) => a.value - b.value);
+    if (brood[0].value < best.value)
+      Object.assign(best, { x: brood[0].x, value: brood[0].value });
+    const mean = (key) =>
+      start.map((_, i) => w.reduce((s, v, k) => s + v * brood[k][key][i], 0));
+    const md = mean("d"),
+      mz = mean("z");
+    y = y.map((v, i) => v + sigma * md[i]);
+    path = path.map(
+      (v, i) => (1 - cs) * v + Math.sqrt(mass * cs * (2 - cs)) * mz[i],
+    );
+    const ms = times(path);
+    M = M.map((row, i) =>
+      row.map(
+        (m, j) =>
+          m * (1 - c1 / 2 - cm / 2) +
+          (c1 / 2) * ms[i] * path[j] +
+          (cm / 2) *
+            w.reduce((s, v, k) => s + v * brood[k].d[i] * brood[k].z[j], 0),
+      ),
+    );
+    sigma *= Math.exp((cs / ds) * (Math.hypot(...path) / norm - 1));
+  }
+  return best;
+}
+
 export function createFitter(lab) {
   const vm = lab.vm;
   const arms = vm.arms;
-  const mesh = arms.mesh;
-  const bones = mesh.skeleton.bones;
-  const skinIndex = mesh.geometry.attributes.skinIndex;
-  const skinWeight = mesh.geometry.attributes.skinWeight;
-  // Vertices by dominant bone.
-  const byBone = new Map();
-  for (let i = 0; i < skinIndex.count; i++) {
-    let best = 0,
-      bone = -1;
-    for (let k = 0; k < 4; k++) {
-      const w = skinWeight.getComponent(i, k);
-      if (w > best) {
-        best = w;
-        bone = skinIndex.getComponent(i, k);
-      }
-    }
-    const name = bones[bone]?.name;
-    if (!name) continue;
-    if (!byBone.has(name)) byBone.set(name, []);
-    byBone.get(name).push(i);
-  }
   const S = { right: "R", left: "L" };
-  const verts = (side, part) => byBone.get(`Bip01_${S[side]}_${part}`) || [];
-
-  function weaponMeshes() {
-    const out = [];
-    vm.weapon.traverseVisible((o) => {
-      if (!o.isMesh || o.isSprite) return;
-      const m = Array.isArray(o.material) ? o.material[0] : o.material;
-      if (m?.blending === T.AdditiveBlending || m?.transparent) return;
-      out.push(o);
+  // One skinned mesh per arm: vertices by bone, and the pad of each segment
+  // (the side that touches what the hand holds).
+  const skins = {};
+  arms.body.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const side = o.name.endsWith("R") ? "right" : "left";
+    const { position, normal, skinIndex, skinWeight } = o.geometry.attributes;
+    const bones = o.skeleton.bones;
+    const skin = (skins[side] = {
+      mesh: o,
+      bones,
+      position,
+      skinIndex,
+      skinWeight,
+      matrices: bones.map(() => new T.Matrix4()),
+      parts: {},
+      pads: {},
     });
-    return out;
-  }
-  /** Skinned position of a vertex in the weapon frame. */
-  const inv = new T.Matrix4();
-  // Skinning matrices straight to the weapon frame, rebuilt after a pose
-  // change: K = weapon⁻¹ · mesh · bind⁻¹ · bone · boneInverse · bind.
-  const K = bones.map(() => new T.Matrix4());
-  const rest = mesh.geometry.attributes.position;
-  let stale = true;
-  const dirty = () => (stale = true);
-  const km = new T.Matrix4(),
-    kv = new T.Vector3();
-  function refresh() {
+    const inverse = o.skeleton.boneInverses;
+    const n = new T.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      let bone = -1,
+        most = 0;
+      for (let k = 0; k < 4; k++)
+        if (skinWeight.getComponent(i, k) > most) {
+          most = skinWeight.getComponent(i, k);
+          bone = skinIndex.getComponent(i, k);
+        }
+      const name = bones[bone]?.name.replace(`Bip01_${S[side]}_`, "");
+      if (name !== "Hand" && !name?.startsWith("Finger")) continue;
+      (skin.parts[name] ||= []).push(i);
+      const joint = arms.sides[side].fingers[name.slice(6)];
+      const palm = joint?.palm || arms.sides[side].handFrame.n;
+      n.fromBufferAttribute(normal, i)
+        .transformDirection(o.bindMatrix)
+        .transformDirection(inverse[bone]);
+      if (n.dot(palm) > 0.72) (skin.pads[name] ||= []).push(i);
+    }
+    skin.all = Object.values(skin.parts).flat();
+  });
+  const bone = (part) => {
+    if (part === "palm") return "Hand";
+    const k = +part.slice(-1),
+      digit = part.slice(0, -1);
+    return (
+      "Finger" +
+      (digit === "thumb" ? ["0", "01", "02"] : SEGMENTS[FINGERS[digit]])[k]
+    );
+  };
+
+  const inv = new T.Matrix4(),
+    km = new T.Matrix4(),
+    rest = new T.Vector3(),
+    moved = new T.Vector3();
+  /** Skinned vertices of one hand in the weapon frame. */
+  function refresh(side) {
     vm.weapon.updateMatrixWorld(true);
     inv.copy(vm.weapon.matrixWorld).invert();
+    const { mesh, bones, matrices } = skins[side];
     km.copy(inv).multiply(mesh.matrixWorld).multiply(mesh.bindMatrixInverse);
-    bones.forEach((bone, i) =>
-      K[i]
+    bones.forEach((b, i) =>
+      matrices[i]
         .copy(km)
-        .multiply(bone.matrixWorld)
+        .multiply(b.matrixWorld)
         .multiply(mesh.skeleton.boneInverses[i])
         .multiply(mesh.bindMatrix),
     );
-    stale = false;
   }
-  function vertex(i, out) {
-    if (stale) refresh();
-    kv.fromBufferAttribute(rest, i);
+  function vertex(side, i, out) {
+    const { position, skinIndex, skinWeight, matrices } = skins[side];
+    rest.fromBufferAttribute(position, i);
     out.set(0, 0, 0);
     for (let k = 0; k < 4; k++) {
       const w = skinWeight.getComponent(i, k);
-      if (!w) continue;
-      out.addScaledVector(
-        c2.copy(kv).applyMatrix4(K[skinIndex.getComponent(i, k)]),
-        w,
-      );
-    }
-    return out;
-  }
-  const c2 = new T.Vector3();
-  function collider(side, extra = []) {
-    vm.weapon.updateMatrixWorld(true);
-    arms.root.updateMatrixWorld(true);
-    inv.copy(vm.weapon.matrixWorld).invert();
-    // The weapon at rest, hashed once per model.
-    if (weaponCol.weapon !== vm.weapon) {
-      weaponCol.weapon = vm.weapon;
-      weaponCol.col = new Collider(weaponMeshes(), vm.weapon);
-    }
-    if (!extra.includes("hand")) return weaponCol.col;
-    // The support hand wraps the firing hand: its glove is a surface too.
-    const col = handCollider(side === "left" ? "right" : "left");
-    // Union of solids: the nearer surface wins.
-    return {
-      distance: (point, reach) =>
-        Math.min(
-          weaponCol.col.distance(point, reach),
-          col.distance(point, reach),
-        ),
-    };
-  }
-  /** The glove of one hand as a collider, in its current pose. */
-  function handCollider(other) {
-    const col = new Collider([], vm.weapon);
-    {
-      const keep = new Set();
-      for (const part of [
-        "Hand",
-        ...Object.values(SEGMENTS)
-          .flat()
-          .map((s) => `Finger${s}`),
-        "Finger0",
-        "Finger01",
-        "Finger02",
-      ])
-        for (const i of verts(other, part)) keep.add(i);
-      const g = mesh.geometry;
-      for (let t = 0; t < g.index.count; t += 3) {
-        const i0 = g.index.getX(t),
-          i1 = g.index.getX(t + 1),
-          i2 = g.index.getX(t + 2);
-        if (!keep.has(i0) || !keep.has(i1) || !keep.has(i2)) continue;
-        col.add(
-          vertex(i0, new T.Vector3()),
-          vertex(i1, new T.Vector3()),
-          vertex(i2, new T.Vector3()),
+      if (w)
+        out.addScaledVector(
+          moved.copy(rest).applyMatrix4(matrices[skinIndex.getComponent(i, k)]),
+          w,
         );
-      }
     }
-    return col;
-  }
-  const weaponCol = { weapon: null, col: null };
-  let lastContact = null;
-  function depth(col, list, reach = 0.02) {
-    let min = Infinity,
-      touching = 0;
-    for (const i of list) {
-      const d = col.distance(vertex(i, c), reach);
-      if (d < min) min = d;
-      if (d < 0.002) touching++;
-    }
-    return { min, touching };
-  }
-  function segments(side) {
-    const out = { palm: verts(side, "Hand") };
-    for (const [name, f] of Object.entries(FINGERS))
-      SEGMENTS[f].forEach(
-        (s, k) => (out[`${name}${k}`] = verts(side, `Finger${s}`)),
-      );
-    out.thumb0 = verts(side, "Finger0");
-    out.thumb1 = verts(side, "Finger01");
-    out.thumb2 = verts(side, "Finger02");
     return out;
   }
   function settle() {
     vm.update({ ...lab.state, dt: 1e-4, time: lab.time });
     arms.root.updateMatrixWorld(true);
-    dirty();
+  }
+
+  let weaponMemo = {};
+  function weaponCollider() {
+    if (weaponMemo.weapon !== vm.weapon) {
+      const meshes = [];
+      vm.weapon.traverseVisible((o) => {
+        if (!o.isMesh || o.isSprite) return;
+        const m = Array.isArray(o.material) ? o.material[0] : o.material;
+        if (m?.blending !== T.AdditiveBlending && !m?.transparent)
+          meshes.push(o);
+      });
+      vm.weapon.updateMatrixWorld(true);
+      weaponMemo = { weapon: vm.weapon, col: new Collider(meshes, vm.weapon) };
+    }
+    return weaponMemo.col;
+  }
+  /** The glove of one hand as a solid, in its current pose. */
+  function handCollider(side) {
+    refresh(side);
+    const { mesh, all } = skins[side],
+      keep = new Set(all),
+      { index } = mesh.geometry,
+      col = new Collider([], vm.weapon);
+    for (let t = 0; t < index.count; t += 3) {
+      const corners = [0, 1, 2].map((k) => index.getX(t + k));
+      if (corners.every((i) => keep.has(i)))
+        col.add(...corners.map((i) => vertex(side, i, new T.Vector3())));
+    }
+    return col;
+  }
+  /** What a hand can touch: the weapon and, for the support hand, the other. */
+  function solid(side, others = side === "left") {
+    settle();
+    const centre = new T.Vector3().fromArray(vm.rig.grips[side].knuckle);
+    const space = vm.rig.grips[side].space;
+    const part = space && vm.weapon.userData.armory.parts[space];
+    if (part) {
+      vm.weapon.updateMatrixWorld(true);
+      vm.weapon.worldToLocal(part.localToWorld(centre));
+    }
+    const fields = [new Field(weaponCollider(), centre, 0.1)];
+    if (others)
+      fields.push(
+        new Field(
+          handCollider(side === "left" ? "right" : "left"),
+          centre,
+          0.1,
+          0.0025,
+          false,
+        ),
+      );
+    return (v) => Math.min(...fields.map((f) => f.at(v)));
+  }
+
+  const p0 = new T.Vector3(),
+    p1 = new T.Vector3();
+  /** Joints of a digit in the weapon frame, the finger tip included. */
+  function chain(side, digit) {
+    const joints = [0, 1, 2].map((k) =>
+      arms.bones[`Bip01_${S[side]}_${bone(digit + k)}`]
+        .getWorldPosition(new T.Vector3())
+        .applyMatrix4(inv),
+    );
+    joints.push(
+      joints[2].clone().multiplyScalar(1.8).addScaledVector(joints[1], -0.8),
+    );
+    return joints;
+  }
+  /** Shortest distance between two segments. */
+  function between(a, b, c, d) {
+    let best = Infinity;
+    for (let i = 0; i <= 4; i++)
+      for (let j = 0; j <= 4; j++) {
+        p0.lerpVectors(a, b, i / 4);
+        p1.lerpVectors(c, d, j / 4);
+        best = Math.min(best, p0.distanceTo(p1));
+      }
+    return best;
   }
 
   return {
-    segments,
-    collider,
-    /** Deepest penetration (mm, negative) and contact count per segment. */
-    report(sides = ["right", "left"], extra = { left: ["hand"] }) {
-      settle();
+    /** [deepest point (mm, negative inside), vertices in contact] by segment. */
+    report() {
       const out = {};
-      for (const side of sides) {
-        const col = collider(side, extra[side] || []);
-        for (const [name, list] of Object.entries(segments(side))) {
-          const { min, touching } = depth(col, list);
+      for (const side of ["right", "left"]) {
+        const far = solid(side);
+        refresh(side);
+        const { parts } = skins[side];
+        for (const name of [
+          "palm",
+          ...DIGITS.flatMap((d) => [0, 1, 2].map((k) => d + k)),
+        ]) {
+          const d = parts[bone(name)].map((i) => far(vertex(side, i, p0)));
           out[`${side}.${name}`] = [
-            min === Infinity ? null : +(min * 1000).toFixed(1),
-            touching,
+            +(Math.min(...d) * 1000).toFixed(1),
+            d.filter((v) => v < 0.002).length,
           ];
         }
       }
       return out;
     },
     /**
-     * Slide the rest grip along the palm normal until the palm rests on the
-     * surface (deepest palm vertex at -skin). Returns the new knuckle.
+     * Solve the rest grip of one hand. The spec holds
+     *   start: { knuckle, forward, lateral } (default: the catalogue)
+     *   pose: the natural pose, where the joints would like to stay
+     *   contacts: { segment: weight }, pads that must rest on something
+     *   anchors: [{ pad | joint, at: [x, y, z], weight }] in the weapon frame,
+     *     the weight being a number or one per axis
+     *   hold: list of digits that do not move
+     *   loose: how far the hand may move and turn, 1 is about 1 cm and 10°
+     *   stiff: how much it resists turning
      */
-    seat(side, { skin = 0.001, range = 0.03, parts = ["palm"] } = {}) {
-      const g = vm.rig.grips[side];
-      const f = new T.Vector3().fromArray(g.forward).normalize();
-      const l = new T.Vector3().fromArray(g.lateral);
-      l.addScaledVector(f, -l.dot(f)).normalize();
-      // Anatomical palm normal (see orthoFrame in src/armory/arms.js).
-      const n =
-        side === "right"
-          ? new T.Vector3().crossVectors(l, f)
-          : new T.Vector3().crossVectors(f, l);
-      const base = g.knuckle.slice();
-      const at = (t) => {
-        g.knuckle = base.map((v, k) => v - n.getComponent(k) * t);
-        settle();
-        const col = collider(side, side === "left" ? ["hand"] : []);
-        let min = Infinity;
-        const seg = segments(side);
-        for (const part of parts)
-          min = Math.min(min, depth(col, seg[part], 0.02).min);
-        return min;
-      };
-      // t > 0 moves the hand off the surface.
-      let lo = -range,
-        hi = range;
-      for (let i = 0; i < 18; i++) {
-        const mid = (lo + hi) / 2;
-        const d = at(mid);
-        if (d < -skin) lo = mid;
-        else hi = mid;
-      }
-      at(hi);
-      return {
-        knuckle: g.knuckle.map((v) => +v.toFixed(4)),
-        moved: +(hi * 1000).toFixed(1),
-      };
-    },
-    /**
-     * Close the fingers of the rest grip until each phalanx meets the
-     * surface: all joints close together; a phalanx that touches freezes
-     * itself and the joints before it, the tip keeps curling.
-     * skin: allowed glove compression (m).
-     */
-    fingers(
+    grasp(
       side,
       {
-        skin = 0.0015,
-        only = Object.keys(FINGERS),
-        extra,
-        start,
-        fallback = "closest",
-      } = {},
-    ) {
-      settle();
-      const r = arms.sides[side];
-      const pose = JSON.parse(JSON.stringify(vm.rig.grips[side].pose));
-      const col = collider(side, extra || (side === "left" ? ["hand"] : []));
-      const result = {},
-        contact = {};
-      for (const name of only) {
-        const f = FINGERS[name];
-        const lists = SEGMENTS[f].map((s) => verts(side, `Finger${s}`));
-        const curl = start?.[name]?.slice() || [0, 0, 0];
-        const apply = () => {
-          pose[name] = curl.slice();
-          arms.pose(r, pose);
-          r.hand.updateMatrixWorld(true);
-          dirty();
-        };
-        const free = (k) => depth(col, lists[k], 0.015).min >= -skin;
-        const touched = [false, false, false];
-        // Proximal first: each joint sweeps until its own phalanx meets the
-        // surface (the end of the first free stretch of its sweep).
-        for (let k = 0; k < 3; k++) {
-          const from = curl[k];
-          let entered = false,
-            best = from,
-            nearest = Infinity,
-            closestAt = from;
-          for (let t = from; t <= LIMIT[k] + 1e-9; t += 0.02) {
-            curl[k] = t;
-            apply();
-            // This phalanx and the ones beyond it, which it carries.
-            let d = Infinity;
-            for (let j = k; j < 3; j++)
-              d = Math.min(d, depth(col, lists[j], 0.03).min);
-            if (d >= -skin) {
-              entered = true;
-              best = t;
-              if (d < nearest) {
-                nearest = d;
-                closestAt = t;
-              }
-            } else if (entered) {
-              touched[k] = true;
-              break;
-            }
-          }
-          // Nothing to rest on: stop where the phalanx came closest to the
-          // surface rather than closing into a fist.
-          curl[k] =
-            touched[k] || nearest === Infinity || fallback === "limit"
-              ? best
-              : closestAt;
-          apply();
-        }
-        contact[name] = touched.map(Number).join("");
-
-        result[name] = curl.map((v) => +v.toFixed(2));
-      }
-      Object.defineProperty(result, "contact", {
-        value: contact,
-        enumerable: false,
-      });
-      lastContact = contact;
-      return result;
-    },
-    contact: () => lastContact,
-    /**
-     * The hollow of a closed hand, as a cylinder in the hand target frame
-     * (origin at the middle knuckle, axes f = forward, l = lateral, n =
-     * palm): for each finger, the largest empty circle inside its slab of
-     * the hand (plane normal to l); the axis runs through those centres.
-     */
-    graspAxis(side, pose) {
-      const g = vm.rig.grips[side];
-      const keep = JSON.parse(JSON.stringify(g.pose));
-      Object.assign(g.pose, pose);
-      settle();
-      const r = arms.sides[side];
-      const W = (n) =>
-        arms.bones[`Bip01_${S[side]}_${n}`]
-          .getWorldPosition(new T.Vector3())
-          .applyMatrix4(inv);
-      if (stale) refresh();
-      const origin = W("Finger2");
-      const f = W("Finger2").sub(W("Hand")).normalize();
-      const l = W("Finger1").sub(W("Finger4"));
-      l.addScaledVector(f, -l.dot(f)).normalize();
-      const n =
-        side === "right"
-          ? new T.Vector3().crossVectors(l, f)
-          : new T.Vector3().crossVectors(f, l);
-      const seg = segments(side);
-      const own = handCollider(side);
-      const pts = [];
-      for (const list of Object.values(seg))
-        for (const i of list) {
-          vertex(i, c).sub(origin);
-          pts.push([c.dot(f), c.dot(l), c.dot(n)]);
-        }
-      const mcpL = (name) =>
-        W("Finger" + FINGERS[name])
-          .sub(origin)
-          .dot(l);
-      const slabs = [];
-      for (const name of ["index", "middle", "ring", "pinky"]) {
-        const mcp = W("Finger" + FINGERS[name])
-          .sub(origin)
-          .dot(l);
-        const slab = pts.filter((q) => Math.abs(q[1] - mcp) < 0.006);
-        let best = { r: 0 };
-        // In front of the palm, under the curled fingers.
-        for (let a = -0.05; a <= 0.04; a += 0.0015)
-          for (let b = 0.0; b <= 0.08; b += 0.0015) {
-            let m = Infinity;
-            for (const q of slab)
-              m = Math.min(m, Math.hypot(q[0] - a, q[2] - b));
-            // Enclosed: hand surface within a band around the circle over
-            // most directions (the fingers, the palm, the heel).
-            const bins = new Set();
-            for (const q of slab) {
-              const d = Math.hypot(q[0] - a, q[2] - b);
-              if (d < m + 0.012)
-                bins.add(
-                  Math.floor(
-                    ((Math.atan2(q[2] - b, q[0] - a) + Math.PI) /
-                      (2 * Math.PI)) *
-                      12,
-                  ),
-                );
-            }
-            if (bins.size < 7 || m <= best.r) continue;
-            // Outside the glove, not in the thickness of the palm.
-            const at = c
-              .copy(origin)
-              .addScaledVector(f, a)
-              .addScaledVector(n, b)
-              .addScaledVector(l, mcpL(name));
-            if (own.distance(at, 0.05) > 0)
-              best = { r: m, f: a, n: b, cover: bins.size };
-          }
-        slabs.push({ name, l: mcp, ...best });
-      }
-      g.pose = keep;
-      settle();
-      return slabs.map((s) => ({
-        ...s,
-        r: +s.r.toFixed(4),
-        f: +s.f?.toFixed(4),
-        n: +s.n?.toFixed(4),
-        l: +s.l.toFixed(4),
-      }));
-    },
-    /**
-     * Fit the rest grip of one hand around the weapon: the hand frame moves
-     * (position and a small rotation) and the fingers close along a natural
-     * power-grip profile, by coordinate descent on
-     *   penetration² (every vertex) + gap² (nearest vertex of each phalanx)
-     *   + anchors (bone -> point in the weapon frame).
-     * fingers: names that must wrap; profile: curl share per joint.
-     */
-    fitHand(
-      side,
-      {
-        fingers = ["middle", "ring", "pinky"],
-        profile = [1, 1.1, 0.8],
-        profiles = {},
-        contacts = null,
+        start = {},
+        pose,
+        contacts = {},
         anchors = [],
+        hold = [],
+        loose = 1,
+        stiff = 2.5,
         skin = 0.001,
-        move = 0.004,
-        turn = 0.06,
-        rotate = true,
-        closure = 1,
-        iterations = 6,
-        extra,
-        // Digits whose joints move one by one instead of along the profile.
-        independent = [],
-      } = {},
+        generations = 260,
+        seeds = [1, 2],
+      },
     ) {
-      settle();
-      const g = vm.rig.grips[side];
-      const r = arms.sides[side];
-      const col = collider(side, extra || (side === "left" ? ["hand"] : []));
-      const base = {
-        knuckle: g.knuckle.slice(),
-        forward: g.forward.slice(),
-        lateral: g.lateral.slice(),
-      };
-      const f0 = new T.Vector3().fromArray(base.forward).normalize();
-      const l0 = new T.Vector3().fromArray(base.lateral);
+      const grip = vm.rig.grips[side];
+      Object.assign(grip, start);
+      const natural = JSON.parse(JSON.stringify(pose || grip.pose));
+      const f0 = new T.Vector3().fromArray(grip.forward).normalize();
+      const l0 = new T.Vector3().fromArray(grip.lateral);
       l0.addScaledVector(f0, -l0.dot(f0)).normalize();
-      const seg = segments(side);
-      const all = [...new Set(Object.values(seg).flat())];
-      const touch = contacts || [
-        ...fingers
-          .filter((n) => n !== "thumb")
-          .flatMap((n) => [0, 1, 2].map((k) => n + k)),
-        "palm",
-      ];
-      const pose = JSON.parse(JSON.stringify(g.pose));
-      // x: [dx, dy, dz, rx, ry, rz, ...closure per finger]
-      const x = [0, 0, 0, 0, 0, 0, ...fingers.map(() => closure)];
-      const steps = [
-        move,
-        move,
-        move,
-        turn,
-        turn,
-        turn,
-        ...fingers.map(() => 0.12),
-      ];
-      // Independent digits: one scale per joint (1 = the profile's angle).
-      const joints = [];
-      for (const n of independent) {
-        const i = fingers.indexOf(n);
-        steps[6 + i] = 0;
-        (profiles[n] || profile).forEach((_, j) => {
-          joints.push([i, j, x.length]);
-          x.push(0);
-          steps.push(0.15);
-        });
-      }
-      if (!rotate) steps[3] = steps[4] = steps[5] = 0;
+      const k0 = grip.knuckle.slice();
+      const far = solid(side);
+      const { all, parts, pads } = skins[side];
+      const digits = DIGITS.filter((d) => !hold.includes(d));
+      const slots = digits.flatMap((d) => natural[d].map((_, j) => [d, j]));
       const e = new T.Euler(),
-        qq = new T.Quaternion(),
-        w = new T.Vector3();
-      const apply = (x) => {
-        g.knuckle = base.knuckle.map((v, k) => v + x[k]);
-        qq.setFromEuler(e.set(x[3], x[4], x[5]));
-        g.forward = f0.clone().applyQuaternion(qq).toArray();
-        g.lateral = l0.clone().applyQuaternion(qq).toArray();
-        fingers.forEach(
-          (n, i) =>
-            (pose[n] = (profiles[n] || profile).map((v) => v * x[6 + i])),
-        );
-        for (const [i, j, k] of joints) {
-          const range = (fingers[i] === "thumb" ? THUMB_RANGE : FINGER_RANGE)[
-            j
-          ];
-          pose[fingers[i]][j] = Math.max(
-            range[0],
-            Math.min(range[1], pose[fingers[i]][j] + x[k]),
-          );
-        }
-        g.pose = pose;
-        settle();
+        q = new T.Quaternion();
+      const MOVE = 0.004 * loose,
+        TURN = 0.07 * loose,
+        BEND = 0.12;
+      const read = (x) => {
+        q.setFromEuler(e.set(x[3] * TURN, x[4] * TURN, x[5] * TURN));
+        const out = JSON.parse(JSON.stringify(natural));
+        let over = 0;
+        slots.forEach(([d, j], i) => {
+          const [lo, hi] = RANGE[d === "thumb" ? d : "finger"][j];
+          const v = natural[d][j] + x[6 + i] * BEND;
+          out[d][j] = Math.max(lo, Math.min(hi, v));
+          over += ((v - out[d][j]) / BEND) ** 2;
+        });
+        return {
+          over,
+          knuckle: k0.map((v, i) => v + x[i] * MOVE),
+          forward: f0.clone().applyQuaternion(q).toArray(),
+          lateral: l0.clone().applyQuaternion(q).toArray(),
+          pose: out,
+        };
       };
-      const near = new Map();
+      const near = new Float32Array(skins[side].position.count);
+      const terms = {};
       const energy = (x) => {
-        apply(x);
-        let pen = 0;
+        const { over, ...grasp } = read(x);
+        Object.assign(grip, grasp);
+        settle();
+        refresh(side);
+        let push = 0;
         for (const i of all) {
-          const d = col.distance(vertex(i, c), 0.012);
-          near.set(i, d);
-          if (d < -skin) pen += (d + skin) * (d + skin);
+          const d = (near[i] = far(vertex(side, i, p0)));
+          if (d < -skin) push += ((d + skin) * 1000) ** 2;
         }
         let gap = 0;
-        for (const name of touch) {
-          let min = Infinity;
-          for (const i of seg[name]) min = Math.min(min, near.get(i));
-          // Nothing within reach: look farther on a sparse sample.
-          if (min === Infinity)
-            for (let k = 0; k < seg[name].length; k += 4)
-              min = Math.min(min, col.distance(vertex(seg[name][k], c), 0.03));
-          const m = min === Infinity ? 0.03 : Math.max(0, min);
-          gap += m * m;
+        for (const [name, weight] of Object.entries(contacts)) {
+          const list = (pads[bone(name)] || parts[bone(name)])
+            .map((i) => near[i])
+            .sort((a, b) => a - b)
+            .slice(0, 6);
+          const mean = list.reduce((s, v) => s + v, 0) / list.length;
+          gap += weight * (Math.max(0, mean) * 1000) ** 2;
         }
-        let anchor = 0;
-        for (const a of anchors) {
-          arms.bones[`Bip01_${S[side]}_${a.bone}`]
-            .getWorldPosition(w)
-            .applyMatrix4(inv);
-          anchor += (a.weight ?? 1) * w.distanceToSquared(b.fromArray(a.at));
+        let pull = 0;
+        for (const { pad, joint, at, weight = 1 } of anchors) {
+          const c = new T.Vector3();
+          if (pad) {
+            const list = pads[bone(pad)];
+            for (const i of list) c.add(vertex(side, i, p0));
+            c.divideScalar(list.length);
+          } else
+            arms.bones[`Bip01_${S[side]}_${bone(joint)}`]
+              .getWorldPosition(c)
+              .applyMatrix4(inv);
+          at.forEach((v, i) => {
+            const w = Array.isArray(weight) ? weight[i] : weight;
+            pull += w * ((c.getComponent(i) - v) * 1000) ** 2;
+          });
         }
-        return pen * 400 + gap + anchor;
-      };
-      let best = energy(x);
-      let evals = 1;
-      for (let level = 0; level < iterations; level++) {
-        let improved = true;
-        while (improved) {
-          improved = false;
-          for (let k = 0; k < x.length; k++) {
-            if (!steps[k]) continue;
-            for (const dir of [1, -1]) {
-              const y = x.slice();
-              y[k] += dir * steps[k];
-              if (k >= 6 && k < 6 + fingers.length)
-                y[k] = Math.max(0.1, Math.min(2, y[k]));
-              const v = energy(y);
-              evals++;
-              if (v < best - 1e-12) {
-                best = v;
-                x.splice(0, x.length, ...y);
-                improved = true;
-                break;
+        // Digits do not pass through each other.
+        let cross = 0;
+        const chains = DIGITS.map((d) => chain(side, d));
+        for (let a = 0; a < 5; a++)
+          for (let b = a + 1; b < 5; b++) {
+            if (b < 4 && b > a + 1) continue;
+            const least = b === 4 ? 0.0165 : 0.0145;
+            for (let i = 1; i < 3; i++)
+              for (let j = 1; j < 3; j++) {
+                const d = between(
+                  chains[a][i],
+                  chains[a][i + 1],
+                  chains[b][j],
+                  chains[b][j + 1],
+                );
+                if (d < least) cross += ((least - d) * 1000) ** 2;
               }
-            }
           }
-        }
-        for (let k = 0; k < steps.length; k++) steps[k] /= 2;
+        let strain = 0;
+        for (let i = 0; i < x.length; i++)
+          strain += x[i] * x[i] * (i < 3 ? 0.35 : i < 6 ? stiff : 1);
+        // Neighbours bend alike.
+        const bends = ["middle", "ring", "pinky"].map((d) => grasp.pose[d]);
+        for (let i = 0; i < 2; i++)
+          for (let j = 0; j < 3; j++)
+            strain += ((bends[i][j] - bends[i + 1][j]) / 0.3) ** 2;
+        Object.assign(terms, { push, gap, pull, cross, strain, over });
+        return 2 * push + 2 * gap + pull + 3 * cross + strain + 20 * over;
+      };
+      let best = null;
+      const zero = new Array(6 + slots.length).fill(0);
+      for (const seed of seeds) {
+        const found = evolve(energy, zero, { generations, seed });
+        if (!best || found.value < best.value) best = found;
       }
-      apply(x);
-      const round = (a, n = 4) => a.map((v) => +v.toFixed(n));
+      const value = energy(best.x);
+      const round = (v, n) => v.map((c) => +c.toFixed(n));
       return {
-        knuckle: round(g.knuckle),
-        forward: round(g.forward),
-        lateral: round(g.lateral),
-        pose: Object.fromEntries(fingers.map((n) => [n, round(pose[n], 2)])),
-        closure: round(x.slice(6), 3),
-        energy: best,
-        evals,
+        knuckle: round(grip.knuckle, 4),
+        forward: round(grip.forward, 4),
+        lateral: round(grip.lateral, 4),
+        pose: Object.fromEntries(
+          Object.entries(grip.pose).map(([d, v]) => [
+            d,
+            Array.isArray(v) ? round(v, 2) : v,
+          ]),
+        ),
+        energy: +value.toFixed(1),
+        terms: Object.fromEntries(
+          Object.entries(terms).map(([k, v]) => [k, +v.toFixed(1)]),
+        ),
       };
     },
   };

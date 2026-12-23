@@ -10,7 +10,7 @@
   inset: 0;
   height: var(--app-height, 100dvh);
   z-index: 100;
-  background: #080f13;
+  background: #070707;
   display: grid;
   place-items: center;
   padding: 28px;
@@ -21,7 +21,7 @@
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(#061014c9, #061014f5),
+    linear-gradient(#060606c9, #060606f5),
     url("/art/necrose.webp") 65% center/cover;
   opacity: 0.8;
 }
@@ -32,7 +32,7 @@
 .orientation-card > .icon {
   width: 56px;
   height: 56px;
-  color: #e4ab7f;
+  color: var(--accent);
   transform: rotate(-90deg);
   margin-bottom: 27px;
 }
@@ -47,28 +47,28 @@
 }
 .orientation-card p {
   font-size: 15px;
-  color: #b9c6c5;
+  color: #c5c3bd;
   line-height: 1.6;
 }
 .orientation-controls {
   display: flex;
   gap: 28px;
   justify-content: center;
-  border-block: 1px solid #c3d1cb22;
+  border-block: 1px solid #d0cec722;
   padding: 20px 0;
   margin: 30px 0;
-  color: #b5c3c2;
+  color: #c2c0ba;
   font-size: 12px;
 }
 .orientation-controls b {
   display: block;
   font-size: 8px;
   letter-spacing: 1.6px;
-  color: #e5b78f;
+  color: var(--accent);
   margin-bottom: 8px;
 }
 .orientation-card > small {
-  color: #8c9d9e;
+  color: #9b9995;
   font-size: 11px;
   display: block;
 }
@@ -123,20 +123,20 @@
   height: 104px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  border: 1px solid #e0e9df55;
+  border: 1px solid #e9e6df55;
   background: radial-gradient(
     circle,
-    #d8e8e006 47%,
-    #cadcd41a 48%,
-    #cadcd408 51%
+    #e6e4dd06 47%,
+    #dad8d11a 48%,
+    #dad8d108 51%
   );
   pointer-events: none;
   opacity: 0.65;
 }
 .mobile-stick.active {
   opacity: 1;
-  border-color: #e3dfc699;
-  background-color: #09212a44;
+  border-color: #e0ded799;
+  background-color: #00000059;
 }
 .stick-knob {
   position: absolute;
@@ -145,8 +145,8 @@
   left: 29px;
   top: 29px;
   border-radius: 50%;
-  border: 1px solid #e6e4ce99;
-  background: #ccd8c72b;
+  border: 1px solid #e5e3dc99;
+  background: #d6d4ce2b;
   transform: translate(var(--stick-x, 0px), var(--stick-y, 0px));
   box-shadow: 0 2px 16px #0002;
 }
@@ -154,27 +154,29 @@
   position: absolute;
   top: -23px;
   left: 38px;
-  color: #cad9cc77;
-  font: 20px/1 sans-serif;
-  letter-spacing: -8px;
-  transform: rotate(0deg);
+  color: #d7d5ce77;
+}
+.stick-sprint .icon {
+  display: block;
+  width: 18px;
+  height: 18px;
 }
 .mobile-stick.sprinting .stick-sprint {
-  color: #edb47f;
-  text-shadow: 0 0 10px #edb47f99;
+  color: #ffffff;
+  filter: drop-shadow(0 0 6px #ffffff99);
 }
 .mobile-stick.sprinting {
-  border-top-color: #edb47f;
+  border-top-color: #ffffff;
 }
 .mobile-button {
   position: absolute;
   z-index: 2;
   width: 48px;
   height: 48px;
-  border: 1px solid #d4e1d45c;
+  border: 1px solid #e0ddd75c;
   border-radius: 50%;
-  background: #0b182945;
-  color: #f0e9d7;
+  background: #0000004d;
+  color: #e9e7e0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -193,19 +195,19 @@
 }
 .mobile-button.pressed,
 .mobile-button.selected {
-  border-color: #f1c18d;
-  background: #b886505c;
+  border-color: #ffffffd9;
+  background: #ffffff3d;
 }
 .mobile-button.pressed {
-  box-shadow: 0 0 0 4px #eec08d1c;
+  box-shadow: 0 0 0 4px #ffffff1f;
 }
 .mobile-fire {
   width: 78px;
   height: 78px;
   right: calc(var(--safe-right) + 48px);
   bottom: calc(var(--safe-bottom) + 58px);
-  border: 2px solid #edba8799;
-  background: #bf915329;
+  border: 2px solid #e9e7e0b0;
+  background: #ffffff14;
   flex-direction: column;
   gap: 2px;
 }
@@ -235,9 +237,9 @@
   content: "";
   position: absolute;
   inset: 6px;
-  border: 1px solid #d4e1d45c;
+  border: 1px solid #e0ddd75c;
   border-radius: 50%;
-  background: #0b182945;
+  background: #0000004d;
   transition:
     background 0.1s,
     border-color 0.1s;
@@ -253,8 +255,8 @@
 .mobile-aim.selected::before,
 .mobile-jump.pressed::before,
 .mobile-jump.selected::before {
-  border-color: #f1c18d;
-  background: #b886505c;
+  border-color: #ffffffd9;
+  background: #ffffff3d;
 }
 .mobile-aim .icon,
 .mobile-jump .icon {
@@ -301,9 +303,9 @@
 }
 .mobile-weapon button {
   touch-action: none;
-  background: linear-gradient(90deg, #07151bb8, #07151b50);
+  background: linear-gradient(90deg, #000000a8, #00000040);
   min-height: 48px;
-  border-bottom: 1px solid #d6dac44a;
+  border-bottom: 1px solid #dad8d14a;
   padding: 5px 9px;
 }
 .mobile-weapon [data-action="reload"] {
@@ -316,7 +318,7 @@
     500 8px "Barlow",
     sans-serif;
   letter-spacing: 1.6px;
-  color: #c0ccca;
+  color: #cbc9c3;
 }
 .mobile-weapon [data-action="reload"] > span:last-child {
   display: flex;
@@ -332,12 +334,12 @@
   font:
     400 13px "Rajdhani",
     sans-serif;
-  color: #a6b8b7;
+  color: #b6b4af;
 }
 .mobile-weapon .icon {
   width: 17px;
   height: 17px;
-  color: #c0d0c6;
+  color: #ceccc6;
 }
 .mobile-weapon [data-action="switch"] {
   width: 44px;
@@ -348,25 +350,25 @@
   font:
     500 8px "Rajdhani",
     sans-serif;
-  color: #94a9a7;
+  color: #a6a49f;
 }
 .mobile-weapon button:disabled {
   opacity: 0.3;
 }
 .mobile-weapon button.pressed {
-  background-color: #a3754844;
+  background-color: #ffffff33;
 }
 .mobile-weapon.reloading {
-  border-bottom: 2px solid #e9b685;
+  border-bottom: 2px solid #e9e7e0;
 }
 .mobile-interact {
   position: relative;
   width: 100%;
   min-height: 44px;
-  padding: 6px 9px;
-  background: #0b1b22eb;
-  border: 1px solid #e6b280a1;
-  border-radius: 7px;
+  padding: 6px 11px;
+  background: #050505a8;
+  border: 1px solid #ffffff52;
+  border-radius: 3px;
   display: none;
   align-items: center;
   gap: 10px;
@@ -376,7 +378,7 @@
   font:
     500 10px "Barlow",
     sans-serif;
-  color: #eadcc6;
+  color: #e9e7e0;
 }
 .touch-mode.in-game .mobile-interact {
   display: flex;
@@ -387,13 +389,13 @@
   flex: none;
 }
 .mobile-interact.pressed {
-  background: #a57549cc;
+  background: #ffffff38;
 }
 .mobile-move-tip,
 .mobile-fire-tip {
   pointer-events: none;
   position: fixed;
-  color: #e3e1cfb8;
+  color: #e2e0d9b8;
   text-shadow: 0 1px 8px #000;
   font:
     500 7px/1.7 "Barlow",
@@ -408,7 +410,7 @@
 }
 .mobile-move-tip b {
   font-size: 6px;
-  color: #e6b383;
+  color: #e9e7e0;
 }
 .mobile-fire-tip {
   right: calc(var(--safe-right) + 28px);
@@ -444,15 +446,6 @@
   font-size: 6px;
   letter-spacing: 1px;
 }
-.touch-mode .enemy-counter {
-  font-size: 7px;
-  margin-top: 4px;
-  gap: 7px;
-}
-.touch-mode .enemy-counter .icon {
-  width: 12px;
-  height: 12px;
-}
 .touch-mode .hud-feedback {
   top: calc(var(--safe-top) + 16px);
   right: calc(var(--safe-right) + 77px);
@@ -468,8 +461,7 @@
   font-size: 11px;
   margin-top: 4px;
 }
-.touch-mode #objective-subtitle,
-.touch-mode .objective-progress {
+.touch-mode #objective-subtitle {
   display: none;
 }
 .touch-mode .hud-tools {
@@ -485,16 +477,15 @@
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: #07192155;
-  border-color: #c3d6ca44;
-  font-size: 15px;
+  background: #00000059;
+  border-color: #ffffff40;
 }
-.touch-mode .compass,
+.touch-mode .hud-tools .icon {
+  width: 17px;
+  height: 17px;
+}
 .touch-mode .hud-bottom-right,
-.touch-mode .minimap-wrap,
-.touch-mode #interaction,
-.touch-mode #quick-controls,
-.touch-mode .session-timer {
+.touch-mode #interaction {
   display: none;
 }
 .touch-mode .hud-bottom-left {
@@ -504,17 +495,6 @@
   display: grid;
   grid-template-columns: 86px 60px;
   row-gap: 3px;
-}
-.touch-mode .player-name {
-  position: absolute;
-  left: 0;
-  top: -13px;
-  font-size: 6px;
-  margin: 0;
-}
-.touch-mode .player-name > .icon,
-.touch-mode .player-name > span {
-  display: none;
 }
 .touch-mode .health-row {
   grid-column: 1;
@@ -578,7 +558,7 @@
 }
 .touch-mode .toast {
   padding: 8px 12px;
-  background: #0b1c24dc;
+  background: #050505d6;
 }
 .touch-mode .toast-icon {
   display: none;
@@ -636,9 +616,6 @@
   }
 }
 @media (max-height: 340px) and (orientation: landscape) {
-  .touch-mode .enemy-counter {
-    display: none;
-  }
   .mobile-aim,
   .mobile-jump {
     bottom: calc(var(--safe-bottom) + 146px);
@@ -650,12 +627,12 @@
   gap: 16px;
 }
 .mobile-guide-grid article {
-  border: 1px solid #c3d5cd22;
-  background: #8caba308;
+  border: 1px solid #ffffff22;
+  background: #ffffff08;
   padding: 18px;
 }
 .mobile-guide-grid .icon {
-  color: #e8b183;
+  color: var(--accent);
   width: 28px;
   height: 28px;
 }
@@ -665,7 +642,7 @@
   margin: 12px 0 8px;
 }
 .mobile-guide-grid p {
-  color: #bac7c5;
+  color: #c6c4be;
   font-size: 13px;
   line-height: 1.65;
   margin: 0;
@@ -676,21 +653,21 @@
   align-items: center;
   gap: 18px;
   padding: 18px;
-  border-left: 2px solid #e5ad7b;
-  background: #dcaa7310;
+  border-left: 2px solid var(--accent);
+  background: #f45a530f;
 }
 .mobile-install-note > .icon {
   width: 32px;
   height: 32px;
   flex: none;
-  color: #e5ad7b;
+  color: var(--accent);
 }
 .mobile-install-note b {
   font-size: 13px;
 }
 .mobile-install-note p {
   font-size: 12px;
-  color: #afc0bd;
+  color: #bebcb7;
   line-height: 1.6;
   margin: 6px 0 0;
 }
@@ -768,7 +745,7 @@
     font-size: 8px;
   }
   .touch-mode #pause-help {
-    border: 1px solid #a9b7ae33;
+    border: 1px solid #b5b3ae33;
   }
   .touch-mode .panel-shell h2 {
     font-size: 36px;

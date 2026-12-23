@@ -83,7 +83,14 @@ const SCALAR_TRACKS = [
   "charging_handle",
   "charging_handleTurn",
 ];
-const MAGAZINE_STATES = new Set(["in", "drop", "hand", "hidden"]);
+const MAGAZINE_STATES = new Set([
+  "in",
+  "drop",
+  "hand",
+  "hidden",
+  "spent",
+  "cast",
+]);
 // Cues whose sound is carried by the recording of a neighbouring cue.
 const SILENT = new Set([
   "pumpforward",
@@ -91,6 +98,8 @@ const SILENT = new Set([
   "boltback",
   "boltforward",
   "boltdown",
+  // Not a sound of the weapon: the vial breaks in the room (src/audio.js).
+  "cast",
 ]);
 
 const ordered = (keys, time = (k) => k[0]) =>
@@ -107,8 +116,10 @@ test("every weapon look has a rig and a built model within budget", () => {
     assert.ok(entry.triangles < 45000, `${look}: ${entry.triangles} triangles`);
     for (const file of [
       `${look}.glb`,
+      `${look}-normal-2048.webp`,
+      `${look}-normal-1024.webp`,
+      `${look}-wear-2048.webp`,
       `${look}-wear-1024.webp`,
-      `${look}-wear-512.webp`,
     ])
       assert.ok(
         fs.existsSync(publicFile(`models/armory/${file}`)),
@@ -204,8 +215,6 @@ test("action tracks are normalized, ordered and finite", async () => {
       assert.ok(parts.has(rig.action.part), `${id}: ${rig.action.part}`);
     for (const part of Object.keys(rig.parts || {}))
       assert.ok(parts.has(part), `${id}: ${part}`);
-    for (const part of Object.keys(rig.spin || {}))
-      assert.ok(parts.has(part), `${id}: spinning ${part}`);
   }
 });
 

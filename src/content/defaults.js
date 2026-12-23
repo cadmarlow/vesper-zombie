@@ -2,6 +2,7 @@ export const DEFAULT_SETTINGS = {
   volume: 0.65,
   musicVolume: 0.75,
   musicTrack: "random",
+  musicInRun: false,
   sensitivity: 1,
   touchSensitivity: 1,
   touchAimAssist: true,
@@ -12,5 +13,5 @@ export const DEFAULT_SETTINGS = {
   quality: "high",
   shake: true,
   layout: "azerty",
-  crosshair: true,
+  reticle: false,
 };

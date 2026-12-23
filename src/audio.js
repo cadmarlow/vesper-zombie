@@ -11,7 +11,22 @@ export class Sound {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
       this.master = this.ctx.createGain();
       this.master.gain.value = this.volume;
-      this.master.connect(this.ctx.destination);
+      // Everything goes through the wearer's ears: a blast shuts them.
+      this.ears = this.ctx.createBiquadFilter();
+      this.ears.type = "lowpass";
+      this.ears.frequency.value = this.ctx.sampleRate / 2;
+      // The microphone of the camera turns itself down when it is too loud.
+      this.limiter = this.ctx.createDynamicsCompressor();
+      Object.entries({
+        threshold: -9,
+        knee: 6,
+        ratio: 14,
+        attack: 0.002,
+        release: 0.32,
+      }).forEach(([name, value]) => (this.limiter[name].value = value));
+      this.master.connect(this.ears);
+      this.ears.connect(this.limiter);
+      this.limiter.connect(this.ctx.destination);
       this.score = new Score(this.ctx, this.master);
       this.score.selection = this.musicSelection || "random";
       const length = this.ctx.sampleRate * 4;
@@ -155,7 +170,16 @@ export class Sound {
       this.tone(1440, 0.3, 0.07, "sine", 480);
     } else this.tone(2100, 0.035, 0.065, "square", 1300);
   }
-  step(sprint, crouch = false) {
+  /** The wearer's boots. `ground`: "earth", "wet" or a hard floor. */
+  step(sprint, crouch = false, ground = "hard") {
+    const name = { earth: "mud", wet: "wade" }[ground] || "foot";
+    const gain = crouch ? 0.09 : sprint ? 0.46 : 0.25;
+    if (
+      this.place?.play(name, { gain, rate: sprint ? 1.05 : 0.95, echo: 0.22 })
+    ) {
+      if (!crouch) this.place.play("gear", { gain: gain * 0.3, echo: 0 });
+      return;
+    }
     this.noise(
       0.065,
       crouch ? 0.025 : sprint ? 0.13 : 0.057,
@@ -187,6 +211,7 @@ export class Sound {
     if (headKill) this.noise(0.055, 0.065, 2400, 0.025, pan);
   }
   hurt() {
+    this.place?.play("gasp", { gain: 0.5, rate: 0.92, echo: 0.1 });
     this.noise(0.28, 0.26, 380);
     this.tone(65, 0.27, 0.26, "sine", 29);
   }
@@ -196,31 +221,56 @@ export class Sound {
     this.noise(0.08, 0.14, 2200, duration * 0.65);
     this.noise(0.09, 0.18, 3100, duration * 0.9);
   }
+  /** The bell nobody rings. Synthesized until the place is loaded. */
   wave() {
-    for (let i = 0; i < 4; i++)
-      this.tone(
-        [73.4, 110, 146.8, 155.5][i],
-        2.5,
-        0.085,
-        "triangle",
-        0,
-        i * 0.14,
-      );
+    if (this.place?.play("bell", { gain: 0.8, dull: 2600, echo: 0.5 })) {
+      this.place.play("bell", {
+        gain: 0.5,
+        rate: 0.97,
+        delay: 3.1,
+        dull: 1500,
+        echo: 0.6,
+      });
+      return;
+    }
+    for (const [i, hz] of [73.4, 110, 146.8, 155.5].entries())
+      this.tone(hz, 2.5, 0.085, "triangle", 0, i * 0.14);
     this.noise(2, 0.11, 220);
   }
+  /** A bottle taken in hand, its wax, its cork, two gulps, a breath, and what
+   * becomes of it once it is thrown away. */
   tonicCue(cue) {
-    if (cue === "take") this.noise(0.12, 0.075, 700);
+    const { place } = this;
+    if (cue === "take") {
+      this.noise(0.12, 0.075, 700);
+      place?.play("hit-ceramic", { gain: 0.16, rate: 1.2, echo: 0.1 });
+    } else if (cue === "crack")
+      place?.play("hit-ceramic", { gain: 0.2, rate: 1.65, echo: 0.05 });
     else if (cue === "open") {
       this.noise(0.07, 0.16, 4600);
       this.tone(1300, 0.045, 0.045, "sine", 2200);
       this.noise(0.16, 0.04, 2400, 0.04);
-    } else {
+      place?.play("hit-wood", { gain: 0.14, rate: 1.7, dull: 2600, echo: 0.1 });
+    } else if (cue === "sip") {
       this.noise(0.15, 0.07, 650);
       this.tone(190, 0.12, 0.035, "sine", 115, 0.025);
       this.tone(280, 0.08, 0.02, "sine", 155, 0.11);
+    } else if (cue === "breathe")
+      place?.play("gasp", { gain: 0.3, rate: 0.96, echo: 0.1 });
+    else if (cue === "toss" && place) {
+      // It breaks on the left, lower down.
+      const { camera } = place,
+        position = camera.position.clone().set(-3, -1.4, -2.6);
+      camera.localToWorld(position);
+      place.play("glass", { gain: 0.55, position, echo: 0.5 });
     }
   }
+  /** Essence is what is left of the dead: spending it is heard. */
   purchase() {
+    if (this.place?.play("whisper", { gain: 0.34, rate: 1.22, echo: 0.9 })) {
+      this.place.play("heart", { gain: 0.6, rate: 0.7, echo: 0.6 });
+      return;
+    }
     [440, 554, 660].forEach((f, i) =>
       this.tone(f, 0.25, 0.08, "sine", 0, i * 0.09),
     );
@@ -274,13 +324,62 @@ export class Sound {
     }
   }
   pickup() {
+    if (this.weaponCue("raise", "vigil")) return;
     this.tone(650, 0.12, 0.08);
     this.tone(980, 0.23, 0.06, "sine", 0, 0.1);
   }
-  explosion() {
-    this.noise(0.85, 0.6, 700);
-    this.tone(85, 0.8, 0.55, "sine", 22);
-    this.noise(0.3, 0.3, 3500);
+  /** A grenade at `position`. `near`: 1 at the wearer's feet, 0 far away. */
+  explosion(position = null, near = 0) {
+    const { place } = this;
+    if (place?.play("blast", { position, gain: 1.7, echo: 0.8 })) {
+      place.play("rubble", { position, gain: 0.9, delay: 0.3, echo: 0.4 });
+      // Pressure is felt before it is heard.
+      if (near > 0.1)
+        place.play("blast", { gain: near * 0.6, dull: 150, echo: 0 });
+    } else {
+      this.noise(0.85, 0.6, 700);
+      this.tone(85, 0.8, 0.55, "sine", 22);
+      this.noise(0.3, 0.3, 3500);
+    }
+    if (near > 0.2) this.deafen(near);
+  }
+  /** The world goes dull, a thin whistle stays, then the hearing comes back. */
+  deafen(force) {
+    if (!this.ears) return;
+    const { ctx } = this,
+      at = ctx.currentTime,
+      seconds = 1.2 + 3.2 * force,
+      open = ctx.sampleRate / 2,
+      { frequency } = this.ears;
+    frequency.cancelScheduledValues(at);
+    frequency.setValueAtTime(open, at);
+    // The report itself gets through.
+    frequency.setTargetAtTime(520 - 260 * force, at + 0.09, 0.05);
+    frequency.setTargetAtTime(open, at + 0.3 + seconds * 0.35, seconds * 0.4);
+    const whistle = ctx.createGain();
+    whistle.gain.setValueAtTime(0.0001, at);
+    whistle.gain.linearRampToValueAtTime(
+      0.034 * force * this.volume,
+      at + 0.25,
+    );
+    whistle.gain.setTargetAtTime(0, at + 0.4, seconds * 0.38);
+    // Past the ears: nothing dulls what rings inside them.
+    whistle.connect(ctx.destination);
+    for (const [i, hz] of [5870, 5893, 7420].entries()) {
+      const o = ctx.createOscillator(),
+        g = ctx.createGain();
+      o.frequency.value = hz;
+      g.gain.value = [0.5, 0.5, 0.22][i];
+      o.connect(g);
+      g.connect(whistle);
+      o.start(at);
+      o.stop(at + 0.4 + seconds * 2.4);
+      o.onended = () => {
+        o.disconnect();
+        g.disconnect();
+        if (!i) whistle.disconnect();
+      };
+    }
   }
   melee() {
     this.noise(0.12, 0.06, 3300);
@@ -305,9 +404,13 @@ export class Sound {
   }
   /** Mechanical cue from a weapon action; false when nothing played. */
   weaponCue(name, id) {
+    // The spent vial of the eclipse breaks somewhere behind.
+    if (name === "cast")
+      this.place?.play("glass", { gain: 0.4, delay: 0.45, echo: 0.5 });
     return this.armory?.ready ? this.armory.cue(name, id) : false;
   }
   click() {
+    if (this.weaponCue("dryfire", "vigil")) return;
     this.tone(700, 0.025, 0.035, "sine", 400);
   }
   growl(distance, pan, type) {

@@ -261,7 +261,6 @@ export class Navigation {
     }
   }
   update(x, z) {
-    this.distance.fill(-1);
     // The player may hug a wall whose grid-cell center is blocked. Pick a
     // nearby clear goal visible from the player instead of seeding that wall.
     const target = { x, z };
@@ -282,7 +281,9 @@ export class Navigation {
       return a === playerCell ? -1 : b === playerCell ? 1 : a - b;
     });
     const start = goals[0];
+    // Wedged where no cell answers: better the way to where it was than none.
     if (start === undefined) return;
+    this.distance.fill(-1);
     let head = 0,
       tail = 0;
     this.queue[tail++] = start;
@@ -342,6 +343,26 @@ export class Navigation {
     // center is behind an obstacle. A short backward step restores a safe
     // connection to the flow field instead of permanently freezing there.
     return best || retreat || from;
+  }
+  /**
+   * Place of the flow field in a straight line between `obstacles`, the one
+   * with the least way left, for a body that ended up where the field has no
+   * answer.
+   */
+  exit(x, z, obstacles, radius) {
+    const from = { x, z };
+    let best = null,
+      least = Infinity;
+    for (const i of this.nearby(x, z, 4)) {
+      if (this.distance[i] < 0) continue;
+      const p = this.point(i),
+        left = Math.hypot(p.x - x, p.z - z) + this.distance[i] * this.cell;
+      if (left < least && clearPath(from, p, obstacles, radius)) {
+        best = p;
+        least = left;
+      }
+    }
+    return best;
   }
   clear(from, to, radius = this.clearance) {
     return clearPath(from, to, this.candidates(from, to), radius);

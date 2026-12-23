@@ -1,5 +1,7 @@
 import { defineConfig } from "vite";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import { RELEASES } from "./src/content/changelog.js";
 const { version } = JSON.parse(
   readFileSync(new URL("./package.json", import.meta.url)),
@@ -13,6 +15,7 @@ const release = JSON.stringify({
   build,
   ...(notes && { title: notes.title, highlights: notes.highlights }),
 });
+let models;
 export default defineConfig({
   // Keep Vesper separate from other local games using Vite's default port.
   server: { port: 5180, strictPort: true },
@@ -47,6 +50,20 @@ export default defineConfig({
           res.setHeader("Cache-Control", "no-store");
           res.end(release);
         });
+      },
+    },
+    {
+      // A static host sends models as they are: src/model-file.js unpacks them.
+      name: "packed-models",
+      apply: "build",
+      configResolved({ root, build }) {
+        models = resolve(root, build.outDir, "models");
+      },
+      closeBundle() {
+        for (const name of globSync("**/*.glb", { cwd: models })) {
+          const file = join(models, name);
+          writeFileSync(file, gzipSync(readFileSync(file), { level: 9 }));
+        }
       },
     },
   ],

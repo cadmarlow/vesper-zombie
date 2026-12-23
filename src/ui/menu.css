@@ -240,8 +240,11 @@
     ),
     linear-gradient(0deg, #0605096b, transparent 44%);
 }
+/* Closer on the one who walks ahead. */
 .mode-card[data-map="abbey"] .mode-scene {
-  object-position: 55% 20%;
+  width: 135%;
+  left: -12%;
+  object-position: 50% 61%;
 }
 .start-screen:not(.configuring) .mode-card:is(:hover, :focus-within) {
   border-color: #ea544c;

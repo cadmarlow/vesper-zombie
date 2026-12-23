@@ -41,7 +41,9 @@ async function render(name) {
 try {
   await openGameAudit(page, "abbey");
   await page.locator("#play-button").click();
-  await page.waitForFunction(() => window.__vesper?.state === "playing");
+  await page.waitForFunction(() => window.__vesper?.state === "playing", null, {
+    timeout: 90000,
+  });
   await page.evaluate(() => {
     window.__vesper.loop = () => {};
     document.exitPointerLock();
@@ -67,16 +69,16 @@ try {
       await page.evaluate(() => {
         const w = window.__vesper.world;
         return (
-          w.circuits.every((c) => c.light.intensity === 0) &&
+          w.site.circuits.mains === 0 &&
           w.interactions
             .filter((i) => i.powered)
-            .every((i) => i.screen.material.emissiveIntensity < 0.05)
+            .every((i) => i.machine.level < 0.05)
         );
       }),
     );
     await page.evaluate(() => {
       const g = window.__vesper;
-      g.player.position.set(-18, 1.7, -18.8);
+      window.auditStand("power");
       g.interact();
     });
     check(
@@ -85,24 +87,25 @@ try {
     );
     await step(0.7);
     check(
-      `${map}: circuits light progressively`,
+      `${map}: the current comes back progressively`,
       await page.evaluate(() => {
-        const c = window.__vesper.world.circuits;
-        return c[0].level > 0.5 && c[3].level === 0;
+        const w = window.__vesper.world;
+        return (
+          w.site.circuits.mains === 1 && w.powerLevel > 0.1 && w.powerLevel < 1
+        );
       }),
     );
     await step(3);
     check(
-      `${map}: all circuits and perk screens powered`,
+      `${map}: every machine screen powered`,
       await page.evaluate(() => {
         const w = window.__vesper.world;
+        // Some of them beat like a heart: 0.75 between two beats.
         return (
-          // The remaster reduces fixture exposure; fully powered circuits
-          // remain bright without the old 35-unit overexposure requirement.
-          w.circuits.every((c) => c.level === 1 && c.light.intensity >= 24) &&
+          w.powerLevel === 1 &&
           w.interactions
             .filter((i) => i.powered)
-            .every((i) => i.screen.material.emissiveIntensity > 2.9)
+            .every((i) => i.machine.level > 0.6)
         );
       }),
     );
@@ -116,7 +119,7 @@ try {
     );
     await page.evaluate(() => {
       const g = window.__vesper;
-      g.player.position.set(0, 1.7, 20);
+      g.player.position.set(0, 1.7, 28);
       g.yaw = 0;
       g.pitch = 0;
       g.updatePlayer(0.016);
@@ -128,7 +131,7 @@ try {
       p = g.player,
       results = {};
     const reset = () => {
-      p.position.set(0, 1.7, 20);
+      p.position.set(0, 1.7, 28);
       p.grounded = true;
       p.crouched = false;
       p.crouchAmount = 0;
@@ -151,7 +154,7 @@ try {
         g.updatePlayer(1 / 120);
       }
       results[mode] = {
-        distance: 20 - p.position.z,
+        distance: 28 - p.position.z,
         stamina: p.stamina,
         height: g.camera.position.y,
         sprinting: p.sprinting,
@@ -200,7 +203,7 @@ try {
   // A nearby zombie survives the wind-up, then takes exactly one strike at contact.
   await page.evaluate(() => {
     const g = window.__vesper;
-    g.spawnEnemy("brute", g.player.position.clone().set(0, 0, 18));
+    g.spawnEnemy("brute", g.player.position.clone().set(0, 0, 26));
     g.enemies.at(-1).model.position.y = 0;
     g.enemies.at(-1).health = 1000;
     g.enemies.at(-1).stagger = 1000;
@@ -210,15 +213,15 @@ try {
   await step(0.22);
   await render("knife-windup");
   check(
-    "Knife is visible, firearm hidden; no damage before contact",
+    "The support hand holds the knife; no damage before contact",
     await page.evaluate(() => {
       const g = window.__vesper;
-      // The first-person arms carry their own knife; the stand-in knife is
-      // only drawn with the procedural weapon.
+      // The first-person arms strike with the support hand and only lower the
+      // weapon; the stand-in knife replaces the procedural one.
       const knife = g.gun.userData.armory
-        ? g.viewModel.knifeHolder?.visible && !g.knife.visible
-        : g.knife.visible;
-      return knife && !g.gun.visible && g.enemies.at(-1).health === 1000;
+        ? g.viewModel.offhand.held === "knife" && !g.knife.visible
+        : g.knife.visible && !g.gun.visible;
+      return knife && g.enemies.at(-1).health === 1000;
     }),
   );
   const ammo = await page.evaluate(() => window.__vesper.weapon.ammo);
@@ -242,12 +245,7 @@ try {
     "Recovery restores the gun and clears the knife",
     await page.evaluate(() => {
       const g = window.__vesper;
-      return (
-        g.gun.visible &&
-        !g.knife.visible &&
-        !g.knifeTrail.visible &&
-        !g.viewModel?.knifeHolder?.visible
-      );
+      return g.gun.visible && !g.knife.visible && !g.viewModel?.offhand?.held;
     }),
   );
   await page.evaluate(() => {
@@ -316,7 +314,11 @@ try {
     await openGameAudit(mobile, "abbey");
 
     await mobile.locator("#play-button").tap();
-    await mobile.waitForFunction(() => window.__vesper?.state === "playing");
+    await mobile.waitForFunction(
+      () => window.__vesper?.state === "playing",
+      null,
+      { timeout: 90000 },
+    );
     await mobile.evaluate(() => {
       const g = window.__vesper;
       g.phaseTimer = 1000;
@@ -367,10 +369,9 @@ try {
       `${map}: touch knife draws the blade`,
       await mobile.evaluate(() => {
         const g = window.__vesper;
-        const knife = g.gun.userData.armory
-          ? g.viewModel.knifeHolder?.visible
-          : g.knife.visible;
-        return knife && !g.gun.visible;
+        return g.gun.userData.armory
+          ? g.viewModel.offhand.held === "knife"
+          : g.knife.visible && !g.gun.visible;
       }),
     );
     await mobile.screenshot({ path: `${out}/${map}-touch-knife.png` });

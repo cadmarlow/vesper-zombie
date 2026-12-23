@@ -98,22 +98,20 @@ export function headlessGeometry(
   const vertices = [...remap.keys()];
   const result = new T.BufferGeometry();
   for (const [name, attribute] of Object.entries(attributes)) {
-    const ArrayType = name === "skinIndex" ? Uint16Array : Float32Array;
-    result.setAttribute(
-      name,
-      new T.BufferAttribute(
-        new ArrayType(
-          vertices.flatMap((vertex) =>
-            arrays[name].slice(
-              vertex * attribute.itemSize,
-              (vertex + 1) * attribute.itemSize,
-            ),
-          ),
-        ),
-        attribute.itemSize,
-        false,
-      ),
+    // Stored like the source: a mesh swaps one for the other, and WebGPU keeps
+    // reading vertices in the format it first drew this mesh with.
+    const { itemSize, normalized } = attribute,
+      Storage = (attribute.data ?? attribute).array.constructor;
+    const kept = new T.BufferAttribute(
+      new Storage(vertices.length * itemSize),
+      itemSize,
+      normalized,
     );
+    vertices.forEach((vertex, i) => {
+      for (let c = 0; c < itemSize; c++)
+        kept.setComponent(i, c, arrays[name][vertex * itemSize + c]);
+    });
+    result.setAttribute(name, kept);
   }
   result.normalizeNormals();
   result.setIndex(compactIndex);

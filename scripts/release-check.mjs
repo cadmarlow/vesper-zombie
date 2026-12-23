@@ -108,7 +108,9 @@ try {
   process.env.VESPER_URL ||= BUILD_URL;
   await openGameAudit(page, "abbey");
   await page.click("#play-button");
-  await page.waitForFunction(() => window.__vesper?.state === "playing");
+  await page.waitForFunction(() => window.__vesper?.state === "playing", null, {
+    timeout: 90000,
+  });
   await page.evaluate(() => {
     const g = window.__vesper;
     g.weapons = [{ id: "longinus", ammo: 6, reserve: 48, level: 0 }];

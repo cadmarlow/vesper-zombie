@@ -18,7 +18,11 @@ export class TonicSystem {
       return false;
     // A switch changes the slot before the old weapon has finished lowering.
     // Settle that selection before the drink replaces its pending draw.
-    if (this.run.pendingDraw > 0) this.setGun?.();
+    if (this.run.pendingDraw > 0) {
+      // One still on its way asks for another draw, after the drink.
+      this.run.pendingDraw = 0;
+      this.setGun?.();
+    }
     const state = (this.run.tonic = {
       kind,
       cost,
@@ -28,7 +32,6 @@ export class TonicSystem {
     });
     this.run.reloadTime = 0;
     this.run.shellReload = null;
-    this.run.pendingDraw = 0;
     this.input.mouse.fire = this.input.mouse.aim = false;
     this.view.viewModel?.startTonic(state);
     return true;
@@ -48,9 +51,12 @@ export class TonicSystem {
     state.elapsed = Math.min(TONIC.duration, state.elapsed + Math.max(0, dt));
     for (const [time, cue] of [
       [TONIC.grasp, "take"],
+      [TONIC.crack, "crack"],
       [TONIC.open, "open"],
       [TONIC.consume, "sip"],
       [TONIC.secondSip, "sip"],
+      [TONIC.breathe, "breathe"],
+      [TONIC.shatter, "toss"],
     ])
       if (prev < time && state.elapsed >= time) this.sound.tonicCue?.(cue);
     if (!state.consumed && state.elapsed >= TONIC.consume) {

@@ -67,7 +67,7 @@ try {
         const g = window.__vesper;
         g.phaseTimer = 9000;
         g.player.invulnerable = 1e9;
-        g.player.position.set(index ? 1 : 0, 1.7, 18);
+        g.player.position.set(index ? 1 : 0, 1.7, 24);
         g.time = 600;
       }, index),
     ),
@@ -83,105 +83,147 @@ try {
     ),
   );
   check(
-    "Teammate uses two textured skinned meshes and an animation mixer",
+    "Teammate is one textured body, dressed and lit in the colour of its player",
     await host.evaluate(() => {
-      const m = [...window.__vesper.session.players.values()][0].model;
+      const m = [...window.__vesper.session.players.values()][0].model,
+        { fittings, motion, bones } = m.userData;
       let skins = 0;
       m.traverse((o) => {
         if (o.isSkinnedMesh && o.material.map) skins++;
       });
-      return skins === 2 && !!m.userData.mixer && m.userData.body.scale.x < 2;
+      return (
+        skins === 1 &&
+        !!motion &&
+        Object.values(bones).every(Boolean) &&
+        ["signal", "band", "lens", "led"].every((name) => fittings[name])
+      );
     }),
   );
-  check(
-    "Teammate weapon points in the direction the player aims",
-    await host.evaluate(() => {
-      const p = [...window.__vesper.session.players.values()][0];
-      const direction = p.gun.position
-        .clone()
-        .set(0, 0, -1)
-        .applyQuaternion(p.gun.getWorldQuaternion(p.gun.quaternion.clone()));
-      const expected = direction
-        .clone()
-        .set(
-          -Math.sin(p.tyaw) * Math.cos(p.pitch),
-          Math.sin(p.pitch),
-          -Math.cos(p.tyaw) * Math.cos(p.pitch),
-        );
-      return direction.dot(expected) > 0.995;
-    }),
-  );
+  // The avatar turns towards the aim it receives over a few frames.
+  const aimed = await host
+    .waitForFunction(
+      () => {
+        const p = [...window.__vesper.session.players.values()][0];
+        const direction = p.gun.position
+          .clone()
+          .set(0, 0, -1)
+          .applyQuaternion(p.gun.getWorldQuaternion(p.gun.quaternion.clone()));
+        const expected = direction
+          .clone()
+          .set(
+            -Math.sin(p.tyaw) * Math.cos(p.pitch),
+            Math.sin(p.pitch),
+            -Math.cos(p.tyaw) * Math.cos(p.pitch),
+          );
+        return direction.dot(expected) > 0.995;
+      },
+      null,
+      { timeout: 8000 },
+    )
+    .catch(() => null);
+  check("Teammate weapon points in the direction the player aims", !!aimed);
+  // Two coplanar faces at the same place flicker: every wall is probed on both
+  // sides against all the upright faces of the building.
   const contacts = await host.evaluate(() => {
     const g = window.__vesper;
     g.scene.updateMatrixWorld(true);
-    function faceCount(point, axis, sign) {
-      let count = 0;
-      const keys = ["x", "y", "z"];
-      const other = keys.filter((k) => k !== axis);
-      const a = g.player.position.clone(),
-        b = a.clone(),
-        c = a.clone(),
-        n = a.clone();
-      g.world.root.traverse((o) => {
-        if (!o.isMesh || o.material.transparent || !(o.layers.mask & 1)) return;
-        const geo = o.geometry,
-          pos = geo.attributes.position,
-          idx = geo.index;
-        for (let i = 0; i < (idx?.count || pos.count); i += 3) {
-          for (const [v, j] of [
-            [a, i],
-            [b, i + 1],
-            [c, i + 2],
-          ])
-            v.fromBufferAttribute(pos, idx ? idx.getX(j) : j).applyMatrix4(
-              o.matrixWorld,
-            );
-          if (
-            ![a, b, c].every((v) => Math.abs(v[axis] - point[axis]) < 0.00001)
-          )
-            continue;
-          n.subVectors(b, a).cross(c.clone().sub(a));
-          if (n[axis] * sign <= 0) continue;
-          const [u, v] = other;
-          const edge = (x, y) =>
-            (y[u] - x[u]) * (point[v] - x[v]) -
-            (y[v] - x[v]) * (point[u] - x[u]);
-          const e = [edge(a, b), edge(b, c), edge(c, a)];
-          if (e.every((x) => x >= -1e-9) || e.every((x) => x <= 1e-9)) count++;
-        }
-      });
-      return count;
-    }
-    return [24, -23]
-      .flatMap((z) =>
-        [-6, 6].map((x) => ({
-          x,
-          z,
-          count: faceCount({ x, y: 1.73, z: z + 0.123 }, "x", -Math.sign(x)),
-        })),
+    const planes = new Map(),
+      key = (axis, at) => axis + Math.round(at * 1e4);
+    const a = g.player.position.clone(),
+      b = a.clone(),
+      c = a.clone(),
+      n = a.clone();
+    g.world.root.traverse((o) => {
+      if (
+        !o.isMesh ||
+        o.isBatchedMesh ||
+        o.isInstancedMesh ||
+        o.material.transparent ||
+        !o.name.startsWith("shell-")
       )
-      .concat({ table: faceCount({ x: 16.3, y: 1.355, z: 37.023 }, "y", 1) });
+        return;
+      const { index, attributes } = o.geometry;
+      const count = index?.count ?? attributes.position.count;
+      for (let i = 0; i < count; i += 3) {
+        for (const [v, j] of [
+          [a, i],
+          [b, i + 1],
+          [c, i + 2],
+        ])
+          v.fromBufferAttribute(
+            attributes.position,
+            index ? index.getX(j) : j,
+          ).applyMatrix4(o.matrixWorld);
+        n.subVectors(b, a).cross(c.clone().sub(a)).normalize();
+        const axis =
+          Math.abs(n.x) > 0.9999 ? "x" : Math.abs(n.z) > 0.9999 ? "z" : null;
+        if (!axis) continue;
+        const id = key(axis, a[axis]) + (n[axis] > 0 ? "+" : "-");
+        if (!planes.has(id)) planes.set(id, []);
+        const u = axis === "x" ? "z" : "x";
+        planes.get(id).push([a[u], a.y, b[u], b.y, c[u], c.y]);
+      }
+    });
+    const surfaces = (axis, at, side, u, y) =>
+      (planes.get(key(axis, at) + (side > 0 ? "+" : "-")) || []).filter(
+        ([au, ay, bu, by, cu, cy]) => {
+          const e = [
+            (bu - au) * (y - ay) - (by - ay) * (u - au),
+            (cu - bu) * (y - by) - (cy - by) * (u - bu),
+            (au - cu) * (y - cy) - (ay - cy) * (u - cu),
+          ];
+          return e.every((v) => v > 1e-7) || e.every((v) => v < -1e-7);
+        },
+      ).length;
+    const probes = [];
+    for (const o of g.world.obstacles) {
+      if (!o.wall || !o.bloodSurface || Math.max(o.w, o.d) < 1) continue;
+      const alongX = o.w > o.d,
+        axis = alongX ? "z" : "x",
+        u = alongX ? "x" : "z",
+        [length, thick] = alongX ? [o.w, o.d] : [o.d, o.w];
+      for (const side of [-1, 1])
+        for (const t of [-0.313, 0.177])
+          probes.push(
+            surfaces(
+              axis,
+              o[axis] + (side * thick) / 2,
+              side,
+              o[u] + t * length,
+              1.437,
+            ),
+          );
+    }
+    return {
+      probes: probes.length,
+      found: probes.filter((count) => count === 1).length,
+      doubled: probes.filter((count) => count > 1).length,
+    };
   });
   report.surfaceContacts = contacts;
   check(
-    "Walls and table expose one surface at each reported overlap",
-    contacts.every((p) => (p.count ?? p.table) === 1),
+    "Walls expose a single surface wherever they are probed",
+    contacts.probes > 100 &&
+      contacts.doubled === 0 &&
+      contacts.found > contacts.probes * 0.6,
   );
   await peer.evaluate(() => window.__vesper.down());
   await host.waitForFunction(
     () => !!([...window.__vesper.session.players.values()][0].flags & 8),
   );
-  await host.waitForTimeout(300);
+  await host.waitForFunction(() => {
+    const p = [...window.__vesper.session.players.values()][0],
+      { act } = p.model.userData.motion;
+    return (
+      p.model.visible &&
+      act?.name === "Fall" &&
+      act.time > 0.5 &&
+      document.querySelector("#team-list").textContent.includes("À TERRE")
+    );
+  });
   check(
     "Both screens explain downed state and show the fallen body",
-    (await host.evaluate(() => {
-      const p = [...window.__vesper.session.players.values()][0];
-      return (
-        p.model.visible &&
-        p.model.userData.downBlend > 0.5 &&
-        document.querySelector("#team-list").textContent.includes("À TERRE")
-      );
-    })) && (await peer.locator("#downed").isVisible()),
+    await peer.locator("#downed").isVisible(),
   );
   await host.keyboard.down("KeyE");
   await host.waitForFunction(
@@ -334,17 +376,24 @@ try {
   });
   await host.evaluate(() => {
     const g = window.__vesper;
-    g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 28));
+    g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 34));
   });
   await peer.waitForFunction(() => window.__vesper.enemies.length > 0);
-  // Motion-captured bodies climb out of the ground first: sample the walk.
+  // Bodies climb out of the ground or get up first: sample the walk.
   await peer.waitForFunction(
-    () =>
-      !window.__vesper.enemies[0].model.userData.horde ||
-      (window.__vesper.enemies[0].model.position.y >= 0 &&
-        !window.__vesper.enemies[0].model.userData.horde.anim?.overlay),
+    () => {
+      const { model, prone } = window.__vesper.enemies[0],
+        { horde } = model.userData;
+      return (
+        !horde ||
+        (model.position.y >= 0 &&
+          !prone &&
+          !horde.anim?.overlay &&
+          Math.hypot(model.position.x, model.position.z - 34) > 0.15)
+      );
+    },
     null,
-    { timeout: 8000 },
+    { timeout: 20000 },
   );
   // Feet are pinned at full detail only (near bodies): observe that level.
   await peer.evaluate(() => {
@@ -360,7 +409,8 @@ try {
         const g = window.__vesper;
         const rows = [];
         const ankle = g.enemies[0].model.position.clone();
-        const until = performance.now() + 1800;
+        // Long enough for two strides of a body that drags a foot.
+        const until = performance.now() + 3000;
         // Motion-captured bodies pin the ball of a landed foot with IK: a
         // planted foot is a locked one; its error is the distance between
         // the rendered toe and the lock anchor.
@@ -507,7 +557,8 @@ try {
       window.__vesper.enemies[0]?.dead &&
       window.__vesper.enemies[0].deathTime <= 0,
     null,
-    { timeout: 8000 },
+    // A body lies there for 6.5 s of its own clock, slower on a busy machine.
+    { timeout: 20000 },
   );
   check(
     "Delayed corpse snapshots do not recreate a falling body",

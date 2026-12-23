@@ -1,4 +1,5 @@
 import * as T from "three";
+import { ADDED } from "../effects/added.js";
 
 // View-model effects, drawn with the view-model camera: layered muzzle
 // flashes (front star, side petals, core), brass leaving the real ejection
@@ -107,9 +108,11 @@ const additive = (map, color) =>
     map,
     color,
     transparent: true,
-    blending: T.AdditiveBlending,
+    ...ADDED,
     depthWrite: false,
     side: T.DoubleSide,
+    // Flat sheets that add up: a pass for each side would change nothing.
+    forceSinglePass: true,
     toneMapped: false,
   });
 
@@ -122,7 +125,8 @@ export const FLASH_STYLES = {
   rifle: { color: 0xffbd70, size: 0.21, petal: 0.36, prongs: 1.2 },
   shotgun: { color: 0xffb060, size: 0.32, petal: 0.46, prongs: 1.5 },
   sniper: { color: 0xffc070, size: 0.34, petal: 0.3, prongs: 1.8, brake: true },
-  energy: { color: 0x6fffe0, size: 0.24, petal: 0.32, prongs: 1 },
+  // No flame: the arcs come from vessel.js.
+  energy: { color: 0x6fffe0, size: 0.06, petal: 0, prongs: 0 },
   upgraded: { color: 0xffa04a },
 };
 
@@ -135,13 +139,13 @@ export function dressFlash(group, style, upgraded = false) {
   group.clear();
   const front = new T.Mesh(
     new T.PlaneGeometry(1, 1),
-    additive(tex.star, color),
+    additive(style.petal ? tex.star : tex.glow, color),
   );
   front.scale.setScalar(style.size);
   front.userData.baseScale = style.size;
   group.add(front);
   const petals = [];
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < (style.petal ? 2 : 0); i++) {
     const g = new T.PlaneGeometry(1, 1);
     // Origin on the muzzle, flame toward -z.
     g.translate(0.5, 0, 0);

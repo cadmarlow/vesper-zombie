@@ -1,5 +1,33 @@
 import * as T from "three";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
+import { BARREL, OVAL } from "./lens.js";
+import { NEAR } from "./light-pool.js";
+
+/**
+ * WebGL only, once per page. A highlight smaller than a pixel burns for one
+ * frame and blooms into a star: no direct reflection goes over this value,
+ * which already reads as white.
+ */
+export function softenGlints(most = 1.1) {
+  const chunks = T.ShaderChunk,
+    line = `reflectedLight.directSpecular = min( reflectedLight.directSpecular, vec3( ${most.toFixed(1)} ) );`;
+  if (!chunks.lights_fragment_end.includes(line))
+    chunks.lights_fragment_end += `\n${line}\n`;
+}
+
+/** WebGL only, once per page: the torch and its spill up close (NEAR). */
+export function softenTorch() {
+  const chunks = T.ShaderChunk,
+    line =
+      "light.color *= getDistanceAttenuation( lightDistance, spotLight.distance, spotLight.decay );";
+  if (!chunks.lights_pars_begin.includes("spotFar"))
+    chunks.lights_pars_begin = chunks.lights_pars_begin.replace(
+      line,
+      `${line}
+			float spotFar = pow( lightDistance, spotLight.decay );
+			light.color *= spotFar / ( spotFar + ${NEAR.toFixed(2)} );`,
+    );
+}
 
 export class WorldOcclusionPass extends GTAOPass {
   _renderOverride(renderer, ...args) {
@@ -128,6 +156,8 @@ export const cinematicShader = {
     cold: { value: 0 },
     bodyCam: { value: 0 },
     impact: { value: 0 },
+    /** Signal lost by the recorder, 0 to 1. */
+    loss: { value: 0 },
     texel: { value: new T.Vector2(1, 1) },
     sharpen: { value: 0.2 },
     // Rifle scope: coverage (0..1), eye-box offset (screen heights), the
@@ -136,6 +166,8 @@ export const cinematicShader = {
     scopeShift: { value: new T.Vector2() },
     scopeOpen: { value: 1 },
     scopeGlow: { value: 1 },
+    /** What landed on the glass: strength, age, seed, bile instead of blood. */
+    stain: { value: new T.Vector4() },
   },
   vertexShader: `varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
   // Edge-limited sharpening restores scan detail after FXAA without bright
@@ -144,9 +176,28 @@ export const cinematicShader = {
   // world camera's field of view.
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform vec2 texel;
-    uniform float bodyCam,impact;
+    uniform float bodyCam,impact,loss; uniform vec4 stain;
     uniform float time,hurt,cold,sharpen,scope,scopeOpen,scopeGlow; uniform vec2 scopeShift; varying vec2 vUv;
+    float draw(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     float line(float d, float w, float px){ return 1.0 - smoothstep(w * 0.5, w * 0.5 + px, abs(d)); }
+    float stains(vec2 p){
+      vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+      return mix(mix(draw(i),draw(i+vec2(1.,0.)),f.x),mix(draw(i+vec2(0.,1.)),draw(i+1.),f.x),f.y);
+    }
+    // The twin of sprayLens in gpu/film.js: a speck on the glass is a soft
+    // dark blot, torn at its edge; the heavy ones start to run.
+    vec3 sprayLens(vec2 p,float scale,float share,float age,float seed){
+      vec2 cell=p*scale+seed,id=floor(cell);
+      if(draw(id)<1.-share)return vec3(0.);
+      float r=.03+.1*pow(draw(id+8.13),1.7);
+      vec2 xy=fract(cell)-.32-.36*vec2(draw(id+1.),draw(id-3.));
+      xy.y-=clamp(xy.y,-min(.16,age*r*.9),0.);
+      vec2 way=p/max(length(p),1e-4);
+      vec2 n=vec2(dot(xy,way)/(1.+1.1*draw(id+4.7)),dot(xy,vec2(-way.y,way.x)))/r;
+      float torn=stains(xy*31.+id*3.7)*.65+stains(xy*74.-id*2.3)*.35-.5;
+      float alpha=1.-smoothstep(.3,1.25,length(n)*(1.+1.5*torn));
+      return vec3(n*alpha,alpha);
+    }
     void main(){
       vec3 c;
       float aspect = texel.y / texel.x;
@@ -192,11 +243,18 @@ export const cinematicShader = {
         c = mix(plain, c, scope);
       } else {
         // Inverse radial distortion keeps the central sight ray fixed.
-        vec2 uv=vUv, lens=(vUv-.5)*vec2(1.48,1.12);
+        vec2 uv=vUv, lens=(vUv-.5)*vec2(${OVAL});
         float r2=dot(lens,lens);
         if(bodyCam > .5){
-          uv=.5+(vUv-.5)*(.91+.139*r2+.04*r2*r2);
+          uv=.5+(vUv-.5)*(${BARREL.film[0]}+${BARREL.film[1]}*r2+${BARREL.film[2]}*r2*r2);
           uv.x+=sin(vUv.y*5.7+time*.019)*.004*impact*r2;
+        }
+        // The recorder loses the signal: rows of blocks slide sideways.
+        float beat=floor(time*.024),slip=0.;
+        if(loss>.004){
+          float band=floor(vUv.y/texel.y/16./(2.+3.*draw(vec2(mod(beat,97.),.7))));
+          slip=step(1.-loss*.62,draw(vec2(band*.37,mod(beat*3.1,89.))));
+          uv.x+=slip*(draw(vec2(mod(beat*1.7,83.),band))-.5)*.2*loss;
         }
         c=texture2D(tDiffuse,uv).rgb;
         vec3 n=texture2D(tDiffuse,uv+vec2(0.,texel.y)).rgb;
@@ -208,6 +266,14 @@ export const cinematicShader = {
         if(bodyCam>.5){
           vec2 offset=(uv-.5)*r2*(.004+impact*.024);
           c.rb=vec2(texture2D(tDiffuse,uv+offset).r,texture2D(tDiffuse,uv-offset).b);
+          // The centre stays clear for the sights.
+          if(stain.x>0.&&r2>.06){
+            vec3 blots=sprayLens(p,3.7,.3+.3*stain.w,stain.y,stain.z);
+            vec3 specks=sprayLens(p,23.,.15+.12*stain.w,stain.y*.4,stain.z+4.1);
+            float k=clamp(blots.z*.94+specks.z*.8,0.,1.)*smoothstep(.06,.2,r2)*min(1.,stain.x*1.3);
+            vec3 through=texture2D(tDiffuse,uv-blots.xy*.02).rgb;
+            c=mix(c,through*mix(vec3(.55,.139,.118),vec3(.7,.66,.31),stain.w)+mix(vec3(.032,.001,.001),vec3(.114,.087,.013),stain.w),k);
+          }
           vec2 frame=abs(uv-.5);
           c*=1.-smoothstep(.484,.501,max(frame.x,frame.y));
           c*=1.-smoothstep(.12,.87,r2)*.73;
@@ -231,7 +297,13 @@ export const cinematicShader = {
         c+=noise*mix(.047,.016,smoothstep(.03,.52,grey));
         c*=1.-vignette*(.29+impact*.42);
       }else c+=grain*.0035;
-      c=mix(c,vec3(.36,.027,.018),hurt*vignette*.72);
+      // Like the sensor of WebGPU: it reddens the picture, never covers it.
+      c=mix(c,c*vec3(1.04,.44,.4)+vec3(.07,.006,.004),hurt*vignette*.86);
+      if(loss>.004){
+        vec2 block=floor(vUv/texel/vec2(24.,16.));
+        float lost=step(1.-loss*.12,draw(block*.071+mod(floor(time*.024),61.)));
+        c=mix(c,vec3(dot(c,vec3(.3,.55,.15)))*vec3(.72,1.02,.95)+.02*loss,lost*.85);
+      }
       gl_FragColor=vec4(max(c,0.),1.);
     }
   `,

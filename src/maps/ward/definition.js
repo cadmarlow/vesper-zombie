@@ -7,19 +7,18 @@ export const WARD_DIFFICULTY = {
 
 export default {
   id: "ward",
+  vanguard: ["spitter-nurse", "spitter-doctor", "civilian-08", "runner-10"],
   theme: "ward",
   mission: true,
-  number: "13",
   name: "Pavillon 13",
   short: "PAVILLON 13",
-  sectorPrefix: "P13",
   region: "FRANCE · HAUTE-SAVOIE",
   time: "02:17",
   seed: 1387,
   cold: 0.25,
   art: "/art/ward.webp",
   color: "#e49a71",
+  /** Ambience of the place. */
+  bed: { file: "/audio/ward.mp3", gain: 0.64 },
   description: "Il y a encore quelqu’un dans la chambre froide.",
-  condition: "CONFINEMENT · ÉVACUATION SUSPENDUE",
-  coordinates: "46° 11′ N / 06° 39′ E",
 };

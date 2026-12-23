@@ -3,6 +3,7 @@ import { TonicView } from "./tonic.js";
 import { TONIC } from "../content/services.js";
 import { RIGS } from "./catalog.js";
 import { createWeapon, resetParts } from "./models.js";
+import { disposeModel } from "../resources.js";
 import { createArms } from "./arms.js";
 import { tickArmory } from "./material.js";
 import {
@@ -19,7 +20,9 @@ import {
   reseedFlash,
   FLASH_STYLES,
 } from "./effects.js";
-import { knifeModel } from "../assets.js";
+import { OffHand } from "./offhand.js";
+import { Heft } from "./heft.js";
+import { Vessel } from "./vessel.js";
 import {
   sampleTrack,
   sampleState,
@@ -30,8 +33,9 @@ import {
 
 // The first-person weapon: a real-scale model held by IK arms in the view
 // frame (eyes at the origin, looking down -z). Base poses (hip, aim, sprint)
-// blend with springs for look sway, footsteps, breathing, landings and
-// recoil; keyframed actions move the hands, the magazine and the action.
+// blend with springs for look sway, footsteps, breathing, landings, recoil and
+// weight; keyframed actions move the hands, the magazine and the action. At
+// the eye the sights stay on the shot line, whatever moves around them.
 // The game renders `root` with the view-model camera after the world.
 
 const X = new T.Vector3(1, 0, 0),
@@ -49,6 +53,12 @@ const vec = (a, out = new T.Vector3()) => out.fromArray(a);
 const SIDES = ["right", "left"];
 const LINKED = ["pump", "bolt", "bolt_handle", "charging_handle"];
 const ONE = new T.Vector3(1, 1, 1);
+// A lowered weapon: height (m), pitch and roll. No hand, elbow or stock shows
+// there, even when the player runs or looks around.
+const LOW = new T.Vector3(-0.32, -0.9, 0.35);
+// It leaves the picture at this part of the way down, where a switch turns
+// round; the rest is only travelled when the next weapon is late.
+const EDGE = 0.7;
 // Per-hand scratch for the IK targets: the hands are solved every frame.
 const handScratch = () => ({
   ma: new T.Matrix4(),
@@ -76,8 +86,13 @@ export class ViewModel {
     // light count and swap shader programs mid-fight.
     this.muzzleLight = new T.PointLight(0xffb870, 0, 1.4, 2);
     this.root.add(this.muzzleLight);
+    this.vessel = new Vessel(this.root, mobile);
     this.cache = new Map();
     this.pending = new Map();
+    // Weapons whose files could not be read.
+    this.failed = new Set();
+    // Set by the owner of the renderer: readies a model for its first picture.
+    this.warm = null;
     this.weapon = null;
     this.id = null;
     this.rig = null;
@@ -88,23 +103,28 @@ export class ViewModel {
     this.kickPos = new Spring3(240, 19);
     this.kickRot = new Spring3(200, 15);
     this.bounce = new Spring3(120, 11);
-    this.drawSpring = new Spring3(90, 12);
+    this.heft = new Heft();
+    /** Pitch, yaw and roll of the chest that carries the camera. */
+    this.lean = new T.Vector3();
+    /** How far the support hand is from its grip, 0 to 1. */
+    this.free = 0;
     this.aimT = 0;
     this.sprintT = 0;
     this.crouchT = 0;
     this.moveT = 0;
+    this.workT = 0;
     this.bobPhase = 0;
     this.action = null;
     this.slide = 0;
     this.slideLocked = false;
     this.fireAge = 1;
     this.switching = null;
+    // How far a switch has taken the weapon from its place, LOW at most.
+    this.dip = new T.Vector3();
     this.visible = true;
     // Receives action cues ("eject", "magin", "pump"...) for sound and brass.
     this.onEvent = null;
     this.pendingCycle = null;
-    this.spin = {};
-    this.spinBoost = 0;
     this.basePosition = new T.Vector3();
     this.baseQuaternion = new T.Quaternion();
     this.adsPosition = new T.Vector3();
@@ -117,18 +137,17 @@ export class ViewModel {
 
   /** Load the arms early (the run loader awaits this). */
   prepare() {
-    this.armsLoading ||= createArms(this.mobile).then((arms) => {
+    this.offhand ||= new OffHand(this.root, this.mobile);
+    this.armsLoading ||= Promise.all([
+      createArms(this.mobile),
+      // Without its knife the hand still strikes.
+      this.offhand
+        .load()
+        .catch((error) => console.warn("Hand gear unavailable", error)),
+    ]).then(([arms]) => {
       this.arms = arms;
       this.root.add(arms.root);
       arms.root.visible = false;
-      // The combat knife at real scale, carried by the right hand.
-      this.knife = knifeModel({ hand: false });
-      this.knife.scale.setScalar(0.36);
-      this.knife.visible = true;
-      this.knifeHolder = new T.Group();
-      this.knifeHolder.add(this.knife);
-      this.knifeHolder.visible = false;
-      this.root.add(this.knifeHolder);
       this.tonicView = new TonicView(this);
       return arms;
     });
@@ -147,16 +166,19 @@ export class ViewModel {
       this.pending.set(
         key,
         createWeapon(id, { camo, mobile: this.mobile })
-          .then((weapon) => {
-            this.cache.set(key, weapon);
-            this.pending.delete(key);
+          .then(async (weapon) => {
             weapon.visible = false;
             this.root.add(weapon);
             this.prepareWeapon(weapon, id);
+            await this.warm?.(weapon);
+            this.cache.set(key, weapon);
+            this.pending.delete(key);
+            this.failed.delete(id);
             return weapon;
           })
           .catch((error) => {
             this.pending.delete(key);
+            this.failed.add(id);
             throw error;
           }),
       );
@@ -165,6 +187,21 @@ export class ViewModel {
 
   has(id, camo = 0) {
     return this.cache.has(this.key(id, camo)) && !!this.arms;
+  }
+
+  /** Another renderer draws from now on: only what is in hand is ready. */
+  forget() {
+    for (const [key, weapon] of this.cache) {
+      if (weapon === this.weapon) continue;
+      weapon.removeFromParent();
+      disposeModel(weapon);
+      this.cache.delete(key);
+    }
+  }
+
+  /** Whether a weapon not there yet is worth waiting for. */
+  expects(id) {
+    return !!this.arms && !this.failed.has(id);
   }
 
   prepareWeapon(weapon, id) {
@@ -189,6 +226,11 @@ export class ViewModel {
       .applyQuaternion(align)
       .negate()
       .add(new T.Vector3(0, 0, -rig.relief));
+    // At the eye the weapon turns about its sights, not about its grip.
+    a.sight = r;
+    a.reticle =
+      a.meshes.find((m) => m.material.userData.effect === "reticle")
+        ?.material || null;
     // Compatibility with the legacy combat hooks.
     weapon.userData.flash = a.flash = this.createFlash(weapon, rig);
     dressFlash(
@@ -224,6 +266,7 @@ export class ViewModel {
     this.action = null;
     this.slide = 0;
     this.slideLocked = false;
+    this.vessel.rest();
     resetParts(weapon);
     return true;
   }
@@ -240,16 +283,21 @@ export class ViewModel {
   }
   startTonic(state) {
     this.stop();
+    this.offhand.cancel();
     this.fireAge = 1;
     this.kickPos.reset();
     this.kickRot.reset();
     this.tonicView?.start(state);
     this.holster(TONIC.lower);
   }
+  /** True while a bottle keeps both hands from the weapon. */
+  get drinking() {
+    return !!this.tonicView?.request && !this.tonicView.recovered;
+  }
   finishTonic() {
-    const recover = this.tonicView?.request && !this.tonicView.recovered;
+    const { drinking } = this;
     this.tonicView?.stop();
-    if (recover) this.draw(false);
+    if (drinking) this.draw(false);
   }
   hide() {
     this.tonicView?.stop();
@@ -257,16 +305,31 @@ export class ViewModel {
     if (this.arms) this.arms.root.visible = false;
     this.weapon = null;
     this.id = null;
+    this.switching = null;
+    this.lean.set(0, 0, 0);
   }
 
-  /** Raise the weapon from below (after a switch or a pickup). */
+  /**
+   * Raise the weapon from below. The first time it is shown off; the lowering
+   * before it may have said so (holster).
+   */
   draw(first = false) {
-    this.switching = { t: 0, duration: first ? 1.1 : 0.42, first };
+    first ||= !!(this.switching?.down && this.switching.first);
+    this.switching = { t: 0, duration: first ? 1.1 : 0.42, first, from: LOW };
   }
 
-  /** Lower the current weapon; resolves when it is out of view. */
-  holster(duration = 0.2) {
-    this.switching = { t: 0, duration, down: true };
+  /**
+   * Lower the current weapon from wherever it is; it stays out of view until
+   * the next one is drawn, for the `first` time or not.
+   */
+  holster(duration = 0.2, first = false) {
+    this.switching = {
+      t: 0,
+      duration,
+      down: true,
+      first,
+      from: this.dip.clone(),
+    };
     return duration;
   }
 
@@ -288,7 +351,7 @@ export class ViewModel {
     );
     this.fireAge = 0;
     this.slide = 1;
-    this.spinBoost = 1;
+    this.vessel.fire();
     // Pump and bolt guns work their action after the shot.
     if (this.rig.cycle && !empty)
       this.pendingCycle = {
@@ -320,13 +383,30 @@ export class ViewModel {
     return true;
   }
 
-  /** True while an action forbids aiming (working a bolt, feeding shells). */
+  /** The grenade leaves the hand: see OffHand.letGo. */
+  letGo() {
+    return this.offhand?.letGo() ?? null;
+  }
+
+  /** The knife met something: flesh, or a wall. */
+  strike(flesh) {
+    this.offhand?.strike(flesh);
+  }
+
+  /** True while the weapon goes down, or an action needs it off the eye. */
   get blocksAim() {
     return !!(
+      this.switching?.down ||
       this.tonicView?.request ||
       this.action?.def.unaim ||
       this.pendingCycle?.unaim
     );
+  }
+
+  /** A pump or a bolt still to be worked after a shot. */
+  get cycling() {
+    const cycle = this.rig?.cycle?.name;
+    return !!cycle && (!!this.pendingCycle || this.action?.name === cycle);
   }
 
   /** Name of the running action, if any. */
@@ -340,9 +420,37 @@ export class ViewModel {
     if (this.weapon) resetParts(this.weapon);
   }
 
+  /** Moves a weapon that is being lowered or raised; returns its `dip`. */
+  updateSwitch(dt, needed) {
+    const at = this.dip;
+    // A weapon that is needed has been shown off long enough.
+    if (needed && this.switching?.first && !this.switching.down)
+      this.switching = {
+        t: 0,
+        duration: 0.16 + (0.26 * at.x) / LOW.x,
+        from: at.clone(),
+      };
+    const w = this.switching;
+    if (!w) return at.set(0, 0, 0);
+    w.t += dt;
+    const k = w.t / w.duration;
+    if (w.down) return at.lerpVectors(w.from, LOW, smoother(clamp01(k * EDGE)));
+    const up = clamp01(w.first ? k / 0.35 : k),
+      start = w.from === LOW ? 1 - EDGE : 0;
+    at.copy(w.from).multiplyScalar(1 - smoother(start + (1 - start) * up));
+    if (w.first) {
+      // First raise: the weapon rolls to show its flank, then settles.
+      at.y += pulse(k, 0.3, 0.9) * 0.18;
+      at.z += pulse(k, 0.25, 0.95) * 0.75;
+    }
+    if (k >= 1) this.switching = null;
+    return at;
+  }
+
   /**
    * One frame. s: { dt, time, aim, sprint, crouch, speed, strafe, stepRate,
-   * grounded, landed, lookX, lookY, hidden, lowered, shake }
+   * grounded, landed, lookX, lookY, tilt, charge, hidden, lowered, melee,
+   * thrown, shake }
    */
   update(s) {
     const dt = s.dt;
@@ -350,8 +458,9 @@ export class ViewModel {
     if (!this.arms) return;
     if (s.tonic) {
       if (this.tonicView.request !== s.tonic) this.startTonic(s.tonic);
-      if (this.tonicView.draw(s.tonic, s.hidden)) {
+      if (this.tonicView.draw(s)) {
         this.fireAge += dt;
+        this.lean.copy(this.heft.rest(dt));
         return;
       }
     }
@@ -364,31 +473,33 @@ export class ViewModel {
     this.sprintT = approach(this.sprintT, s.sprint ? 1 : 0, 8, dt);
     this.crouchT = approach(this.crouchT, s.crouch ? 1 : 0, 8, dt);
     this.moveT = approach(this.moveT, Math.min(1.4, s.speed || 0), 7, dt);
-    // Knife: the weapon is put away, the right hand slashes.
-    if (s.melee != null && !s.hidden) {
-      this.weapon.visible = false;
-      this.arms.root.visible = true;
-      this.meleeSwing(s.melee);
-      this.wasMelee = true;
-      this.fireAge += dt;
-      return;
-    }
-    if (this.wasMelee) {
-      this.wasMelee = false;
-      if (this.knifeHolder) this.knifeHolder.visible = false;
-      this.draw(false);
-    }
+    this.workT = approach(this.workT, this.action ? 1 : 0, 10, dt);
+    // The knife, a grenade: the support hand leaves the weapon.
+    this.offhand.update(dt, {
+      melee: s.melee,
+      thrown: s.thrown,
+      aim: smoother(this.aimT),
+      hidden: s.hidden,
+    });
+    // What it was doing to the weapon waits for it, as in the rules.
+    const working = s.thrown == null;
     const visible = !s.hidden;
     this.weapon.visible = visible;
     this.arms.root.visible = visible;
     if (!visible) {
       this.fireAge += dt;
+      this.lean.copy(this.heft.rest(dt));
       return;
     }
     const aim = smoother(this.aimT);
     const sprint = smooth(this.sprintT) * (1 - aim);
     // --- base pose
     vec(rig.hip.position, v1);
+    // On a touch screen, clear of the buttons and of the ammunition.
+    if (this.mobile) {
+      v1.x -= 0.024 * (1 - this.workT);
+      v1.y += 0.014;
+    }
     this.hipQuaternion.setFromEuler(e1.fromArray(rig.hip.rotation));
     this.basePosition.copy(v1).lerp(a.adsPosition, aim);
     this.baseQuaternion.copy(this.hipQuaternion).slerp(a.adsQuaternion, aim);
@@ -398,8 +509,13 @@ export class ViewModel {
       this.basePosition.lerp(v2, sprint);
       this.baseQuaternion.slerp(this.sprintQuaternion, sprint);
     }
+    // Iron sights only show the shot line while they stand on it: at the eye
+    // nothing turns the muzzle away, save the shot and the work of the action.
+    // A collimated reticle keeps to the line, the weapon may swing around it.
+    const stray = a.reticle ? 1 : 1 - aim * (1 - this.workT * 0.5);
+    if (a.reticle) a.reticle.uniforms.hold.value = aim;
     // --- look sway (the weapon lags behind the view)
-    const swayScale = (1 - aim * 0.75) * (s.shake === false ? 0.4 : 1);
+    const swayScale = (1 - aim * 0.65) * (s.shake === false ? 0.4 : 1);
     const lookX = T.MathUtils.clamp(s.lookX / Math.max(dt, 1e-3), -6, 6);
     const lookY = T.MathUtils.clamp(s.lookY / Math.max(dt, 1e-3), -6, 6);
     // Turning left (lookX > 0) leaves the muzzle pointing right, then it catches up.
@@ -408,11 +524,9 @@ export class ViewModel {
       -lookX * 0.03 * swayScale,
       lookX * 0.022 * swayScale,
     );
-    this.swayPos.target.set(
-      lookX * 0.0035 * swayScale,
-      -lookY * 0.003 * swayScale,
-      0,
-    );
+    this.swayPos.target
+      .set(lookX * 0.0035, -lookY * 0.003, 0)
+      .multiplyScalar(swayScale * (1 - aim * 0.5));
     this.sway.update(dt);
     this.swayPos.update(dt);
     // --- footsteps: a figure of eight, wider when running, tiny when aiming
@@ -441,34 +555,8 @@ export class ViewModel {
     this.kickRot.update(dt);
     this.fireAge += dt;
     // --- switch / draw
-    let drawY = 0,
-      drawPitch = 0,
-      drawRoll = 0;
-    if (this.switching) {
-      const w = this.switching;
-      w.t += dt;
-      const k = clamp01(w.t / w.duration);
-      if (w.down) {
-        const e = smoother(k);
-        drawY = -0.22 * e;
-        drawPitch = -0.9 * e;
-        drawRoll = 0.35 * e;
-      } else if (w.first) {
-        // First raise: the weapon rolls to show its flank, then settles.
-        const up = 1 - smoother(clamp01(k / 0.35));
-        drawY = -0.22 * up;
-        drawPitch = -0.9 * up;
-        drawRoll = 0.35 * up + pulse(k, 0.25, 0.95) * 0.75;
-        drawPitch += pulse(k, 0.3, 0.9) * 0.18;
-      } else {
-        const e = 1 - smoother(k);
-        drawY = -0.22 * e;
-        drawPitch = -0.9 * e;
-        drawRoll = 0.35 * e;
-      }
-      if (k >= 1 && !w.down) this.switching = null;
-    }
-    if (this.pendingCycle) {
+    const dip = this.updateSwitch(dt, s.aim || this.fireAge <= dt);
+    if (this.pendingCycle && working) {
       this.pendingCycle.t -= dt;
       if (this.pendingCycle.t <= 0) {
         const c = this.pendingCycle;
@@ -482,7 +570,7 @@ export class ViewModel {
       actionRot = null;
     if (act) {
       const prev = act.t;
-      act.t = Math.min(1, act.t + dt / act.duration);
+      if (working) act.t = Math.min(1, act.t + dt / act.duration);
       if (act.def.events)
         for (const name of crossedEvents(act.def.events, prev, act.t))
           this.event(name, act);
@@ -494,45 +582,62 @@ export class ViewModel {
           this.actionRotation,
         );
     }
-    // --- compose the weapon transform
+    // --- where the hands carry the weapon
     const w = this.weapon;
+    // Reviving a teammate or being downed lowers it.
+    const lowered = s.lowered || 0;
     w.position
       .copy(this.basePosition)
+      .add(actionPos)
+      .add(this.offhand.position);
+    w.position.y += dip.x - lowered * 0.24;
+    e1.set(
+      dip.y + (actionRot?.x || 0) + this.offhand.rotation.x - lowered * 0.55,
+      (actionRot?.y || 0) + this.offhand.rotation.y,
+      dip.z + (actionRot?.z || 0) + this.offhand.rotation.z,
+    );
+    // --- and how it follows them
+    const { heft } = this;
+    heft.update(
+      dt,
+      w.position,
+      q2.copy(this.baseQuaternion).multiply(q1.setFromEuler(e1)),
+      {
+        mass: rig.mass,
+        free: this.free,
+        time: s.time,
+        calm: s.shake === false,
+      },
+    );
+    this.lean.copy(heft.lean.value);
+    if (this.offhand.gesture) this.lean.add(this.offhand.lean);
+    w.position
       .add(this.swayPos.value)
-      .add(v2.set(bx, by + bpy + drawY, 0))
-      .add(this.bounce.value)
-      .add(actionPos);
+      .add(v2.set(bx, by + bpy, 0))
+      .addScaledVector(this.bounce.value, 1 - aim * 0.8)
+      .addScaledVector(heft.shift.value, 1 - aim * 0.4);
     // Recoil pushes back along the bore, whatever the pose.
     w.position.add(
       v2.copy(this.kickPos.value).applyQuaternion(this.baseQuaternion),
     );
     const crouchRoll = this.crouchT * 0.05 * (1 - aim);
     const strafeRoll = -(s.strafe || 0) * 0.05 * (1 - aim * 0.6);
-    // Reviving a teammate or being downed lowers the weapon.
-    const lowered = s.lowered || 0;
-    w.position.y -= lowered * 0.24;
-    e1.set(
-      this.sway.value.x +
-        brx +
-        drawPitch +
-        this.kickRot.value.x +
-        (actionRot?.x || 0) -
-        lowered * 0.55,
-      this.sway.value.y +
-        bry +
-        byaw +
-        this.kickRot.value.y +
-        (actionRot?.y || 0),
+    e1.x +=
+      (this.sway.value.x + brx + heft.turn.value.x) * stray +
+      this.kickRot.value.x;
+    e1.y +=
+      (this.sway.value.y + bry + byaw + heft.turn.value.y) * stray +
+      this.kickRot.value.y;
+    e1.z +=
       this.sway.value.z +
-        broll +
-        drawRoll +
-        crouchRoll +
-        strafeRoll +
-        this.kickRot.value.z +
-        (actionRot?.z || 0),
-    );
-    // Offsets rotate around the grip, not the bore origin.
-    const pivot = vec(rig.pivot || [0, -0.06, 0.06], v1);
+      broll +
+      crouchRoll +
+      strafeRoll +
+      heft.turn.value.z +
+      this.kickRot.value.z;
+    // Offsets rotate around the grip, or the sights at the eye, not the origin
+    // of the bore.
+    const pivot = vec(rig.pivot || [0, -0.06, 0.06], v1).lerp(a.sight, aim);
     q1.setFromEuler(e1);
     w.quaternion.copy(this.baseQuaternion).multiply(q1);
     const shift = v2
@@ -542,18 +647,33 @@ export class ViewModel {
     w.position.add(shift);
     w.updateMatrixWorld(true);
     const flash = shapeFlash(a.flash, this.fireAge, true, 1 - aim * 0.55);
-    this.muzzleLight.intensity = 7 * flash * flash;
+    // The camera is adapted to the dark: more would burn the gloves white.
+    this.muzzleLight.intensity = 0.7 * flash * flash;
     if (flash > 0) {
       a.flash.getWorldPosition(this.muzzleLight.position);
       this.muzzleLight.color.copy(a.flash.userData.flash.color);
     }
     // --- mechanism
     this.animateParts(dt, s);
+    // --- the instrument of the eclipse: glass, gauge, glow
+    if (a.parts.needle) {
+      this.vessel.update(dt, w, {
+        charge: s.charge ?? 1,
+        magazine: act ? sampleState(act.def.mag, act.t, "in") : "in",
+        working: !!act,
+        yaw: lookX,
+        pitch: lookY,
+        tilt: s.tilt || 0,
+        time: s.time,
+      });
+      if (!flash) this.vessel.shine(this.muzzleLight, w, s.time);
+    }
     // --- hands
     this.solveHands();
   }
 
   event(name, act) {
+    this.heft.knock(name, this.rig.mass);
     if (name === "release") this.slideLocked = false;
     if (name === "magout") act.dropAge = 0;
     act.onEvent?.(name);
@@ -625,42 +745,53 @@ export class ViewModel {
           ),
         );
     }
-    // Parts that turn by themselves (gyroscopes, coronas).
-    this.spinBoost = Math.max(0, this.spinBoost - dt * 1.5);
-    for (const name in rig.spin) {
-      const spec = rig.spin[name];
-      const part = a.parts[name];
-      if (!part) continue;
-      this.spin[name] =
-        (this.spin[name] || 0) +
-        dt * spec.speed * (1 + this.spinBoost * (spec.boost ?? 3));
-      part.quaternion
-        .copy(a.rest.get(part).quaternion)
-        .multiply(
-          q1.setFromAxisAngle(vec(spec.axis, v1).normalize(), this.spin[name]),
-        );
-    }
     this.animateMagazine(dt);
-    // A loose shell travels in the support hand's fingers.
+    // A loose shell travels in the support hand's fingers, then enters the
+    // port by itself.
     const shell = a.parts.shell;
     if (shell) {
       const spec = act?.def.shell;
-      const held =
-        !!spec && act.t >= spec.from && act.t < spec.to && this.handTargets;
-      shell.visible = held;
-      if (held) {
-        m1.copy(this.handTargets.left.matrix).multiply(
-          m2.makeTranslation(v1.fromArray(spec.knuckleOffset)),
-        );
-        v1.setFromMatrixPosition(m1);
-        this.weapon.worldToLocal(shell.position.copy(v1));
+      // The hand that throws or strikes holds no shell.
+      const held = !!spec && act.t < spec.to;
+      shell.visible =
+        !!spec &&
+        act.t < spec.gone &&
+        !!this.handTargets &&
+        !(held && this.offhand.busy);
+      if (shell.visible && held) {
+        act.shellOffset ||= this.handFrame(
+          spec.hand,
+          "left",
+          new T.Matrix4(),
+          true,
+        )
+          .invert()
+          .multiply(new T.Matrix4().makeTranslation(...spec.at));
+        m1.copy(this.weapon.matrixWorld)
+          .invert()
+          .multiply(this.handTargets.left.matrix)
+          .multiply(act.shellOffset);
+        m1.decompose(shell.position, shell.quaternion, v1);
+      } else if (shell.visible) {
+        shell.position
+          .fromArray(spec.at)
+          .lerp(
+            v1.fromArray(spec.into),
+            (act.t - spec.to) / (spec.gone - spec.to),
+          );
         shell.quaternion.identity();
       }
     }
-    if (act && act.t >= 1) this.action = null;
+    // A link of a chain (shells into the tube) keeps its last pose until the
+    // game plays the next one, a frame or two later.
+    if (act && act.t >= 1) {
+      if (!this.offhand.throwing) act.wait = (act.wait ?? 0) + dt;
+      if (!act.def.linked || act.wait > 0.1) this.action = null;
+    }
   }
 
-  /** Magazine: seated, dropping out, hidden, or carried by the left hand. */
+  /** Magazine: seated, dropping out, hidden, or carried by the left hand:
+   * "hand" for the new one, "spent" for the one it pulls out, then "cast". */
   animateMagazine(dt) {
     const a = this.weapon.userData.armory;
     const mag = a.parts.magazine;
@@ -694,7 +825,33 @@ export class ViewModel {
       if (age > 0.6) mag.visible = false;
       return;
     }
-    // "hand": the new magazine rides with the left hand's target.
+    if (state === "cast") {
+      // Thrown aside: from now on it moves in the view, not with the weapon.
+      if (!act.flung) {
+        mag.updateMatrix();
+        act.flung = {
+          age: 0,
+          from: m1
+            .multiplyMatrices(this.weapon.matrixWorld, mag.matrix)
+            .clone(),
+        };
+      }
+      const { from, age } = act.flung;
+      act.flung.age += dt;
+      m1.makeRotationAxis(v1.set(0.5, 0.2, 0.8).normalize(), age * 12)
+        .multiply(m2.extractRotation(from))
+        .setPosition(
+          v2
+            .setFromMatrixPosition(from)
+            .add(v1.set(-1.5 * age, 0.5 * age - 4.9 * age * age, -0.5 * age)),
+        )
+        .premultiply(m2.copy(this.weapon.matrixWorld).invert())
+        .decompose(mag.position, mag.quaternion, v1);
+      if (age > 0.6) mag.visible = false;
+      return;
+    }
+    // It rides with the left hand.
+    if (this.offhand.busy) mag.visible = false;
     const hand = this.handTargets?.left;
     if (!hand || !act.def.seat) return;
     if (!act.magOffset) {
@@ -785,6 +942,9 @@ export class ViewModel {
         ),
       );
     }
+    const grip = v1.setFromMatrixPosition(this.handFrame(REST, "left", m1)),
+      hand = v2.setFromMatrixPosition(this.handTargets.left.matrix);
+    this.free = smooth(clamp01((hand.distanceTo(grip) - 0.03) / 0.09));
   }
 
   /** Blend two hand keys, record the target and solve the arm. */
@@ -796,44 +956,22 @@ export class ViewModel {
     mb.decompose(h.pb, h.qb, h.scale);
     h.pa.lerp(h.pb, k);
     h.qa.slerp(h.qb, k);
-    this.handTargets[side].matrix.compose(h.pa, h.qa, ONE);
     const target = h.target;
     target.knuckle = h.pa;
+    // Holding still, a hand keeps its wrist nearly straight; while the weapon
+    // is worked or turned (reloads, bolt, pump, inspection) it may bend more.
+    target.wristLimit = T.MathUtils.lerp(
+      this.arms.wristLimit,
+      ACTION_WRIST,
+      this.workT,
+    );
+    vec(pole, h.pole).normalize();
+    if (side === "left")
+      pose = this.offhand.take(h, target, pose, this.arms.shoulderOffset.left);
+    this.handTargets[side].matrix.compose(h.pa, h.qa, ONE);
     target.forward.copy(X).applyQuaternion(h.qa);
     target.lateral.copy(Y).applyQuaternion(h.qa);
-    // Holding still, a hand keeps its wrist straight; while the weapon is
-    // worked or turned (reloads, bolt, pump, inspection) it may bend more.
-    target.wristLimit = this.action ? ACTION_WRIST : undefined;
-    this.arms.solve(side, target, vec(pole, h.pole).normalize(), pose);
-  }
-
-  /** Diagonal knife slash, t in [0, 1] over the melee (contact at 0.38). */
-  meleeSwing(t) {
-    this.handTargets ||= {
-      left: { matrix: new T.Matrix4() },
-      right: { matrix: new T.Matrix4() },
-    };
-    for (const side of SIDES) {
-      this.arms.shoulderOffset[side].fromArray(MELEE_SHOULDERS[side]);
-      const { a, b, k } = sampleHand(MELEE[side], t, HAND[side].sample);
-      const pose = blendPose(
-        POSES[a.pose] || POSES.grab,
-        POSES[b.pose] || POSES.grab,
-        k,
-        HAND[side].pose,
-      );
-      this.placeHand(side, a, b, k, b.pole || a.pole, pose);
-      if (side === "right" && this.knifeHolder) {
-        // Grip in the fist: behind the knuckles, toward the palm, blade out
-        // of the thumb side.
-        this.knifeHolder.visible = true;
-        this.knifeHolder.matrixAutoUpdate = false;
-        this.knifeHolder.matrix
-          .copy(this.handTargets.right.matrix)
-          .multiply(m1.makeTranslation(-0.034, -0.012, -0.022));
-        this.knifeHolder.matrixWorldNeedsUpdate = true;
-      }
-    }
+    this.arms.solve(side, target, h.pole, pose);
   }
 
   resolvePose(key, side) {
@@ -846,6 +984,7 @@ export class ViewModel {
   dispose() {
     this.root.removeFromParent();
     this.tonicView?.dispose();
+    this.offhand?.dispose();
     this.arms?.dispose();
     this.cache.clear();
   }
@@ -853,117 +992,6 @@ export class ViewModel {
 
 const REST = { grip: "rest" };
 const ACTION_WRIST = (40 * Math.PI) / 180;
-const MELEE_SHOULDERS = { right: [0, -0.05, 0.1], left: [0, -0.1, 0.05] };
-
-/**
- * Knife slash in the view frame: raised to the right, cut across at the
- * contact, follow through low left, out of view. The left hand drops away.
- */
-const MELEE = {
-  right: [
-    {
-      t: 0,
-      space: "view",
-      knuckle: [0.22, -0.44, -0.34],
-      forward: [0, 0.3, -1],
-      lateral: [0, 1, 0.2],
-      pose: "fist",
-      pole: [0.8, -0.6, 0.2],
-    },
-    {
-      t: 0.18,
-      space: "view",
-      knuckle: [0.21, -0.06, -0.4],
-      forward: [-0.25, 0.35, -0.9],
-      lateral: [-0.35, 0.85, 0.35],
-      pose: "fist",
-      pole: [0.8, -0.3, 0.2],
-    },
-    {
-      t: 0.3,
-      space: "view",
-      knuckle: [0.11, -0.04, -0.46],
-      forward: [-0.5, 0.05, -0.85],
-      lateral: [-0.75, 0.3, -0.55],
-      pose: "fist",
-      pole: [0.8, -0.4, 0.1],
-    },
-    {
-      t: 0.38,
-      space: "view",
-      knuckle: [0.02, -0.07, -0.49],
-      forward: [-0.65, -0.1, -0.75],
-      lateral: [-0.85, -0.1, -0.5],
-      pose: "fist",
-      pole: [0.8, -0.5, 0.1],
-    },
-    {
-      t: 0.46,
-      space: "view",
-      knuckle: [-0.1, -0.17, -0.45],
-      forward: [-0.55, -0.4, -0.65],
-      lateral: [-0.6, -0.7, -0.3],
-      pose: "fist",
-      pole: [0.7, -0.7, 0.1],
-    },
-    {
-      t: 0.55,
-      space: "view",
-      knuckle: [-0.16, -0.3, -0.4],
-      forward: [-0.5, -0.5, -0.6],
-      lateral: [-0.4, -0.85, -0.2],
-      pose: "fist",
-      pole: [0.6, -0.8, 0.1],
-    },
-    {
-      t: 0.72,
-      space: "view",
-      knuckle: [0.02, -0.5, -0.3],
-      forward: [0, 0, -1],
-      lateral: [0, 1, 0],
-      pose: "fist",
-      pole: [0.8, -0.6, 0.2],
-    },
-    {
-      t: 1,
-      space: "view",
-      knuckle: [0.2, -0.56, -0.25],
-      forward: [0, 0, -1],
-      lateral: [0, 1, 0],
-      pose: "fist",
-      pole: [0.8, -0.6, 0.2],
-    },
-  ],
-  left: [
-    {
-      t: 0,
-      space: "view",
-      knuckle: [-0.16, -0.46, -0.25],
-      forward: [0.2, 0.3, -0.9],
-      lateral: [0, 0.2, -1],
-      pose: "relaxed",
-      pole: [-0.6, -0.8, 0.1],
-    },
-    {
-      t: 0.4,
-      space: "view",
-      knuckle: [-0.2, -0.4, -0.3],
-      forward: [0.3, 0.4, -0.85],
-      lateral: [0, 0.2, -1],
-      pose: "relaxed",
-      pole: [-0.6, -0.8, 0.1],
-    },
-    {
-      t: 1,
-      space: "view",
-      knuckle: [-0.16, -0.5, -0.25],
-      forward: [0.2, 0.3, -0.9],
-      lateral: [0, 0.2, -1],
-      pose: "relaxed",
-      pole: [-0.6, -0.8, 0.1],
-    },
-  ],
-};
 
 /** Shared hand shapes for actions. */
 export const POSES = {

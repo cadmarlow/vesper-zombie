@@ -16,7 +16,7 @@ import {
 // game already has and streams compact snapshots; peers own their movement,
 // aim and health, detect their own hits and ask the host to apply them.
 import * as T from "three";
-import { animatePickup } from "./supplies.js";
+import { animatePickup } from "./maps/drops.js";
 
 import { ENEMIES, WEAPONS } from "./config.js";
 import { Navigation } from "./logic.js";
@@ -94,7 +94,10 @@ export class Session {
       disposeModel(p.mesh);
     }
     this.remotePickups.clear();
-    for (const p of this.remoteProjectiles.values()) {
+    for (const p of [
+      ...this.remoteProjectiles.values(),
+      ...(this.replica?.launched ?? []),
+    ]) {
       this.context.view.scene.remove(p.mesh);
       disposeModel(p.mesh);
     }
@@ -259,8 +262,7 @@ export class Session {
       }
       // Grenades retain their immediate presentation and explosion events;
       // acid follows the zombie's delayed release pose in WorldReplica.
-      for (const p of this.remoteProjectiles.values())
-        if (p.target) p.mesh.position.lerp(p.target, Math.min(1, dt * 14));
+      this.replica.updateGrenades(dt);
       for (const p of this.remotePickups.values())
         animatePickup(p.mesh, g.run.time);
     }
@@ -415,13 +417,19 @@ export class Session {
       null
     );
   }
+  /** The host names the zombie behind a blow; bile comes from nobody. */
+  takeDamage({ amount, src }) {
+    this.context.commands.hurt(amount, this.attackerPosition(src), {
+      bile: src === undefined,
+    });
+  }
   queueDamage(message) {
     const g = this.context;
     if (
       g.run.state === "playing" &&
       (message.time === undefined || message.time <= this.replica?.renderTime)
     ) {
-      g.commands.hurt(message.amount, this.attackerPosition(message.src));
+      this.takeDamage(message);
       return;
     }
     this.pendingDamage.push({
@@ -454,7 +462,7 @@ export class Session {
         event.waited >= MAX_DAMAGE_PRESENTATION_DELAY
       ) {
         this.pendingDamage.splice(i, 1);
-        g.commands.hurt(event.amount, this.attackerPosition(event.src));
+        this.takeDamage(event);
       } else i++;
     }
   }

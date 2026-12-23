@@ -32,6 +32,11 @@ export const PERKS = {
     description: "Tirs à la tête ×3,2 au lieu de ×2,35, visée plus stable.",
   },
 };
+/**
+ * A grenade, in seconds from the key: the lever springs off, the hand lets go,
+ * and takes the weapon again. Until then it cannot load, nor throw another.
+ */
+export const THROW = { lever: 0.165, release: 0.25, duration: 0.5 };
 export const UPGRADE = {
   costs: [3000, 5000, 7500],
   damage: [1, 2.5, 4, 6],

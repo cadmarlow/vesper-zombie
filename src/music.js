@@ -51,13 +51,14 @@ export class Score {
     if (!this.track) this.startRun();
     else this.play();
   }
-  tick({ state = "menu", hidden = false, map }) {
+  /** A run belongs to its place: the score only plays there on request. */
+  tick({ state = "menu", hidden = false, inRun = false }) {
     const level =
       this.volume *
-      (hidden || (map === "ward" && state !== "menu")
+      (hidden || (state !== "menu" && !inRun)
         ? 0
         : state === "playing"
-          ? 0.72
+          ? 0.5
           : 0.18);
     if (level !== this.lastLevel) {
       this.bus.gain.setTargetAtTime(level, this.ctx.currentTime, 0.2);

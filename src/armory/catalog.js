@@ -240,7 +240,7 @@ function smgReload(empty) {
  * Carbine reload: cant the rifle, the magazine drops free, a fresh one is
  * seated and tapped; empty: the support palm slaps the bolt catch.
  */
-function rifleReload(empty) {
+function rifleReload(empty, hold = null) {
   const seatAt = empty ? 0.52 : 0.62;
   const seat = {
     t: seatAt,
@@ -249,7 +249,9 @@ function rifleReload(empty) {
     lateral: [-1, 0.1, -0.05],
     pose: "grab",
     pole: [-0.5, -1, 0.1],
+    ...hold?.seat,
   };
+  const near = (...by) => seat.knuckle.map((v, i) => v + by[i]);
   const left = [
     { t: 0, grip: "rest" },
     { t: 0.06, grip: "rest" },
@@ -268,15 +270,28 @@ function rifleReload(empty) {
       forward: [0.2, 0.6, -0.8],
       lateral: [-1, 0, 0],
       pose: "grab",
+      ...hold?.pouch,
     },
-    { ...seat, t: seatAt - 0.08, knuckle: [-0.006, -0.3, -0.058] },
+    { ...seat, t: seatAt - 0.08, knuckle: near(-0.002, -0.072, -0.008) },
     seat,
-    {
-      ...seat,
-      t: seatAt + 0.05,
-      knuckle: [-0.004, -0.214, -0.048],
-      pose: "slap",
-    },
+    ...(hold
+      ? [
+          { ...seat, t: seatAt + 0.04 },
+          {
+            ...seat,
+            t: seatAt + 0.12,
+            knuckle: near(-0.022, -0.04, -0.03),
+            pose: "relaxed",
+          },
+        ]
+      : [
+          {
+            ...seat,
+            t: seatAt + 0.05,
+            knuckle: near(0, 0.014, 0.002),
+            pose: "slap",
+          },
+        ]),
   ];
   // Raised and rolled clockwise: the magazine well and the bolt catch
   // (left side) turn toward the support hand and into view.
@@ -295,18 +310,18 @@ function rifleReload(empty) {
     [seatAt + 0.08, [-0.02, 0.07, 0.019]],
   ];
   if (empty) {
-    // Palm on the bolt catch: the carrier slams home.
+    // Fingers forward, palm on the bolt catch: the carrier slams home.
     const slap = {
       space: "weapon",
-      forward: [0.15, 0.95, -0.2],
-      lateral: [0, 0.2, -1],
+      forward: [0.12, 0.5, -0.86],
+      lateral: [0.1, 0.86, 0.5],
       pose: "slap",
       pole: [-0.6, -0.8, 0.1],
     };
     left.push(
-      { ...slap, t: 0.66, knuckle: [-0.05, -0.02, -0.03] },
-      { ...slap, t: 0.72, knuckle: [-0.032, 0.002, -0.012] },
-      { ...slap, t: 0.76, knuckle: [-0.04, -0.012, -0.02] },
+      { ...slap, t: 0.66, knuckle: [-0.066, -0.012, -0.03] },
+      { ...slap, t: 0.72, knuckle: [-0.037, 0.006, -0.03] },
+      { ...slap, t: 0.76, knuckle: [-0.05, 0, -0.032] },
     );
     rot.push(
       [0.7, [0.24, 0.16, -0.5]],
@@ -386,13 +401,39 @@ const PUMP = {
  */
 const SHOTGUN_TILT = { rot: [0.05, 0.1, -0.5], pos: [-0.01, 0.03, 0.02] };
 function shotgunLoad() {
-  const hand = (t, knuckle, pose = "pinch") => ({
+  // The loose shell lies across the fingers, the thumb on it: the hand that
+  // holds it, for a shell at the origin of the weapon.
+  const hold = {
+    knuckle: [0.0322, -0.0473, -0.0158],
+    forward: [0.7194, 0.4865, -0.4957],
+    lateral: [-0.5609, -0.014, -0.8278],
+    pose: {
+      index: [0.59, 0.69, 0.49],
+      middle: [0.88, 0.45, 0.66],
+      ring: [0.69, 0.69, 0.36],
+      pinky: [0.74, 0.96, 0.48],
+      thumb: [0.59, 0.44, 0.55, 0.37],
+    },
+  };
+  const hand = (t, shell, pose = hold.pose) => ({
     t,
     space: "weapon",
-    knuckle,
-    forward: [0.2, 0.55, -0.8],
-    lateral: [-0.95, 0.2, -0.2],
+    knuckle: hold.knuckle.map((v, i) => v + shell[i]),
+    forward: hold.forward,
+    lateral: hold.lateral,
     pose,
+    pole: [-0.5, -1, 0.1],
+  });
+  const port = [0, -0.055, -0.012];
+  // At the pouch, just below the view: a loading hand pauses there, so the
+  // actions of the chain join there.
+  const pouch = (t) => ({
+    t,
+    space: "view",
+    knuckle: [-0.05, -0.27, -0.28],
+    forward: [0.7, 0.35, -0.62],
+    lateral: [-0.6, 0.3, -0.74],
+    pose: hold.pose,
     pole: [-0.5, -1, 0.1],
   });
   return {
@@ -405,12 +446,10 @@ function shotgunLoad() {
         [0, [0, 0, 0]],
         [1, SHOTGUN_TILT.rot],
       ],
-      left: [
-        { t: 0, grip: "rest" },
-        hand(1, [-0.012, -0.09, -0.02], "relaxed"),
-      ],
+      left: [{ t: 0, grip: "rest" }, pouch(1)],
       events: [[0.3, "cloth"]],
       unaim: true,
+      linked: true,
     },
     reloadShell: {
       weaponPosition: [
@@ -426,28 +465,26 @@ function shotgunLoad() {
         [1, SHOTGUN_TILT.rot],
       ],
       left: [
-        hand(0, [-0.012, -0.09, -0.02], "relaxed"),
-        {
-          t: 0.22,
-          space: "view",
-          knuckle: [-0.1, -0.3, -0.25],
-          forward: [0.2, 0.6, -0.8],
-          lateral: [-1, 0, 0],
-          pose: "pinch",
-          pole: [-0.5, -1, 0.1],
-        },
-        hand(0.42, [-0.01, -0.105, -0.03]),
-        hand(0.6, [-0.004, -0.07, -0.036]),
-        hand(0.72, [-0.006, -0.078, -0.04], "relaxed"),
-        hand(1, [-0.012, -0.09, -0.02], "relaxed"),
+        pouch(0),
+        hand(0.36, [-0.004, -0.084, 0.004]),
+        hand(0.54, port),
+        hand(0.66, [0, -0.049, -0.03], "relaxed"),
+        pouch(1),
       ],
-      // The loose shell rides in the fingers until it enters the port.
-      shell: { from: 0.22, to: 0.6, knuckleOffset: [0.012, 0.03, -0.02] },
+      // The loose shell rides in the fingers, then slides into the port.
+      shell: {
+        hand: hand(0.54, port),
+        at: port,
+        to: 0.54,
+        into: [0, -0.0265, -0.045],
+        gone: 0.66,
+      },
       events: [
-        [0.3, "shellgrab"],
+        [0.08, "shellgrab"],
         [0.6, "shell"],
       ],
       unaim: true,
+      linked: true,
     },
     reloadEnd: {
       weaponPosition: [
@@ -458,11 +495,7 @@ function shotgunLoad() {
         [0, SHOTGUN_TILT.rot],
         [1, [0, 0, 0]],
       ],
-      left: [
-        hand(0, [-0.012, -0.09, -0.02], "relaxed"),
-        { t: 0.8, grip: "rest" },
-        { t: 1, grip: "rest" },
-      ],
+      left: [pouch(0), { t: 0.92, grip: "rest" }, { t: 1, grip: "rest" }],
       unaim: true,
     },
   };
@@ -472,23 +505,40 @@ const BOLT_SHOULDER = [0.02, 0.05, -0.12];
 /** Bolt cycle: lift, pull, push, lower, with the right hand on the knob. */
 function boltCycle(start = 0, span = 1, extra = {}) {
   const k = (t) => start + t * span;
-  const knob = (t, pose = "grab") => ({
+  // The knob between thumb and index finger; `away` is how far the hand is
+  // still, or already, beside it.
+  const knob = (t, away = 0) => ({
     t: k(t),
     space: "bolt_handle",
-    knuckle: [0.05, 0.02, 0.16],
-    forward: [-0.25, -0.35, -0.9],
-    lateral: [-1, 0, 0.25],
-    pose,
+    knuckle: [0.1196 + away, -0.0164 - away * 0.4, 0.1165],
+    forward: [0.0656, -0.1657, -0.984],
+    lateral: [-0.2407, 0.9544, -0.1767],
+    pose: away
+      ? "relaxed"
+      : {
+          index: [0.77, 0.31, 0.48],
+          middle: [0.79, 0.43, 0.59],
+          ring: [0.89, 1.02, 0.51],
+          pinky: [0.98, 1.09, 0.5],
+          thumb: [0.25, 0.33, 0.7, 0.26],
+        },
     pole: [0.4, -1, 0.1],
   });
+  const travel = [
+    [k(0), 0],
+    [k(0.38), 0],
+    [k(0.48), 1],
+    [k(0.55), 1],
+    [k(0.64), 0],
+  ];
   return {
     right: [
       { t: k(0), grip: "rest" },
       { t: k(0.1), grip: "rest" },
-      knob(0.24, "relaxed"),
+      knob(0.22, 0.03),
       knob(0.3),
       knob(0.74),
-      knob(0.8, "relaxed"),
+      knob(0.81, 0.03),
       { t: k(0.95), grip: "rest" },
     ],
     bolt_handleTurn: [
@@ -498,13 +548,9 @@ function boltCycle(start = 0, span = 1, extra = {}) {
       [k(0.64), 1],
       [k(0.72), 0],
     ],
-    bolt_handle: [
-      [k(0), 0],
-      [k(0.38), 0],
-      [k(0.48), 1],
-      [k(0.55), 1],
-      [k(0.64), 0],
-    ],
+    // The end of the bolt slides along without turning.
+    bolt_handle: travel,
+    bolt: travel,
     // The right shoulder where a real one sits: the forearm comes up from
     // the lower right instead of crossing the eye.
     shoulders: {
@@ -547,8 +593,28 @@ function sniperCycle() {
     unaim: true,
   };
 }
+// The short box magazine lies in the palm, the thumb along its left side.
+const BOX_HOLD = {
+  index: [0.5, 0.75, 0.32],
+  middle: [0.73, 0.74, 0.23],
+  ring: [0.74, 0.66, 0.24],
+  pinky: [0.51, 0.64, 0.26],
+  thumb: [0.2, 0.18, 0.18, 0.15],
+};
 function sniperReload(empty) {
-  const base = rifleReload(false);
+  const base = rifleReload(false, {
+    seat: {
+      knuckle: [-0.0046, -0.1607, -0.072],
+      forward: [0.8295, -0.3362, -0.4459],
+      lateral: [-0.4726, 0.0028, -0.8813],
+      pose: BOX_HOLD,
+    },
+    pouch: {
+      forward: [0.45, -0.15, -0.85],
+      lateral: [-0.6, 0.5, -0.62],
+      pose: BOX_HOLD,
+    },
+  });
   if (!empty) return { ...base, unaim: true };
   // Magazine first, then the bolt feeds a round.
   const squeeze = (track) => track.map(([t, v]) => [t * 0.62, v]);
@@ -574,6 +640,7 @@ function sniperReload(empty) {
     shoulders: cycle.shoulders,
     bolt_handleTurn: cycle.bolt_handleTurn,
     bolt_handle: cycle.bolt_handle,
+    bolt: cycle.bolt,
     events: [
       ...base.events.map(([t, n]) => [t * 0.62, n]),
       ...cycle.events.filter(([, n]) => n !== "eject"),
@@ -583,8 +650,157 @@ function sniperReload(empty) {
 }
 
 /**
+ * The feed of the eclipse: a glass vial held by its lower cap like a candle.
+ * A quarter turn frees the spent one, which is pulled and thrown aside while
+ * the core starves; the new one comes up glowing, is pushed home and locked.
+ */
+function phialReload() {
+  const seat = {
+    knuckle: [-0.0156, -0.0925, -0.0905],
+    forward: [0.5785, 0.342, -0.7405],
+    lateral: [-0.2106, 0.9397, 0.2695],
+    pole: [-0.5, -1, 0.1],
+    pose: {
+      index: [0.92, 0.87, 0.57],
+      middle: [1.04, 0.99, 0.65],
+      ring: [1.04, 0.99, 0.65],
+      pinky: [0.89, 0.84, 0.55],
+      thumb: [0.8, 0.1, 0.47, 0.47],
+    },
+  };
+  /** The hand turned about the axis of the vial, then moved. */
+  const around = (angle, by = [0, 0, 0], pose = seat.pose) => {
+    const c = Math.cos(angle * deg),
+      s = Math.sin(angle * deg);
+    const turned = ([x, y, z]) => [c * x + s * z, y, c * z - s * x];
+    const [x, y, z] = turned([
+      seat.knuckle[0],
+      seat.knuckle[1],
+      seat.knuckle[2] + 0.052,
+    ]);
+    return {
+      ...seat,
+      pose,
+      knuckle: [x + by[0], y + by[1], z - 0.052 + by[2]],
+      forward: turned(seat.forward),
+      lateral: turned(seat.lateral),
+    };
+  };
+  const open = {
+    index: [0.45, 0.5, 0.25],
+    middle: [0.5, 0.55, 0.3],
+    ring: [0.55, 0.6, 0.3],
+    pinky: [0.6, 0.6, 0.3],
+    thumb: [0.35, 0.1, 0.2, 0.2],
+    spread: 0.4,
+  };
+  const LOOSE = 38;
+  return {
+    weaponPosition: [
+      [0, [0, 0, 0]],
+      [0.13, [-0.015, 0.06, 0.01]],
+      [0.19, [-0.018, 0.062, 0.012]],
+      [0.25, [-0.014, 0.052, 0.012]],
+      [0.36, [-0.012, 0.064, 0.006]],
+      [0.64, [-0.012, 0.066, 0.008]],
+      [0.7, [-0.014, 0.078, 0.006]],
+      [0.76, [-0.012, 0.068, 0.01]],
+      [1, [0, 0, 0]],
+    ],
+    weaponRotation: [
+      [0, [0, 0, 0]],
+      [0.13, [0.24, 0.16, -0.5]],
+      [0.19, [0.24, 0.13, -0.55]],
+      [0.25, [0.17, 0.15, -0.52]],
+      [0.36, [0.22, 0.17, -0.48]],
+      [0.64, [0.24, 0.17, -0.52]],
+      [0.7, [0.31, 0.17, -0.5]],
+      [0.76, [0.25, 0.21, -0.45]],
+      [1, [0, 0, 0]],
+    ],
+    left: [
+      { t: 0, grip: "rest" },
+      { t: 0.03, grip: "rest" },
+      { ...around(-4, [-0.034, -0.02, 0.012], open), t: 0.09 },
+      { ...seat, t: 0.13 },
+      { ...around(LOOSE), t: 0.19 },
+      { ...around(LOOSE, [-0.004, -0.058, 0.002]), t: 0.25 },
+      {
+        t: 0.32,
+        space: "view",
+        knuckle: [-0.13, -0.235, -0.34],
+        forward: [0.1, 0.5, -0.86],
+        lateral: [-0.86, 0.5, 0.1],
+        pose: seat.pose,
+        pole: seat.pole,
+      },
+      {
+        t: 0.36,
+        space: "view",
+        knuckle: [-0.21, -0.25, -0.33],
+        forward: [-0.25, 0.4, -0.88],
+        lateral: [-0.9, 0.3, 0.32],
+        pose: open,
+        pole: seat.pole,
+      },
+      {
+        t: 0.44,
+        space: "view",
+        knuckle: [-0.13, -0.44, -0.24],
+        forward: [0.3, 0.2, -0.93],
+        lateral: [-0.3, 0.93, 0.1],
+        pose: seat.pose,
+        pole: seat.pole,
+      },
+      {
+        t: 0.54,
+        space: "view",
+        knuckle: [-0.105, -0.13, -0.36],
+        forward: [0.62, 0.28, -0.73],
+        lateral: [-0.1, 0.95, 0.28],
+        pose: seat.pose,
+        pole: seat.pole,
+      },
+      {
+        t: 0.57,
+        space: "view",
+        knuckle: [-0.1, -0.135, -0.358],
+        forward: [0.64, 0.24, -0.73],
+        lateral: [-0.02, 0.96, 0.26],
+        pose: seat.pose,
+        pole: seat.pole,
+      },
+      { ...around(LOOSE, [-0.002, -0.062, 0.002]), t: 0.65 },
+      { ...around(LOOSE), t: 0.7 },
+      { ...seat, t: 0.76 },
+      { ...around(-4, [-0.03, -0.022, 0.004], open), t: 0.82 },
+      { t: 0.92, grip: "rest" },
+      { t: 1, grip: "rest" },
+    ],
+    seat,
+    mag: [
+      [0, "in"],
+      [0.13, "spent"],
+      [0.335, "cast"],
+      [0.43, "hand"],
+      [0.76, "in"],
+    ],
+    events: [
+      [0.13, "dryfire"],
+      [0.2, "magout"],
+      [0.34, "cast"],
+      [0.5, "cloth"],
+      [0.7, "dryfire"],
+      [0.76, "magin"],
+    ],
+  };
+}
+
+/**
  * Inspection: the weapon comes toward the centre, rolls to show its left
  * flank, then turns to show the ejection port side, and settles back.
+ * `far` is that second hold, for a weapon whose support arm would otherwise
+ * come too close to the eye.
  */
 function inspect({
   yaw = 1.05,
@@ -592,7 +808,31 @@ function inspect({
   near = -0.09,
   side = -0.1,
   roll = 0.15,
+  far = null,
 } = {}) {
+  if (far)
+    return {
+      weaponPosition: [
+        [0, [0, 0, 0]],
+        [0.15, [side, lift, near]],
+        [0.38, [side - 0.006, lift + 0.006, near]],
+        [0.62, far.position],
+        [0.85, far.position.map((v, i) => v + (i === 1 ? 0.006 : 0))],
+        [1, [0, 0, 0]],
+      ],
+      weaponRotation: [
+        [0, [0, 0, 0]],
+        [0.15, [0.05, yaw, roll]],
+        [0.38, [0.08, yaw + 0.06, roll + 0.05]],
+        [0.62, far.rotation],
+        [0.85, far.rotation.map((v) => v * 1.06)],
+        [1, [0, 0, 0]],
+      ],
+      events: [
+        [0.08, "cloth"],
+        [0.46, "cloth"],
+      ],
+    };
   return {
     weaponPosition: [
       [0, [0, 0, 0]],
@@ -619,11 +859,13 @@ function inspect({
 
 export const RIGS = {
   vigil: {
+    // In kilograms, loaded: how it follows the hands (heft.js).
+    mass: 1.1,
     // Weapon root in the view frame (eyes at the origin, looking down -z).
     hip: { position: [0.07, -0.078, -0.36], rotation: [0.02, 0.05, -0.02] },
     // Virtual shoulders behind the eye keep the arms almost straight.
     shoulders: { right: [0, -0.04, 0.18], left: [0, -0.04, 0.18] },
-    shouldersAim: { right: [-0.04, -0.2, 0.12], left: [0.04, -0.2, 0.12] },
+    shouldersAim: { right: [-0.02, -0.24, 0.1], left: [0.05, -0.28, 0.08] },
     flash: "pistol",
     kick: { back: 0.9, rise: 0.1, pitch: 3.2, yaw: 0.5, roll: 1.0, ads: 0.5 },
     // Sprint: high ready, the muzzle up and the pistol by the cheek.
@@ -633,29 +875,29 @@ export const RIGS = {
     grips: {
       right: {
         // Middle knuckle, forward (wrist -> knuckle), lateral (pinky -> index).
-        knuckle: [0.0492, -0.0587, 0.0371],
-        forward: [0.2143, 0.5065, -0.8352],
-        lateral: [-0.0994, 0.8619, 0.4972],
+        knuckle: [0.0518, -0.0551, 0.0501],
+        forward: [0.4749, 0.1604, -0.8653],
+        lateral: [-0.1616, 0.9824, 0.0935],
         pole: [0.7, -0.9, 0.3],
         pose: {
-          index: [0.43, 0.42, 0],
-          middle: [0.6, 0.22, 1.04],
-          ring: [0.26, 0.2, 0.22],
-          pinky: [1.2, 0.24, 0.2],
-          thumb: [0.63, 0.32, 0.06, 0.63],
+          index: [0.52, 0.61, 0.12],
+          middle: [0.8, 0.62, 0.4],
+          ring: [0.85, 0.46, 0.42],
+          pinky: [0.7, 0.29, 0.32],
+          thumb: [0.25, 0.61, 0.6, 0.15],
         },
       },
       left: {
-        knuckle: [-0.0523, -0.0906, 0.005],
-        forward: [0.2178, 0.2155, -0.9519],
-        lateral: [-0.1231, 0.9736, 0.1922],
+        knuckle: [-0.0409, -0.095, -0.0028],
+        forward: [0.2412, -0.2074, -0.948],
+        lateral: [-0.0979, 0.9667, -0.2364],
         pole: [-0.5, -1, 0.1],
         pose: {
-          index: [0.3, 0.3, 0.3],
-          middle: [0.62, 0.98, 0.32],
-          ring: [0.72, 0.3, 0.3],
-          pinky: [1.04, 0.3, 0.34],
-          thumb: [0.47, -0.3, -0.2, -0.2],
+          index: [0.86, 0.37, 0.14],
+          middle: [0.97, 0.21, 0.21],
+          ring: [0.97, 0.13, 0.15],
+          pinky: [0.94, 0.28, 0.17],
+          thumb: [-0.6, -0.31, -0.25, -0.32],
         },
       },
     },
@@ -669,6 +911,7 @@ export const RIGS = {
     },
   },
   spectre: {
+    mass: 2.9,
     hip: { position: [0.085, -0.112, -0.34], rotation: [0.01, 0.04, -0.03] },
     // Sprint: carried across the chest, canted, the muzzle to the left.
     sprint: { position: [0.12, -0.085, -0.3], rotation: [-0.1, 0.75, 0.7] },
@@ -689,29 +932,29 @@ export const RIGS = {
     aimRate: 13,
     grips: {
       right: {
-        knuckle: [0.0575, -0.0785, 0.0694],
-        forward: [0.1653, -0.1168, -0.9793],
-        lateral: [-0.0879, 0.9873, -0.1326],
+        knuckle: [0.0539, -0.0819, 0.0656],
+        forward: [0.3756, 0.2666, -0.8876],
+        lateral: [-0.1304, 0.9634, 0.2341],
         pole: [0.7, -0.9, 0.3],
         pose: {
-          index: [0.2, 0.4, 0.16],
-          middle: [0.94, 0.26, 0.32],
-          ring: [0.8, 0.2, 0.48],
-          pinky: [0.42, 0.2, 0.24],
-          thumb: [1.21, 0.84, -0.2, 0.12],
+          index: [0.55, 0, -0.1],
+          middle: [1.21, 0.55, 0.27],
+          ring: [1.23, 0.4, 0.25],
+          pinky: [1.17, 0.2, 0.2],
+          thumb: [0.63, 0.67, 0.66, 0.2],
         },
       },
       left: {
-        knuckle: [0.0066, -0.0774, -0.1675],
-        forward: [0.8248, 0.2872, -0.4871],
-        lateral: [-0.559, 0.2846, -0.7788],
+        knuckle: [0.0114, -0.0619, -0.1582],
+        forward: [0.8448, -0.1537, -0.5126],
+        lateral: [-0.5009, 0.1101, -0.8585],
         pole: [-0.4, -1, 0.15],
         pose: {
-          index: [0.2, 0.2, 0.2],
-          middle: [0.42, 0.36, 0.52],
-          ring: [0.62, 0.22, 0.24],
-          pinky: [0.52, 0.22, 0.22],
-          thumb: [-0.3, -0.07, -0.2, 0.2],
+          index: [0.5, 0.79, 0.42],
+          middle: [0.85, 0.63, 0.24],
+          ring: [0.91, 0.46, 0.28],
+          pinky: [0.79, 0.28, 0.18],
+          thumb: [-0.04, 0.08, -0.25, -0.1],
         },
       },
     },
@@ -720,17 +963,20 @@ export const RIGS = {
     action: { part: "bolt", travel: 0.042 },
     parts: { charging_handle: { axis: [0, 0, 1], travel: 0.06 } },
     actions: {
-      inspect: inspect(),
+      inspect: inspect({
+        far: { position: [-0.14, 0.08, -0.12], rotation: [0.1, -0.8, 0.25] },
+      }),
       reload: smgReload(false),
       reloadEmpty: smgReload(true),
     },
   },
   marauder: {
+    mass: 3.8,
     hip: { position: [0.09, -0.118, -0.39], rotation: [0.01, 0.035, -0.03] },
     sprint: { position: [0.12, -0.085, -0.3], rotation: [-0.1, 0.75, 0.7] },
     shoulders: { right: [0, -0.07, 0.14], left: [0.05, -0.12, -0.2] },
     shouldersAim: { right: [-0.03, -0.16, 0.12], left: [0.03, -0.14, -0.08] },
-    relief: 0.13,
+    relief: 0.145,
     pivot: [0, -0.05, 0.08],
     flash: "rifle",
     kick: {
@@ -744,29 +990,29 @@ export const RIGS = {
     aimRate: 11,
     grips: {
       right: {
-        knuckle: [0.0552, -0.0661, 0.088],
-        forward: [0.1653, -0.1168, -0.9793],
-        lateral: [-0.0879, 0.9873, -0.1326],
+        knuckle: [0.0538, -0.067, 0.0984],
+        forward: [0.434, 0.1611, -0.8864],
+        lateral: [-0.1255, 0.9851, 0.1176],
         pole: [0.7, -0.9, 0.3],
         pose: {
-          index: [0.45, 0.23, 0.53],
-          middle: [0.94, 0.26, 0.62],
-          ring: [0.9, 0.2, 0.3],
-          pinky: [0.58, 0.28, 0.5],
-          thumb: [0.29, -0.77, 1.1, 0.7],
+          index: [0.61, 0.19, -0.1],
+          middle: [1.04, 0.58, 0.36],
+          ring: [1.11, 0.4, 0.38],
+          pinky: [1.02, 0.23, 0.34],
+          thumb: [0.78, 0.45, 0.2, 0.63],
         },
       },
       left: {
-        knuckle: [0.0058, -0.0689, -0.2438],
-        forward: [0.8248, 0.2872, -0.4871],
-        lateral: [-0.559, 0.2846, -0.7788],
+        knuckle: [0.0165, -0.0511, -0.2179],
+        forward: [0.8439, 0.0023, -0.5365],
+        lateral: [-0.5364, 0.0193, -0.8437],
         pole: [-0.4, -1, 0.15],
         pose: {
-          index: [0.2, 0.2, 0.4],
-          middle: [0.56, 0.24, 0.4],
-          ring: [0.68, 0.2, 0.22],
-          pinky: [0.64, 0.22, 0.2],
-          thumb: [-0.3, -0.08, -0.2, 0.5],
+          index: [0.37, 0.88, 0.33],
+          middle: [0.82, 0.57, 0.29],
+          ring: [0.94, 0.48, 0.17],
+          pinky: [0.83, 0.54, 0.2],
+          thumb: [-0.02, -0.08, -0.25, -0.15],
         },
       },
     },
@@ -780,13 +1026,14 @@ export const RIGS = {
     },
   },
   requiem: {
+    mass: 3.6,
     hip: { position: [0.09, -0.12, -0.37], rotation: [0.01, 0.035, -0.03] },
     sprint: { position: [0.12, -0.085, -0.3], rotation: [-0.1, 0.75, 0.7] },
     shoulders: { right: [0, -0.07, 0.14], left: [0.05, -0.12, -0.2] },
     shouldersAim: { right: [-0.03, -0.16, 0.12], left: [0.03, -0.14, -0.08] },
-    // Cheek on the comb: the eye close behind the ghost ring, the stock
+    // Cheek on the comb: the ghost ring open around the bead, the stock
     // below the view.
-    relief: 0.075,
+    relief: 0.125,
     pivot: [0, -0.05, 0.1],
     flash: "shotgun",
     kick: { back: 1.4, rise: 0.12, pitch: 4.2, yaw: 0.7, roll: 1.4, ads: 0.6 },
@@ -796,30 +1043,30 @@ export const RIGS = {
     cycle: { name: "pump", duration: 0.46, delay: 0.1 },
     grips: {
       right: {
-        knuckle: [0.065, -0.0905, 0.1384],
-        forward: [0.1653, -0.1168, -0.9793],
-        lateral: [-0.0879, 0.9873, -0.1326],
+        knuckle: [0.0502, -0.059, 0.1327],
+        forward: [-0.067, -0.5354, -0.8419],
+        lateral: [0.3431, 0.78, -0.5234],
         pole: [0.7, -0.9, 0.3],
         pose: {
-          index: [0.54, 0, 1.3],
-          middle: [0.96, 0.22, 0.22],
-          ring: [0.86, 0.24, 0.2],
-          pinky: [0.54, 0.2, 0.24],
-          thumb: [1.5, 0.9, 0.22, 1.3],
+          index: [0.29, 0.08, -0.09],
+          middle: [0.97, 0.51, 0.26],
+          ring: [1.14, 0.22, 0.49],
+          pinky: [0.95, 0.25, 0.29],
+          thumb: [-0.36, -0.46, -0.25, -0.17],
         },
       },
       left: {
         space: "pump",
-        knuckle: [0.0101, -0.0566, 0.0038],
-        forward: [0.8248, 0.2872, -0.4871],
-        lateral: [-0.559, 0.2846, -0.7788],
+        knuckle: [0.0077, -0.0512, 0.0106],
+        forward: [0.8217, -0.1873, -0.5382],
+        lateral: [-0.5317, 0.0877, -0.8424],
         pole: [-0.4, -1, 0.15],
         pose: {
-          index: [0.2, 0.2, 0.4],
-          middle: [0.54, 0.22, 0.64],
-          ring: [0.68, 0.22, 0.2],
-          pinky: [0.62, 0.2, 0.2],
-          thumb: [-0.3, -0.07, -0.2, 0.57],
+          index: [0.37, 0.78, 0.45],
+          middle: [0.75, 0.7, 0.41],
+          ring: [0.82, 0.58, 0.4],
+          pinky: [0.73, 0.37, 0.26],
+          thumb: [-0.14, -0.02, -0.25, -0.23],
         },
       },
     },
@@ -829,10 +1076,17 @@ export const RIGS = {
       pump: { axis: [0, 0, 1], travel: 0.085 },
       bolt: { axis: [0, 0, 1], travel: 0.085 },
     },
-    actions: { pump: PUMP, inspect: inspect(), ...shotgunLoad() },
+    actions: {
+      pump: PUMP,
+      inspect: inspect({
+        far: { position: [-0.09, 0.08, -0.13], rotation: [0.3, 0.6, 0.9] },
+      }),
+      ...shotgunLoad(),
+    },
     shellReload: { start: 0.32, shell: 0.5, end: 0.3 },
   },
   longinus: {
+    mass: 6.5,
     hip: { position: [0.095, -0.13, -0.42], rotation: [0.01, 0.03, -0.03] },
     sprint: { position: [0.12, -0.085, -0.3], rotation: [-0.1, 0.75, 0.7] },
     shoulders: { right: [0, -0.07, 0.14], left: [0.05, -0.12, -0.22] },
@@ -846,29 +1100,29 @@ export const RIGS = {
     cycle: { name: "bolt", duration: 0.78, delay: 0.16, unaim: true },
     grips: {
       right: {
-        knuckle: [0.0594, -0.086, 0.078],
-        forward: [0.1653, -0.1168, -0.9793],
-        lateral: [-0.0879, 0.9873, -0.1326],
+        knuckle: [0.0598, -0.0889, 0.0799],
+        forward: [0.3892, 0.257, -0.8846],
+        lateral: [-0.112, 0.9664, 0.2315],
         pole: [0.7, -0.9, 0.3],
         pose: {
-          index: [0.41, 1.7, 1.3],
-          middle: [0.36, 0.22, 0.28],
-          ring: [0.88, 0.22, 0.26],
-          pinky: [0.54, 0.24, 0.28],
-          thumb: [1.21, 0.75, 0.13, 1.3],
+          index: [0.55, 0, -0.1],
+          middle: [1.21, 0.33, 0.34],
+          ring: [1.25, 0.15, 0.47],
+          pinky: [1.17, 0, 0.25],
+          thumb: [0.53, 0.8, 0.51, 0.59],
         },
       },
       left: {
-        knuckle: [0.0041, -0.0855, -0.2372],
-        forward: [0.6518, 0.1024, -0.7515],
-        lateral: [-0.7535, 0.2006, -0.6262],
+        knuckle: [0.0014, -0.0765, -0.1937],
+        forward: [0.7811, -0.3152, -0.539],
+        lateral: [-0.498, 0.2062, -0.8423],
         pole: [-0.4, -1, 0.15],
         pose: {
-          index: [0.2, 0.2, 0.2],
-          middle: [0.5, 0.2, 0.86],
-          ring: [0.84, 0.2, 0.24],
-          pinky: [0.94, 0.22, 0.2],
-          thumb: [-0.3, -0.42, 0.02, 1.17],
+          index: [0.43, 0.9, 0.27],
+          middle: [0.87, 0.54, 0.24],
+          ring: [0.97, 0.35, 0.18],
+          pinky: [0.63, 0.59, 0.29],
+          thumb: [-0.07, 0.1, -0.25, -0.18],
         },
       },
     },
@@ -881,19 +1135,27 @@ export const RIGS = {
         turnAxis: [0, 0, 1],
         turn: 1.1,
       },
+      bolt: { axis: [0, 0, 1], travel: 0.1 },
     },
     actions: {
-      inspect: inspect({ yaw: 1.0, lift: 0.08, near: -0.14, side: -0.12 }),
+      inspect: inspect({
+        yaw: 1.0,
+        lift: 0.08,
+        near: -0.14,
+        side: -0.12,
+        far: { position: [-0.1, 0.05, -0.12], rotation: [0.35, 0.35, 1.25] },
+      }),
       bolt: sniperCycle(),
       reload: sniperReload(false),
       reloadEmpty: sniperReload(true),
     },
   },
   eclipse: {
+    mass: 4.5,
     hip: { position: [0.09, -0.115, -0.36], rotation: [0.01, 0.035, -0.03] },
     sprint: { position: [0.12, -0.085, -0.3], rotation: [-0.1, 0.75, 0.7] },
-    shoulders: { right: [0, -0.07, 0.14], left: [0.05, -0.12, -0.08] },
-    shouldersAim: { right: [-0.03, -0.16, 0.12], left: [0.03, -0.14, 0.0] },
+    shoulders: { right: [0, -0.07, 0.14], left: [0.04, -0.12, -0.08] },
+    shouldersAim: { right: [-0.03, -0.16, 0.12], left: [0.03, -0.04, 0.05] },
     relief: 0.14,
     pivot: [0, -0.05, 0.08],
     flash: "energy",
@@ -901,42 +1163,38 @@ export const RIGS = {
     aimRate: 11,
     grips: {
       right: {
-        knuckle: [0.0564, -0.0691, 0.0855],
-        forward: [0.1653, -0.1168, -0.9793],
-        lateral: [-0.0879, 0.9873, -0.1326],
+        knuckle: [0.0545, -0.0702, 0.0733],
+        forward: [0.3416, 0.0523, -0.9384],
+        lateral: [-0.0179, 0.9986, 0.0492],
         pole: [0.7, -0.9, 0.3],
         pose: {
-          index: [0.47, 0, 1.3],
-          middle: [0.86, 0.24, 0.68],
-          ring: [0.76, 0.2, 0.26],
-          pinky: [0.44, 0.2, 0.2],
-          thumb: [0.27, -0.35, 0.92, 0.83],
+          spread: 0.6,
+          index: [0.36, 0.36, 0.03],
+          middle: [0.87, 0.87, 0.57],
+          ring: [0.84, 0.84, 0.55],
+          pinky: [0.69, 0.69, 0.45],
+          thumb: [1.16, 0.57, 0.33, 0.9],
         },
       },
       left: {
-        knuckle: [0.0074, -0.1014, -0.1064],
-        forward: [0.8248, 0.2872, -0.4871],
-        lateral: [-0.559, 0.2846, -0.7788],
+        knuckle: [-0.0208, -0.0833, -0.1611],
+        forward: [0.5221, 0.5299, -0.6683],
+        lateral: [-0.3263, 0.848, 0.4176],
         pole: [-0.4, -1, 0.15],
         pose: {
-          index: [1.14, 0.22, 0.22],
-          middle: [0.64, 0.32, 0.2],
-          ring: [0.86, 0.2, 0.22],
-          pinky: [0.76, 0.24, 0.38],
-          thumb: [-0.3, -0.07, -0.2, -0.1],
+          index: [0.68, 0.63, 0.41],
+          middle: [0.95, 0.9, 0.59],
+          ring: [0.89, 0.84, 0.55],
+          pinky: [0.77, 0.72, 0.47],
+          thumb: [0.65, 0.24, 0.84, 0.7],
         },
       },
     },
     muzzle: "muzzle",
-    spin: {
-      ring_a: { axis: [1, 0, 0], speed: 1.3, boost: 5 },
-      ring_b: { axis: [0, 1, 0], speed: -0.9, boost: 5 },
-      corona: { axis: [0, 0, 1], speed: 0.6, boost: 2 },
-    },
     actions: {
       inspect: inspect(),
-      reload: rifleReload(false),
-      reloadEmpty: rifleReload(false),
+      reload: phialReload(),
+      reloadEmpty: phialReload(),
     },
   },
 };

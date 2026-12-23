@@ -31,7 +31,6 @@ export function createLauncher({
   getSelection,
   onGame,
   onLoading,
-  onReady,
   onError,
   showOrientation,
   beforeLaunch = async () => true,
@@ -71,7 +70,6 @@ export function createLauncher({
         });
       }
       await game.start(map, difficulty, touch, session);
-      onReady(mapDefinition(map));
     } catch (error) {
       if (coop) net.leave();
       onError(error);

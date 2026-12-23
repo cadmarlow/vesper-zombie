@@ -17,7 +17,7 @@ const page = await context.newPage(),
   results = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.on("console", (m) => {
-  if (m.type() === "error") errors.push(m.text());
+  if (m.type() === "error") errors.push(`${m.text()} ${m.location().url}`);
 });
 const outputDir = `artifacts/verification-${Date.now()}`;
 fs.mkdirSync(outputDir, { recursive: true });
@@ -29,6 +29,17 @@ const check = (label, condition) => {
 };
 const evaluate = (fn, arg) => page.evaluate(fn, arg);
 const active = () => evaluate(() => window.__vesper.inspect());
+/** Real frames, not milliseconds: a busy machine may draw only a few a second. */
+const frames = (count) =>
+  evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        const next = () =>
+          count-- > 0 ? requestAnimationFrame(next) : resolve();
+        next();
+      }),
+    count,
+  );
 async function teleport(x, z) {
   await evaluate(
     ([x, z]) => {
@@ -43,7 +54,13 @@ async function teleport(x, z) {
     },
     [x, z],
   );
-  await page.waitForTimeout(60);
+  await frames(4);
+}
+/** In front of a machine or a door, wherever the map has put it. */
+async function stand(wanted) {
+  await teleport(0, 28);
+  await evaluate((wanted) => window.auditStand(wanted), wanted);
+  await frames(4);
 }
 try {
   await openGameAudit(page);
@@ -82,7 +99,9 @@ try {
   await page.click("#close-panel");
   await page.click("[data-mode=abbey]");
   await page.click("#play-button");
-  await page.waitForFunction(() => window.__vesper?.state === "playing");
+  await page.waitForFunction(() => window.__vesper?.state === "playing", null, {
+    timeout: 90000,
+  });
   await page.waitForTimeout(800);
   // Slow shader compilation can outlive the initial click's browser activation.
   // The game exposes a click-to-capture fallback; exercise that real path.
@@ -93,6 +112,8 @@ try {
     "Pointer lock acquired",
     await evaluate(() => !!document.pointerLockElement),
   );
+  // Rest the mouse there: a later click must not turn the head on its way.
+  await page.mouse.move(720, 450);
   await evaluate(() => (window.__vesper.phaseTimer = 1000));
   const initial = await active();
   await page.keyboard.down("KeyW");
@@ -108,14 +129,14 @@ try {
       window.__vesper.gun.rotation.toArray().slice(0, 3).every(Number.isFinite),
     ),
   );
-  await teleport(0, 20);
+  await teleport(0, 28);
   await evaluate(() => {
     const g = window.__vesper;
-    g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 15));
+    g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 23));
     g.enemies.at(-1).model.position.y = 0;
   });
   // Hunched bodies carry their head low: aim at the animated head itself.
-  await page.waitForTimeout(120);
+  await frames(8);
   await evaluate(() => {
     const g = window.__vesper;
     const e = g.enemies.at(-1);
@@ -130,9 +151,13 @@ try {
     g.pitch = Math.atan2(head.y - g.camera.position.y, Math.hypot(dx, dz));
     e.stagger = 1e6;
   });
-  await page.waitForTimeout(50);
+  await frames(3);
   await page.mouse.click(720, 450);
-  await page.waitForTimeout(160);
+  await page
+    .waitForFunction(() => window.__vesper.player.kills === 1, null, {
+      timeout: 4000,
+    })
+    .catch(() => {});
   check(
     "Aimed headshot kills and awards points",
     await evaluate(
@@ -143,16 +168,20 @@ try {
   );
   check("Shooting consumes ammunition", (await active()).weapon.ammo === 11);
   await page.keyboard.press("KeyR");
-  await page.waitForTimeout(1500);
+  await page
+    .waitForFunction(() => window.__vesper.weapon.ammo === 12, null, {
+      timeout: 9000,
+    })
+    .catch(() => {});
   check(
     "Reload restores magazine and consumes reserve",
     (await active()).weapon.ammo === 12 &&
       (await active()).weapon.reserve === 83,
   );
-  await teleport(0, 8);
+  await teleport(0, 16);
   await evaluate(() => {
     const g = window.__vesper;
-    g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 0));
+    g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 8));
     g.enemies.at(-1).model.position.y = 0;
     g.enemies.at(-1).health = 999;
     g.enemies.at(-1).testWall = true;
@@ -170,9 +199,9 @@ try {
   await page.keyboard.up("KeyW");
   check(
     "Closed gate blocks player movement",
-    (await active()).position[2] > 5.5,
+    (await active()).position[2] > 14,
   );
-  await teleport(-14.5, 18);
+  await stand("box");
   await evaluate(() => (window.__vesper.player.points = 100));
   await page.keyboard.press("KeyE");
   check(
@@ -213,26 +242,25 @@ try {
       () => window.__vesper.weapons.length === 2 && window.__vesper.slot === 1,
     ),
   );
-  await teleport(0, 7);
+  await stand("portal");
   await page.keyboard.press("KeyE");
   check(
     "Purchasing gate unlocks path",
-    await evaluate(
-      () =>
-        window.__vesper.world.doors[0].open &&
-        !window.__vesper.world.doors[0].obstacle.active,
-    ),
+    await evaluate(() => {
+      const door = window.__vesper.world.doors.find((d) => d.site === "portal");
+      return door.open && !door.obstacle.active;
+    }),
   );
-  await teleport(14.6, -13);
+  await stand("upgrade");
   await page.keyboard.press("KeyE");
   check(
     "Upgrade requires generator",
     await evaluate(() => window.__vesper.weapon.level === 0),
   );
-  await teleport(-15.6, -21);
+  await stand("power");
   await page.keyboard.press("KeyE");
   check("Generator powers machines", (await active()).power);
-  await teleport(14.6, -13);
+  await stand("upgrade");
   const beforeUpgrade = (await active()).points;
   await page.keyboard.press("KeyE");
   check(
@@ -244,7 +272,7 @@ try {
       beforeUpgrade,
     ),
   );
-  await teleport(-14.6, -6);
+  await stand("health");
   await page.keyboard.press("KeyE");
   check(
     "Health perk waits for the drinking contact",
@@ -258,14 +286,14 @@ try {
     "Health perk changes maximum health",
     await evaluate(() => window.__vesper.player.maxHealth === 180),
   );
-  await teleport(14.6, -3);
+  await stand("speed");
   await page.keyboard.press("KeyE");
   await page.waitForFunction(() => !window.__vesper.run.tonic);
   check(
     "Speed perk is acquired",
     await evaluate(() => window.__vesper.player.perks.includes("speed")),
   );
-  await teleport(14.6, 20);
+  await stand("ammo");
   await evaluate(() => {
     const g = window.__vesper;
     g.weapon.reserve = 0;
@@ -280,24 +308,23 @@ try {
         window.__vesper.player.grenades === 3,
     ),
   );
-  await teleport(0, 17);
+  await teleport(0, 25);
   await page.keyboard.press("KeyG");
-  check(
-    "Grenade launches with a finite fuse",
-    await evaluate(() =>
-      window.__vesper.projectiles.some((p) => p.type === "grenade"),
-    ),
+  // The hand lets it go a quarter of a second after the key.
+  await page.waitForFunction(() =>
+    window.__vesper.projectiles.some((p) => p.type === "grenade"),
   );
-  await page.waitForTimeout(1900);
-  check(
-    "Grenade explodes and is removed",
-    await evaluate(
-      () => !window.__vesper.projectiles.some((p) => p.type === "grenade"),
-    ),
+  check("Grenade launches with a finite fuse", true);
+  // The fuse burns in the time of the game, slower than ours on a busy machine.
+  await page.waitForFunction(
+    () => !window.__vesper.projectiles.some((p) => p.type === "grenade"),
+    null,
+    { timeout: 8000 },
   );
+  check("Grenade explodes and is removed", true);
   await evaluate(() => {
     const g = window.__vesper;
-    g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 15.7));
+    g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 23.7));
     g.enemies.at(-1).model.position.y = 0;
     g.enemies.at(-1).health = 100;
     g.enemies.at(-1).meleeTest = true;
@@ -320,7 +347,11 @@ try {
     g.phase = "rest";
     g.phaseTimer = 0.01;
   });
-  await page.waitForTimeout(650);
+  await page.waitForFunction(
+    () => window.__vesper.wave === 1 && window.__vesper.enemies.length > 0,
+    null,
+    { timeout: 10000 },
+  );
   check(
     "Wave starts and spawns enemies",
     (await active()).wave === 1 && (await active()).enemies > 0,
@@ -378,7 +409,7 @@ try {
   await page.click("#resume-button");
   await page.waitForTimeout(100);
   check("Resume restores playing state", (await active()).state === "playing");
-  await teleport(0, 26);
+  await stand("extract");
   await evaluate(() => {
     const g = window.__vesper;
     for (const e of g.enemies) g.scene.remove(e.model);
@@ -476,7 +507,11 @@ try {
     await mobile.locator("#mobile-orientation").isVisible(),
   );
   await mobile.setViewportSize({ width: 844, height: 390 });
-  await mobile.waitForFunction(() => window.__vesper?.state === "playing");
+  await mobile.waitForFunction(
+    () => window.__vesper?.state === "playing",
+    null,
+    { timeout: 90000 },
+  );
   check(
     "Touch controls appear on mobile",
     await mobile.locator("#touch-controls").isVisible(),

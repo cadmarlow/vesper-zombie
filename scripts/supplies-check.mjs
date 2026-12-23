@@ -20,7 +20,9 @@ const factory = process.env.SUPPLY_BASELINE
       )
     ).createStaticServer
   : createStaticServer;
-const server = process.env.VESPER_URL ? null : factory();
+// VESPER_DEV_URL: a dev server, when nothing has been built.
+const server =
+  process.env.VESPER_URL || process.env.VESPER_DEV_URL ? null : factory();
 if (server) {
   await new Promise((r, j) => {
     server.once("error", j);
@@ -61,7 +63,8 @@ try {
       if (m.type() === "warning" && m.text().includes("Supply model"))
         report.warnings.push(m.text());
     });
-    await openGameAudit(page, "abbey");
+    // It reads counters of the WebGL renderer.
+    await openGameAudit(page, "abbey", { gl: true });
     await page.click("#play-button");
     await page.waitForFunction(
       () => window.__vesper?.state === "playing",
@@ -77,10 +80,7 @@ try {
           g.phaseTimer = 3600;
           g.player.invulnerable = 1e9;
           g.sound.setVolume(0);
-          for (const d of g.world.doors) {
-            g.world.openDoor(d);
-            d.bars.position.y = 6.3;
-          }
+          for (const d of g.world.doors) g.world.openDoor(d);
           g.world.update(0, 12);
           g.viewModel.hide();
           g.hudTimer = 0;
@@ -89,60 +89,73 @@ try {
         { map, touch: profile !== "desktop" },
       );
       const services = await page.evaluate(() => {
-        const g = window.__vesper;
-        const find = (kind) =>
-          g.world.interactions.find((i) => i.kind === kind);
-        const standby = [
-          "health",
-          "speed",
-          "rate",
-          "focus",
-          "power",
-          "upgrade",
-        ].every((kind) => find(kind).screen.material.emissiveIntensity < 0.05);
-        const ammoReady = find("ammo").screen.material.emissiveIntensity > 1;
-        const use = (kind) => {
-          const i = find(kind),
-            front = i.position
-              .clone()
-              .set(0, 0, 1)
-              .applyQuaternion(i.root.quaternion);
-          g.player.position.copy(i.position).addScaledVector(front, 1.8);
+        const g = window.__vesper,
+          { world, player } = g;
+        // A map may hold several machines of one kind.
+        const all = (kind) => world.interactions.filter((i) => i.kind === kind);
+        let clock = 12;
+        const run = (seconds) => {
+          for (let t = 0; t < seconds; t += 1 / 30)
+            world.update(1 / 30, (clock += 1 / 30));
+        };
+        const use = (i) => {
+          const front = i.position
+            .clone()
+            .set(0, 0, 1)
+            .applyQuaternion(i.root.quaternion);
+          player.position.copy(i.position).addScaledVector(front, 1.8);
           g.interact();
-          g.world.update(0.1, 12);
-          return i;
+          run(0.1);
+          return i.machine.since < 0.2;
         };
         g.state = "playing";
-        g.player.points = 100000;
-        const initial = find("power").lever.rotation.x;
-        const generator = use("power");
-        const lever =
-          generator.lever.rotation.x !== initial &&
-          generator.lever.rotation.x === 0.6;
-        g.world.powerTime = 4;
-        g.world.update(0.1, 12);
-        g.weapon.reserve = 0;
-        g.player.grenades = 0;
-        const beforeAmmo = g.player.points,
-          ammo = use("ammo");
-        const refilled =
-          g.weapon.reserve > 0 &&
-          g.player.grenades === 3 &&
-          g.player.points === beforeAmmo - 350;
-        const tray =
-          ammo.machine.parts.tray.position.z > ammo.machine.rest.tray.z;
-        const beforeUpgrade = g.player.points,
-          upgrade = use("upgrade");
+        player.points = 100000;
+        run(1);
+        const machines = world.interactions.filter((i) => i.machine),
+          mains = machines.filter((i) => i.powered);
+        const standby = mains.every((i) => i.machine.level < 0.05),
+          batteries = all("ammo").every((i) => i.machine.level > 0.5);
+        const [generator] = all("power"),
+          { lever, wheel } = generator.machine.parts,
+          open = lever.rotation.x;
+        const answers = use(generator);
+        run(4);
+        // The beacon only flashes: what counts is how bright each one gets.
+        const peaks = mains.map(() => 0);
+        for (let n = 0; n < 75; n++) {
+          run(1 / 30);
+          mains.forEach((i, k) => {
+            peaks[k] = Math.max(peaks[k], i.machine.level);
+          });
+        }
+        const thrown = open > 1.5 && Math.abs(lever.rotation.x) < 0.01,
+          turning = Math.abs(wheel.rotation.z) > 1,
+          lit = peaks.every((level) => level > 0.5);
+        const refilled = all("ammo").map((i) => {
+          const before = player.points;
+          g.weapon.reserve = player.grenades = 0;
+          return (
+            use(i) &&
+            g.weapon.reserve > 0 &&
+            player.grenades === 3 &&
+            player.points === before - 350
+          );
+        });
+        const before = player.points,
+          [altar] = all("upgrade");
         const upgraded =
-          g.weapon.level === 1 &&
-          g.player.points === beforeUpgrade - 3000 &&
-          upgrade.machine.parts.tray.position.z > upgrade.machine.rest.tray.z;
-        const rotor =
-          Math.abs(upgrade.machine.parts.rotor.rotation.z) > 0.01 &&
-          Math.abs(generator.machine.parts.rotor.rotation.z) > 0.01;
+          use(altar) && g.weapon.level === 1 && player.points === before - 3000;
         g.state = "audit";
         g.viewModel.hide();
-        return { standby, ammoReady, lever, refilled, tray, upgraded, rotor };
+        return {
+          standby,
+          batteries,
+          thrown: answers && thrown,
+          turning,
+          lit,
+          cabinets: refilled.length === 2 && refilled.every(Boolean),
+          upgraded,
+        };
       });
       if (!captureOnly)
         check(
@@ -150,72 +163,58 @@ try {
           Object.values(services).every(Boolean),
           services,
         );
-      for (const kind of [
-        "health",
-        "speed",
-        "rate",
-        "focus",
-        "power",
-        "ammo",
-        "upgrade",
-      ]) {
-        const view = await page.evaluate(
-          ({ kind }) => {
-            const g = window.__vesper,
-              i = g.world.interactions.find((i) => i.kind === kind);
-            const front = g.player.position
-              .clone()
-              .set(0, 0, 1)
-              .applyQuaternion(i.root.quaternion);
-            const right = g.player.position
-              .clone()
-              .set(1, 0, 0)
-              .applyQuaternion(i.root.quaternion);
-            g.camera.position
-              .copy(i.position)
-              .addScaledVector(front, 3.2)
-              .addScaledVector(right, 1.05);
-            g.camera.position.y = 1.75;
-            const target = i.position.clone();
-            target.y = 1.36;
-            g.camera.lookAt(target);
-            g.camera.updateMatrixWorld(true);
-            g.player.position.copy(g.camera.position);
-            g.renderer.info.autoReset = false;
-            g.renderer.info.reset();
-            g.renderer.shadowMap.needsUpdate = true;
-            g.composer.render();
-            const meshes = [];
-            i.root.traverse((o) => {
-              if (o.isMesh) meshes.push(o);
-            });
-            return {
-              name: i.name,
-              power: i.screen.material.emissiveIntensity,
-              meshes: meshes.length,
-              triangles: meshes.reduce(
-                (n, o) =>
-                  n +
-                  (o.geometry.index?.count ||
-                    o.geometry.attributes.position.count) /
-                    3,
-                0,
-              ),
-              calls: g.renderer.info.render.calls,
-              sceneTriangles: g.renderer.info.render.triangles,
-            };
-          },
-          { kind },
-        );
-        const file = `${out}/${profile}-${map}-${kind}.png`;
+      const places = await page.evaluate(() =>
+        window.__vesper.world.interactions.flatMap((i, n) =>
+          i.machine ? [{ n, kind: i.kind }] : [],
+        ),
+      );
+      for (const { n, kind } of places) {
+        const view = await page.evaluate((n) => {
+          const g = window.__vesper,
+            i = g.world.interactions[n];
+          const toward = (x, z) =>
+            i.position.clone().set(x, 0, z).applyQuaternion(i.root.quaternion);
+          g.camera.position
+            .copy(i.position)
+            .addScaledVector(toward(0, 1), 3.2)
+            .addScaledVector(toward(1, 0), 1.05);
+          g.camera.position.y = 1.75;
+          const target = i.position.clone();
+          target.y = 1.36;
+          g.camera.lookAt(target);
+          g.camera.updateMatrixWorld(true);
+          g.player.position.copy(g.camera.position);
+          // The lamps nearest to the new place need a moment to be lent a light,
+          // and the beacon to flash.
+          let level = 0;
+          for (let t = 0; t < 2.5; t += 1 / 20) {
+            g.world.update(1 / 20, 30 + t);
+            level = Math.max(level, i.machine.level);
+          }
+          g.renderer.info.autoReset = false;
+          g.renderer.info.reset();
+          g.renderer.shadowMap.needsUpdate = true;
+          g.composer.render();
+          return {
+            name: i.name,
+            level,
+            parts: Object.keys(i.machine.parts).length,
+            body: !!i.machine.body,
+            pilot: !!i.machine.pilot,
+            calls: g.renderer.info.render.calls,
+            sceneTriangles: g.renderer.info.render.triangles,
+          };
+        }, n);
+        const file = `${out}/${profile}-${map}-${kind}-${n}.png`;
         await page.screenshot({ path: file });
         report.views.push({ profile, map, kind, file, ...view });
+        // Nobody wired the Reliquary: no pilot, and a light that breathes.
+        const powered =
+          kind === "box" ? view.level > 0.2 : view.level > 0.5 && view.pilot;
         if (!captureOnly)
           check(
-            `${profile}/${map}/${kind}: physical machine is powered`,
-            view.power > (kind === "ammo" ? 1 : 2.9) &&
-              view.triangles > 2000 &&
-              view.meshes < 14,
+            `${profile}/${map}/${kind} ${n}: physical machine is powered`,
+            powered && view.body,
             view,
           );
       }

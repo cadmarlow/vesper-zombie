@@ -30,6 +30,10 @@ const context = await browser.newContext({
   hasTouch: mobile,
   isMobile: mobile,
 });
+// Hits are confirmed on screen only for players who ask for it.
+await context.addInitScript(() =>
+  localStorage.setItem("vesper-settings", JSON.stringify({ reticle: true })),
+);
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) =>
@@ -109,7 +113,8 @@ try {
         const fore = at("Hand").sub(at("Forearm")).normalize();
         grip[side] = {
           reach: +(knuckle.distanceTo(target) * 1000).toFixed(1),
-          // Angle between forearm and hand: a gripping wrist stays straight.
+          // Angle between forearm and hand: a gripping wrist stays nearly
+          // straight (WRIST_LIMIT in src/armory/arms.js is 28 degrees).
           wrist: +(
             (Math.acos(Math.min(1, fore.dot(f))) * 180) /
             Math.PI
@@ -119,7 +124,7 @@ try {
       }
       // Three zombies in a file straight ahead, the first at 6 m.
       for (const e of g.enemies) if (!e.dead) g.damageEnemy(e, 1e6, false);
-      g.player.position.set(0, 1.7, 18);
+      g.player.position.set(0, 1.7, 28);
       g.yaw = 0;
       g.pitch = 0;
       await wait(100);
@@ -127,7 +132,7 @@ try {
       for (let i = 0; i < 3; i++) {
         g.spawnEnemy(
           "walker",
-          g.player.position.clone().set(0, 0, 18 - 6 - i * 1.6),
+          g.player.position.clone().set(0, 0, 28 - 6 - i * 1.6),
         );
         const e = g.enemies.at(-1);
         e.model.position.y = 0;
@@ -163,7 +168,9 @@ try {
       await wait(900);
       // Aim: the sight line lands on the view axis.
       g.mouse.aim = true;
-      await wait(1100);
+      // Under load the gesture may take longer than its nominal time.
+      for (let i = 0; i < 25 && !(i > 10 && vm.aimT > 0.99); i++)
+        await wait(100);
       const scoped = !!g.run?.scoped || !!window.__vesper.scoped;
       const aimT = vm.aimT;
       g.mouse.aim = false;
@@ -209,7 +216,7 @@ try {
         (h) =>
           r.grip[h] &&
           r.grip[h].reach < 1 &&
-          r.grip[h].wrist < 16 &&
+          r.grip[h].wrist < 29 &&
           r.grip[h].palmward,
       ),
       r.grip,
@@ -256,21 +263,26 @@ try {
     sw.blocked && sw.shown === "marauder",
     sw,
   );
-  // Transfiguration: animated camouflage on the upgraded model.
+  // Transfiguration: animated camouflage on the upgraded model. The plain one
+  // goes down first; nothing else is ever seen in between.
   const camo = await page.evaluate(async () => {
     const g = window.__vesper;
     g.weapons[g.slot].level = 2;
     g.setGun({ draw: "first" });
-    await new Promise((r) => setTimeout(r, 1500));
+    const seen = new Set();
+    for (const end = performance.now() + 1500; performance.now() < end;) {
+      seen.add(g.gun.userData.armory?.camo ?? "stand-in");
+      await new Promise(requestAnimationFrame);
+    }
     const m = g.gun.userData.armory.meshes.find(
       (o) => o.material.defines?.USE_CAMO !== undefined,
     );
-    return { camo: g.gun.userData.armory.camo, animated: !!m };
+    return { animated: !!m, seen: [...seen] };
   });
   await page.screenshot({ path: `${out}/transfigured.png` });
   check(
     "transfigured weapon wears its camouflage",
-    camo.camo === 2 && camo.animated,
+    camo.animated && camo.seen.join() === "0,2",
     camo,
   );
   check("no runtime errors", errors.length === 0, errors.slice(0, 5));

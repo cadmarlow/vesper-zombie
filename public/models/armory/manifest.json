@@ -2,28 +2,28 @@
  "version": 1,
  "weapons": {
   "vigil": {
-   "triangles": 30556,
-   "bytes": 524780
+   "triangles": 9610,
+   "bytes": 233472
   },
   "spectre": {
-   "triangles": 28704,
-   "bytes": 522392
+   "triangles": 11633,
+   "bytes": 293932
   },
   "marauder": {
-   "triangles": 28078,
-   "bytes": 559432
+   "triangles": 14496,
+   "bytes": 365796
   },
   "requiem": {
-   "triangles": 32531,
-   "bytes": 620064
+   "triangles": 14240,
+   "bytes": 349916
   },
   "longinus": {
-   "triangles": 37482,
-   "bytes": 679624
+   "triangles": 13990,
+   "bytes": 347836
   },
   "eclipse": {
-   "triangles": 22776,
-   "bytes": 410612
+   "triangles": 14522,
+   "bytes": 363356
   }
  }
 }

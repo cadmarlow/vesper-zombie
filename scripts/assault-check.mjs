@@ -79,10 +79,10 @@ try {
             for (const door of g.world.doors) g.world.openDoor(door);
             const routes = {
               abbey: [
-                [-8, 26],
-                [8, 26],
-                [8, 9],
-                [-8, 9],
+                [-1.5, 27],
+                [1.5, 27],
+                [3.5, 1],
+                [-3.5, 1],
               ],
             };
             const route = routes[map];

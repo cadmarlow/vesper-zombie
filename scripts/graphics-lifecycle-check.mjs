@@ -30,9 +30,17 @@ try {
     page.on("console", (m) => {
       if (m.type() === "error") report.errors.push(m.text());
     });
+    // More files than the browser remembers by default.
+    await page.addInitScript(() =>
+      performance.setResourceTimingBufferSize(2000),
+    );
     await openGameAudit(page, "abbey");
     await page.click("#play-button");
-    await page.waitForFunction(() => window.__vesper?.state === "playing");
+    await page.waitForFunction(
+      () => window.__vesper?.state === "playing",
+      null,
+      { timeout: 90000 },
+    );
     await page.evaluate(() => {
       const g = window.__vesper;
       g.phaseTimer = 10000;
@@ -41,19 +49,22 @@ try {
     check(
       `${mobile}: correct texture resolution loaded`,
       await page.evaluate((mobile) => {
-        const wanted = mobile ? 512 : 1024,
-          // The weapons' tiling detail maps are half the surface size.
-          detail = mobile ? 256 : 512,
-          urls = performance
-            .getEntriesByType("resource")
-            .filter((r) => r.name.includes("/textures/"))
-            .map((r) => r.name),
-          surfaces = urls.filter((url) => !url.includes("/textures/armory/")),
-          armory = urls.filter((url) => url.includes("/textures/armory/"));
+        // Every material comes as colour, normal and packed maps, in two sizes:
+        // large ones in 1024 or 512, small ones in 512 or 256.
+        const sizes = {};
+        for (const { name } of performance.getEntriesByType("resource")) {
+          const found =
+            /\/textures\/([a-z-]+)-(color|normal|arm)-(\d+)\.webp$/.exec(name);
+          if (found) (sizes[found[1]] ||= []).push(+found[3]);
+        }
+        const all = Object.values(sizes);
         return (
-          surfaces.length === 24 &&
-          surfaces.every((url) => url.endsWith(`-${wanted}.webp`)) &&
-          armory.every((url) => url.endsWith(`-${detail}.webp`))
+          all.length >= 15 &&
+          all.every((s) => s.length === 3 && new Set(s).size === 1) &&
+          all.every(([size]) =>
+            (mobile ? [512, 256] : [1024, 512]).includes(size),
+          ) &&
+          all.filter(([size]) => size === (mobile ? 512 : 1024)).length >= 8
         );
       }, mobile),
     );
@@ -65,7 +76,7 @@ try {
             ["walker", "runner", "brute", "spitter", "wraith"][i % 5],
             g.player.position
               .clone()
-              .set(((i % 5) - 2) * 1.5, 0, 13 - Math.floor(i / 5) * 2),
+              .set(((i % 5) - 2) * 1.2, 0, 26 - Math.floor(i / 5) * 2),
           );
           g.enemies.at(-1).model.position.y = 0;
         }
@@ -125,20 +136,29 @@ try {
     );
     await page.evaluate(() => {
       const g = window.__vesper;
-      g.burst(g.player.position.clone().set(0, 1, 16), 0xa47755, 16, 0.5);
+      window.__volley = (count) => {
+        const from = g.player.position.clone().set(0, 1.4, 30);
+        for (let i = 0; i < count; i++) {
+          const a = i * 2.399;
+          g.combatEffects.strike(
+            from,
+            from.clone().set(Math.sin(a), -0.35, Math.cos(a)).normalize(),
+          );
+          g.combatEffects.update(0.016);
+        }
+      };
+      window.__volley(4);
     });
     await page.waitForTimeout(100);
     const before = await page.evaluate(
       () => window.__vesper.renderer.info.memory.geometries,
     );
     await page.evaluate(() => {
-      const g = window.__vesper;
-      for (let i = 0; i < 500; i++)
-        g.burst(g.player.position.clone().set(0, 1, 16), 0xa47755, 16, 0.5);
+      window.__volley(500);
     });
     await page.waitForTimeout(100);
     check(
-      `${mobile}: 8,000 impact particles reuse fixed geometry`,
+      `${mobile}: 500 impacts reuse fixed geometry`,
       await page.evaluate(
         (before) => window.__vesper.renderer.info.memory.geometries === before,
         before,
@@ -153,14 +173,22 @@ try {
       g.weapon.ammo = 12;
     });
     await page.waitForTimeout(80);
-    await page.evaluate(() => window.__vesper.shoot());
-    check(
-      `${mobile}: real shot ejects a casing and marks the ground`,
-      await page.evaluate(() => {
-        const fx = window.__vesper.combatEffects;
-        return fx.casingCursor > 0 && fx.markCursor > 0;
-      }),
+    const marked = await page.evaluate(() => {
+      const g = window.__vesper,
+        { marks } = g.combatEffects,
+        before = marks.serial;
+      g.shoot();
+      g.combatEffects.update(0.016);
+      return marks.serial > before;
+    });
+    check(`${mobile}: real shot marks the ground`, marked);
+    // The case leaves with the slide, a few frames later.
+    await page.waitForFunction(
+      () => window.__vesper.combatEffects.brass.cursor > 0,
+      null,
+      { timeout: 4000 },
     );
+    check(`${mobile}: real shot ejects a casing`, true);
     await page.screenshot({
       path: `${out}/impact-${mobile ? "mobile" : "desktop"}.png`,
     });
@@ -184,6 +212,40 @@ try {
         }),
       );
     }
+    // In a paused game nothing moves, not even the smoke of the last shot: it
+    // must not go on reading the pictures that new sizes have replaced.
+    await page.evaluate(() => {
+      const g = window.__vesper;
+      g.shotTimer = 0;
+      g.weapon.ammo = 12;
+      g.shoot();
+    });
+    await page.waitForTimeout(120);
+    const smoke = await page.evaluate(() => {
+      const g = window.__vesper;
+      g.pause();
+      return g.combatEffects.smoke.live.length;
+    });
+    const { width, height } = page.viewportSize();
+    for (const quality of ["low", "high"]) {
+      await page.evaluate((quality) => {
+        const g = window.__vesper;
+        g.applySettings({ ...g.settings, quality });
+      }, quality);
+      for (const shrink of [90, 0]) {
+        await page.setViewportSize({
+          width: width - shrink,
+          height: height - shrink / 2,
+        });
+        await page.waitForTimeout(150);
+      }
+    }
+    await page.evaluate(() => window.__vesper.resume(false, false));
+    await page.waitForTimeout(300);
+    check(
+      `${mobile}: a paused game takes new sizes, smoke and all`,
+      smoke > 0 && !report.errors.some((e) => /destroyed|invalid/i.test(e)),
+    );
     await page.close();
   }
   check("No browser, shader or texture errors", report.errors.length === 0);

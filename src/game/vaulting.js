@@ -9,7 +9,9 @@ export const VAULT = {
   maxHeight: 1.3, // metres: taller obstacles are walls
   maxDepth: 1.1, // the thin side must be crossable in a stride or two
   range: 7, // prey closer than this makes the shortcut worth it
-  margin: 0.42, // body radius (and navigation clearance) around the footprint
+  // Just under the radius of a body: whoever only brushes past an obstacle on
+  // its way around it is not climbing it.
+  margin: 0.355,
   settle: 0.7, // seconds of straight walking after a landing
 };
 const VAULTERS = new Set(["walker", "runner", "spitter", "wraith"]);

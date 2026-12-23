@@ -51,6 +51,24 @@ for key, name in (("eyeL", "Bip01 LEye"), ("eyeR", "Bip01 REye"),
     if name in bones:
         landmarks[key] = world_head(name)
 
+# The facial rig disappears below, but its weights stay on the vertices as
+# custom attributes: scripts/horde/sculpt.mjs uses them to contort the face.
+for name in sorted(b.name for b in bones):
+    if name in KEEP or " Finger" in name or not name.startswith("Bip01 "):
+        continue
+    group = mesh.vertex_groups.get(name)
+    if not group:
+        continue
+    side = name[len("Bip01 "):]
+    landmarks[side] = world_head(name)
+    values = [0.0] * len(mesh.data.vertices)
+    for v in mesh.data.vertices:
+        for g in v.groups:
+            if g.group == group.index:
+                values[v.index] = g.weight
+    attribute = mesh.data.attributes.new("_" + side.upper(), "FLOAT", "POINT")
+    attribute.data.foreach_set("value", values)
+
 # Pose the fingers into a slight zombie claw before folding them into the
 # hand: rotate every finger joint around the hand's lateral axis.
 bpy.context.view_layer.objects.active = arm
@@ -187,6 +205,7 @@ bpy.ops.export_scene.gltf(
     export_materials="EXPORT",
     export_yup=True,
     export_apply=False,
+    export_attributes=True,
 )
 with open(out_json, "w") as f:
     json.dump(meta, f, indent=1)

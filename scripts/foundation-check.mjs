@@ -52,9 +52,10 @@ try {
     Game.prototype.start = function (...args) {
       if (once) {
         once = false;
-        const compile = this.view.renderer.compileAsync;
-        this.view.renderer.compileAsync = async () => {
-          this.view.renderer.compileAsync = compile;
+        // A run that fails on WebGPU is loaded again on WebGL: both fail here.
+        let left = navigator.gpu ? 2 : 1;
+        this.view.compile = async () => {
+          if (!--left) delete this.view.compile;
           throw new Error("injected-load-failure");
         };
       }
@@ -79,16 +80,15 @@ try {
   await solo.evaluate(() => window.__vesper.menu());
   await solo.evaluate(async () => {
     const g = window.__vesper;
-    const compile = g.renderer.compileAsync;
     let release;
-    g.renderer.compileAsync = () =>
+    g.view.compile = () =>
       new Promise((resolve) => {
         release = resolve;
       });
     const starting = g.start("abbey", "normal", true);
     while (!release) await new Promise((resolve) => setTimeout(resolve, 10));
     g.menu();
-    g.renderer.compileAsync = compile;
+    delete g.view.compile;
     release();
     try {
       await starting;
@@ -159,8 +159,7 @@ try {
         g.phaseTimer = 3600;
         g.player.invulnerable = 1e9;
         g.player.points = 5000;
-        const box = g.world.interactions.find((i) => i.kind === "box");
-        g.player.position.set(box.position.x, 1.7, box.position.z + 1);
+        window.auditStand("box");
         g.updateHUD();
       });
     await Promise.all(

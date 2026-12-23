@@ -100,7 +100,11 @@ for (const touch of [false, true]) {
     await page.click("[data-mode=abbey]");
     if (touch) await page.locator("#play-button").tap();
     else await page.click("#play-button");
-    await page.waitForFunction(() => window.__vesper?.state === "playing");
+    await page.waitForFunction(
+      () => window.__vesper?.state === "playing",
+      null,
+      { timeout: 90000 },
+    );
     await page.evaluate(() => {
       window.__vesper.phaseTimer = 9000;
       window.__vesper.player.invulnerable = 1e9;

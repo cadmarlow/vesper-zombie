@@ -7,6 +7,7 @@ import {
   ENEMY_ACTIONS,
   enemyActionDuration,
   enemyActionPresentation,
+  enemyHeading,
   enemySpeed,
   enemyVariation,
   turnEnemyYaw,
@@ -379,7 +380,8 @@ function presentationFixture() {
     nextDetailCheck: Infinity,
     samples: [],
   };
-  const blood = [];
+  const blood = [],
+    splashes = [];
   const context = {
     run: {
       time: 10,
@@ -390,7 +392,11 @@ function presentationFixture() {
     },
     view: {
       scene: new T.Scene(),
-      combatEffects: { blood: { hit: (...args) => blood.push(args) } },
+      combatEffects: {
+        blood: { hit: (...args) => blood.push(args) },
+        trail() {},
+        splatter: (...args) => splashes.push(args),
+      },
     },
     commands: { applyDetail() {} },
   };
@@ -430,6 +436,7 @@ function presentationFixture() {
   return {
     enemy,
     blood,
+    splashes,
     context,
     remoteEnemies,
     remoteProjectiles,
@@ -504,7 +511,8 @@ test("a peer presents the swing contact before a later death and head destructio
 });
 
 test("acid uses the enemy timeline while grenade presentation remains immediate", () => {
-  const { replica, packet, at, remoteProjectiles } = presentationFixture();
+  const { replica, packet, at, remoteProjectiles, splashes } =
+    presentationFixture();
   replica.apply(
     packet(
       10,
@@ -519,13 +527,14 @@ test("acid uses the enemy timeline while grenade presentation remains immediate"
   const grenade = remoteProjectiles.get(2).mesh;
   let disposals = 0;
   acid.geometry.addEventListener("dispose", () => disposals++);
+  acid.material.addEventListener("dispose", () => disposals++);
   assert.equal(acid.visible, false);
   assert.equal(grenade.visible, true, "grenades retain immediate birth");
   at(9.99);
   assert.equal(
     acid.visible,
     false,
-    "the orb cannot precede its observed release",
+    "the clot cannot precede its observed release",
   );
   at(10);
   assert.equal(acid.visible, true);
@@ -549,12 +558,16 @@ test("acid uses the enemy timeline while grenade presentation remains immediate"
   assert.equal(grenade.parent, null, "grenades retain immediate disposal");
   at(10.19);
   assert.equal(remoteProjectiles.size, 1);
-  assert.equal(disposals, 0);
+  assert.equal(splashes.length, 0);
   at(10.2);
   assert.equal(remoteProjectiles.size, 0);
   assert.equal(acid.parent, null);
   assert.equal(grenade.parent, null);
-  assert.equal(disposals, 1);
+  assert.equal(splashes.length, 1, "it bursts where it was last seen");
+  const [where, velocity] = splashes[0];
+  assert.ok(Math.abs(where.x - 0.7) < 1e-9);
+  assert.ok(velocity.x > 6.9 && velocity.x < 7.1);
+  assert.equal(disposals, 0, "the next clot shares its shape and material");
 });
 
 test("turns follow the shortest arc without an instantaneous root rotation", () => {
@@ -594,11 +607,16 @@ test("a spitter releases from its animated mouth only at the action marker", () 
   const projectile = run.projectiles[0];
   const mouth = model.userData.jaw.getWorldPosition(new T.Vector3());
   assert.ok(projectile.mesh.position.distanceTo(mouth) < 1e-10);
-  assert.ok(Math.abs(projectile.velocity.length() - 7) < 1e-10);
+  // It climbs just enough for its own weight to bring it to the target.
+  const { velocity, weight } = projectile,
+    aim = new T.Vector3(2, 1.7, 14),
+    seconds = aim.distanceTo(mouth) / 7,
+    landing = mouth.clone().addScaledVector(velocity, seconds);
+  landing.y -= (weight * seconds ** 2) / 2;
+  assert.ok(landing.distanceTo(aim) < 1e-9);
+  assert.ok(velocity.y > 0 && velocity.y < 2);
   ENEMY_BEHAVIORS.spitter({ ...context, contact: "spit", blocked: true });
   assert.equal(run.projectiles.length, 1);
-  projectile.mesh.geometry.dispose();
-  projectile.mesh.material.dispose();
 });
 
 test("horde identities are stable on every client without sharing bone poses", () => {
@@ -849,4 +867,57 @@ test("zombies near their prey climb over a pew instead of walking around", async
   assert.ok(model.position.z > pew.z + pew.d / 2, "crossed to the far side");
   assert.equal(model.position.y, 0, "back on the floor");
   assert.equal(damage.length, 1, "then attacked");
+});
+
+test("brushing past a low obstacle is not climbing it", async () => {
+  const { vaultCrossing, markVaultable } =
+    await import("../src/game/vaulting.js");
+  const slab = { x: 0, z: 0, w: 1.2, d: 0.8, h: 0.7, active: true };
+  markVaultable([slab]);
+  // A body of 36 cm sliding along its side, then one that steps onto it.
+  assert.equal(vaultCrossing(0.96, 0.1, [slab]), null);
+  assert.ok(vaultCrossing(0.9, 0.1, [slab]));
+});
+
+test("a shove from the crowd never turns a body away from its prey", () => {
+  const e = { targetYaw: 0.3, model: { rotation: { y: 2 } } };
+  const way = { x: 1, z: 0 };
+  const facing = (step) => enemyHeading(e, { way, approach: 0.02, ...step });
+  // Its own steps, even along a wall.
+  assert.equal(facing({ x: 0.01, z: 0.01 }), Math.PI / 4);
+  // Pushed back, thrown sideways or held in place, it looks where it was going.
+  for (const [x, z] of [
+    [-0.02, 0],
+    [0.001, 0.03],
+    [0, 0],
+  ])
+    assert.equal(facing({ x, z }), Math.PI / 2);
+  // At arm's length, or standing, only the prey matters.
+  assert.equal(facing({ x: -0.02, z: 0.01, near: true }), 0.3);
+  assert.equal(facing({ x: -0.02, z: 0.01, approach: 0 }), 0.3);
+  // Asleep it stays as it was left.
+  assert.equal(
+    enemyHeading({ ...e, awake: false }, { way, approach: 0.02, x: 1, z: 1 }),
+    2,
+  );
+});
+
+test("a body shut behind what it climbed over finds its way out", async () => {
+  const { Navigation } = await import("../src/logic.js");
+  const wall = (x, z, w, d) => ({ x, z, w, d, h: 3, active: true });
+  const crate = { x: 0.42, z: 1.4, w: 0.9, d: 0.6, h: 0.8, active: true };
+  // An alcove 84 cm wide, open to the north, with a crate across its mouth.
+  const walls = [
+    wall(-0.5, 0, 1, 2),
+    wall(1.34, 0, 1, 2),
+    wall(0.42, -1, 3, 0.4),
+  ];
+  const nav = new Navigation([...walls, crate], 16, 1, 0.36);
+  nav.update(0.5, 5.5);
+  const at = { x: 0.42, z: 0.3 };
+  const lost = nav.direction(at.x, at.z, { x: 0.5, z: 5.5 });
+  assert.deepEqual([lost.x, lost.z], [at.x, at.z], "the field has no answer");
+  const exit = nav.exit(at.x, at.z, walls, 0.3);
+  assert.ok(exit && exit.z > 1.7, "over the crate");
+  assert.equal(nav.exit(at.x, at.z, [...walls, crate], 0.3), null);
 });

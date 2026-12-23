@@ -1,4 +1,3 @@
-import { splashScreen } from "./ui/screen-blood.js";
 import { MUSIC_TRACKS } from "./content/music.js";
 import { DEFAULT_SETTINGS } from "./content/defaults.js";
 import { readSettings } from "./app/storage.js";
@@ -13,12 +12,13 @@ import {
 import { bindModeMenu } from "./ui/menu.js";
 import { mountShell } from "./ui/shell.js";
 import { createHUD } from "./ui/hud.js";
+import { createNameplates } from "./ui/nameplates.js";
 import { $, $$, icon, escapeHtml } from "./ui/dom.js";
 
 import "./style.css";
 import "./mobile.css";
-import "./ui/ward.css";
-import { mapDefinition, WAVE_MAPS } from "./maps/catalog.js";
+import "./ui/hud.css";
+import { WAVE_MAPS } from "./maps/catalog.js";
 import { TouchControls } from "./touch.js";
 import { Sound } from "./audio.js";
 import { Net } from "./net.js";
@@ -101,12 +101,13 @@ function bindChangelogActions() {
 $("#version-button").onclick = () => openPanel("changelog");
 $("#pause-version").onclick = () => openPanel("changelog");
 const renderHUD = createHUD();
+const renderNameplates = createNameplates();
 
 const formatTime = (s) =>
   `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-let toastTimer, hitTimer, damageTimer, panelReturnFocus;
+let toastTimer, hitTimer, panelReturnFocus;
 
-// A red arc points at the attacker; claw blows leave fading scratches.
+// A faint arc on the side of the blow: the camera shook that way.
 function showDamageDirection(payload) {
   if (!payload || payload.angle === null || payload.angle === undefined) return;
   const layer = $("#damage-arcs");
@@ -119,18 +120,6 @@ function showDamageDirection(payload) {
   setTimeout(() => arc.remove(), 1300);
   while (layer.querySelectorAll(".damage-arc").length > 4)
     layer.querySelector(".damage-arc").remove();
-  const claws = document.createElement("div");
-  claws.className = "claw-marks";
-  claws.style.setProperty(
-    "--tilt",
-    `${(Math.sin(payload.angle) < 0 ? -1 : 1) * (18 + Math.random() * 16)}deg`,
-  );
-  claws.style.setProperty("--x", `${40 + Math.sin(payload.angle) * 22}%`);
-  claws.style.setProperty("--y", `${38 + Math.random() * 20}%`);
-  layer.append(claws);
-  setTimeout(() => claws.remove(), 1700);
-  while (layer.querySelectorAll(".claw-marks").length > 2)
-    layer.querySelector(".claw-marks").remove();
 }
 function toast({ title, text, duration = 2100 }) {
   const root = $("#toast-container");
@@ -187,14 +176,15 @@ function state(s) {
   else if (game.touch) queueMicrotask(updateViewport);
   document.body.classList.toggle("in-game", s === "playing");
   document.body.classList.toggle("touch-mode", !!game?.touch);
-  if (s === "paused")
+  if (s === "paused") {
     $("#pause p").textContent =
       game.map === "ward"
-        ? "Pavillon 13 · " +
-          (game.renderBackend === "webgpu" ? "WebGPU" : "WebGL 2")
+        ? "Survival · Pavillon 13"
         : "Par vagues · L’Abbaye des Cendres";
-  if (s === "playing")
-    $("#hud-map").textContent = mapDefinition(game.map).short.toUpperCase();
+    // Which renderer draws: worth knowing when a player reports a problem.
+    $("#pause-version").title =
+      game.renderBackend === "webgpu" ? "WebGPU" : "WebGL 2";
+  }
   document.body.classList.toggle(
     "ward-run",
     game?.map === "ward" && (s === "playing" || s === "paused"),
@@ -217,6 +207,9 @@ function onEvent(type, payload) {
     case "hud":
       renderHUD(payload);
       break;
+    case "mates":
+      renderNameplates(payload);
+      break;
     case "toast":
       toast(payload);
       break;
@@ -224,6 +217,7 @@ function onEvent(type, payload) {
       announce(payload);
       break;
     case "hit": {
+      if (!settings.reticle) break;
       const marker = $("#hitmarker");
       // Restart the kill pop even on back-to-back kills.
       marker.className = "hitmarker";
@@ -237,19 +231,12 @@ function onEvent(type, payload) {
       break;
     }
     case "gore":
-      if (!game?.splashLens(payload?.strength ?? 1))
-        splashScreen($("#damage-arcs"), payload?.strength ?? 1);
+      game?.splashLens(payload?.strength ?? 1);
       break;
     case "damage":
-      $("#damage-overlay").classList.add("visible");
-      clearTimeout(damageTimer);
-      damageTimer = setTimeout(
-        () => $("#damage-overlay").classList.remove("visible"),
-        400,
-      );
-      if (game?.map === "ward") {
-        if (!game.splashLens(0.72)) splashScreen($("#damage-arcs"), 0.33);
-      } else showDamageDirection(payload);
+      // The camera shows the blow by itself.
+      game?.splashLens(0.72, payload?.bile);
+      showDamageDirection(payload);
       break;
     case "score": {
       const row = document.createElement("div");
@@ -382,7 +369,7 @@ function openPanel(kind) {
     dismissNews();
     content.scrollTop = 0;
   } else if (kind === "settings") {
-    content.innerHTML = `<div class="eyebrow">PERSONNALISEZ VOTRE EXPÉRIENCE</div><h2>Paramètres</h2><p class="panel-description">Trouvez votre équilibre entre précision, atmosphère et fluidité.</p><div class="settings-grid"><section><h3>SON & COMMANDES</h3>${slider("volume", "Volume général", 0, 1, 0.05, settings.volume, Math.round(settings.volume * 100) + " %")}${slider("musicVolume", "Musique", 0, 1, 0.05, settings.musicVolume, Math.round(settings.musicVolume * 100) + " %")}<div class="setting"><label for="setting-musicTrack">Bande originale<span>Un morceau différent à chaque partie, ou votre sélection en boucle.</span></label><select id="setting-musicTrack"><option value="random" ${settings.musicTrack === "random" ? "selected" : ""}>Aléatoire à chaque partie</option>${MUSIC_TRACKS.map((track) => `<option value="${track.id}" ${settings.musicTrack === track.id ? "selected" : ""}>${track.title}</option>`).join("")}</select><small id="music-now">${escapeHtml(sound.score?.error || (sound.score?.track ? "À l’écoute : " + sound.score.track.title : "La musique démarre avec votre partie."))}</small></div>${slider("touchSensitivity", "Sensibilité tactile", 0.4, 2.2, 0.1, settings.touchSensitivity, settings.touchSensitivity.toFixed(1))}${toggle("touchAimAssist", "Aide à la précision tactile", settings.touchAimAssist)}${toggle("touchAdaptiveQuality", "Fluidité adaptative mobile<span>Ajuste la résolution quand l’appareil ralentit.</span>", settings.touchAdaptiveQuality)}${slider("sensitivity", "Sensibilité de la souris", 0.2, 3, 0.1, settings.sensitivity, settings.sensitivity.toFixed(1))}<div class="setting"><label for="setting-layout">Disposition du clavier<span>Les commandes suivent la position physique des touches.</span></label><select id="setting-layout"><option value="azerty" ${settings.layout === "azerty" ? "selected" : ""}>AZERTY · ZQSD</option><option value="qwerty" ${settings.layout === "qwerty" ? "selected" : ""}>QWERTY · WASD</option></select></div></section><section><h3>AFFICHAGE</h3>${toggle("adaptiveQuality", "Fluidité adaptative desktop<span>Ajuste la résolution pour garder les commandes réactives.</span>", settings.adaptiveQuality)}${slider("fov", "Champ de vision", 65, 105, 5, settings.fov, settings.fov + "°")}<div class="setting"><label for="setting-frameRate">Cadence maximale<span>30 images par seconde limite la chauffe et la batterie sur téléphone.</span></label><select id="setting-frameRate"><option value="60" ${settings.frameRate !== 30 ? "selected" : ""}>60 images / s</option><option value="30" ${settings.frameRate === 30 ? "selected" : ""}>30 images / s</option></select></div><div class="setting"><label for="setting-quality">Qualité graphique<span>Textures détaillées, ombres et atmosphère. Les effets s’adaptent au mobile.</span></label><select id="setting-quality">${[
+    content.innerHTML = `<div class="eyebrow">PERSONNALISEZ VOTRE EXPÉRIENCE</div><h2>Paramètres</h2><p class="panel-description">Trouvez votre équilibre entre précision, atmosphère et fluidité.</p><div class="settings-grid"><section><h3>SON & COMMANDES</h3>${slider("volume", "Volume général", 0, 1, 0.05, settings.volume, Math.round(settings.volume * 100) + " %")}${slider("musicVolume", "Musique", 0, 1, 0.05, settings.musicVolume, Math.round(settings.musicVolume * 100) + " %")}<div class="setting"><label for="setting-musicTrack">Bande originale<span>Un morceau différent à chaque partie, ou votre sélection en boucle.</span></label><select id="setting-musicTrack"><option value="random" ${settings.musicTrack === "random" ? "selected" : ""}>Aléatoire à chaque partie</option>${MUSIC_TRACKS.map((track) => `<option value="${track.id}" ${settings.musicTrack === track.id ? "selected" : ""}>${track.title}</option>`).join("")}</select><small id="music-now">${escapeHtml(sound.score?.error || (sound.score?.track ? "À l’écoute : " + sound.score.track.title : "La musique démarre avec votre partie."))}</small></div>${toggle("musicInRun", "Musique pendant la partie<span>Désactivée, seul le lieu se fait entendre.</span>", settings.musicInRun)}${slider("touchSensitivity", "Sensibilité tactile", 0.4, 2.2, 0.1, settings.touchSensitivity, settings.touchSensitivity.toFixed(1))}${toggle("touchAimAssist", "Aide à la précision tactile", settings.touchAimAssist)}${toggle("touchAdaptiveQuality", "Fluidité adaptative mobile<span>Ajuste la résolution quand l’appareil ralentit.</span>", settings.touchAdaptiveQuality)}${slider("sensitivity", "Sensibilité de la souris", 0.2, 3, 0.1, settings.sensitivity, settings.sensitivity.toFixed(1))}<div class="setting"><label for="setting-layout">Disposition du clavier<span>Les commandes suivent la position physique des touches.</span></label><select id="setting-layout"><option value="azerty" ${settings.layout === "azerty" ? "selected" : ""}>AZERTY · ZQSD</option><option value="qwerty" ${settings.layout === "qwerty" ? "selected" : ""}>QWERTY · WASD</option></select></div></section><section><h3>AFFICHAGE</h3>${toggle("adaptiveQuality", "Fluidité adaptative desktop<span>Ajuste la résolution pour garder les commandes réactives.</span>", settings.adaptiveQuality)}${slider("fov", "Champ de vision", 65, 105, 5, settings.fov, settings.fov + "°")}<div class="setting"><label for="setting-frameRate">Cadence maximale<span>30 images par seconde limite la chauffe et la batterie sur téléphone.</span></label><select id="setting-frameRate"><option value="60" ${settings.frameRate !== 30 ? "selected" : ""}>60 images / s</option><option value="30" ${settings.frameRate === 30 ? "selected" : ""}>30 images / s</option></select></div><div class="setting"><label for="setting-quality">Qualité graphique<span>Textures détaillées, ombres et atmosphère. Les effets s’adaptent au mobile.</span></label><select id="setting-quality">${[
       ["high", "Élevée"],
       ["medium", "Équilibrée"],
       ["low", "Performance"],
@@ -393,7 +380,7 @@ function openPanel(kind) {
       )
       .join(
         "",
-      )}</select></div>${toggle("shake", "Mouvements de recul", settings.shake)}${toggle("crosshair", "Réticule de visée", settings.crosshair)}</section></div><div class="panel-foot"><span>Vos réglages sont enregistrés automatiquement sur cet appareil.</span><button class="secondary-button" id="reset-settings">RÉGLAGES PAR DÉFAUT</button></div>`;
+      )}</select></div>${toggle("shake", "Mouvements de recul", settings.shake)}${toggle("reticle", "Réticule et marqueurs d’impact", settings.reticle)}</section></div><div class="panel-foot"><span>Vos réglages sont enregistrés automatiquement sur cet appareil.</span><button class="secondary-button" id="reset-settings">RÉGLAGES PAR DÉFAUT</button></div>`;
     for (const key of [
       "volume",
       "musicVolume",
@@ -426,8 +413,8 @@ function openPanel(kind) {
       };
     for (const key of [
       "shake",
-      "crosshair",
-
+      "reticle",
+      "musicInRun",
       "touchAimAssist",
       "touchAdaptiveQuality",
       "adaptiveQuality",
@@ -474,7 +461,7 @@ function openPanel(kind) {
       .filter(([, e]) => !e.hidden)
       .map(
         ([id, e], i) =>
-          `<article><span class="enemy-glyph" style="color:#${e.eye.toString(16)}">${icon(id === "brute" || id === "archon" ? "shield" : id === "wraith" ? "eclipse" : "skull")}</span><span class="tiny">${e.boss ? "PRÉSENCE MAJEURE" : `SUJET 0${i + 1}`}</span><h3>${e.name}</h3><p>${{ walker: "Lent, nombreux. Visez la tête et gardez vos distances.", runner: "Rapide et fragile. Ne lui tournez pas le dos.", brute: "Massif et résistant. Grenades et armes transfigurées conseillées.", spitter: "Projette de l’acide à distance. Déplacez-vous latéralement.", wraith: "Sa silhouette disparaît. Ses yeux trahissent sa présence.", archon: "Se lève toutes les cinq vagues, deux à partir de la quinzième. Sa chute libère grenades et reliques." }[id]}</p></article>`,
+          `<article><span class="enemy-glyph" style="color:#${e.eye.toString(16)}">${icon(id === "brute" || id === "archon" ? "shield" : id === "wraith" ? "eclipse" : "skull")}</span><span class="tiny">${e.boss ? "PRÉSENCE MAJEURE" : `SUJET 0${i + 1}`}</span><h3>${e.name}</h3><p>${{ walker: "Lent, nombreux. Visez la tête et gardez vos distances.", runner: "Rapide et fragile. Ne lui tournez pas le dos.", brute: "Massif et résistant. Grenades et armes transfigurées conseillées.", spitter: "Projette de l’acide à distance. Déplacez-vous latéralement.", wraith: "La caméra ne parvient pas à l’enregistrer. Quand l’image se parasite, il est tout près.", archon: "Se lève toutes les cinq vagues, deux à partir de la quinzième. Sa chute libère grenades et reliques." }[id]}</p></article>`,
       )
       .join("")}</div>`;
   } else if (kind === "multi") {
@@ -488,7 +475,7 @@ function openPanel(kind) {
     };
     $("#cancel-quit").onclick = closePanel;
   } else if (game?.touch || matchMedia("(pointer: coarse)").matches) {
-    content.innerHTML = `<div class="eyebrow">COMMANDES TACTILES ET OBJECTIFS</div><h2>Guide de survie</h2><p class="panel-description"><b>Survival · Pavillon 13</b> · Active les circuits A et B, prends le badge à la morgue puis reviens à la sortie. Touche le couteau si un infecté te saisit. Le bouton près des munitions commande la lampe.</p><div class="mobile-guide-grid"><article>${icon("run")}<h3>BOUGER & COURIR</h3><p>Pose ton pouce où tu veux dans la zone gauche. Glisse doucement pour marcher, pousse franchement vers l’avant pour courir. Relâche pour t’arrêter.</p></article><article>${icon("bullet")}<h3>VISER EN TIRANT</h3><p>Glisse à droite pour regarder. Maintiens le grand bouton de tir et glisse dessus : tu peux suivre une cible en tirant, avec le même pouce.</p></article><article>${icon("magazine")}<h3>GARDER LE RYTHME</h3><p>Touche le compteur de munitions pour recharger. La flèche à côté change d’arme. La cible active la visée précise ; les autres icônes commandent saut, accroupissement, couteau et grenade.</p></article><article>${icon("target")}<h3>INTERAGIR</h3><p>Approche d’une grille ou d’une machine. Un bouton affiche l’action et son prix : touche-le pour acheter ou activer. L’icône Pause reste en haut à droite.</p></article></div><div class="guide-tip"><b>Par vagues · Abbaye des Cendres</b> · Ouvre la grille avec 750 essences, puis suis l’objectif vers le générateur. Le Reliquaire tire une arme pour 950 essences : récupère-la avant sa disparition. Après la vague 10, rejoins la balise de départ pour demander l’extraction.</div><div class="mobile-install-note">${icon("phone")}<div><b>Une place sur ton écran d’accueil</b><p>Sur iPhone : Partager → Sur l’écran d’accueil. Le jeu s’ouvre alors sans les barres du navigateur. Une connexion reste nécessaire au chargement.</p></div></div><div class="panel-foot"><span>La sensibilité tactile et l’aide à la précision se règlent dans les paramètres. Passer en portrait met la partie en pause.</span></div>`;
+    content.innerHTML = `<div class="eyebrow">COMMANDES TACTILES ET OBJECTIFS</div><h2>Guide de survie</h2><p class="panel-description"><b>Survival · Pavillon 13</b> · Active les circuits A et B, prends le badge à la morgue puis reviens à la sortie. Touche le couteau si un infecté te saisit. Le bouton près des munitions commande la lampe.</p><div class="mobile-guide-grid"><article>${icon("run")}<h3>BOUGER & COURIR</h3><p>Pose ton pouce où tu veux dans la zone gauche. Glisse doucement pour marcher, pousse franchement vers l’avant pour courir. Relâche pour t’arrêter.</p></article><article>${icon("bullet")}<h3>VISER EN TIRANT</h3><p>Glisse à droite pour regarder. Maintiens le grand bouton de tir et glisse dessus : tu peux suivre une cible en tirant, avec le même pouce.</p></article><article>${icon("magazine")}<h3>GARDER LE RYTHME</h3><p>Touche le compteur de munitions pour recharger. La flèche à côté change d’arme. La cible active la visée précise ; les autres icônes commandent saut, accroupissement, couteau et grenade.</p></article><article>${icon("target")}<h3>INTERAGIR</h3><p>Approche d’une grille ou d’une machine. Un bouton affiche l’action et son prix : touche-le pour acheter ou activer. L’icône Pause reste en haut à droite.</p></article></div><div class="guide-tip"><b>Par vagues · Abbaye des Cendres</b> · Ouvre le portail de la nef avec 750 essences, puis suis l’objectif vers le générateur. Le Reliquaire tire une arme pour 950 essences : récupère-la avant sa disparition. Après la vague 10, rejoins la balise de départ pour demander l’extraction.</div><div class="mobile-install-note">${icon("phone")}<div><b>Une place sur ton écran d’accueil</b><p>Sur iPhone : Partager → Sur l’écran d’accueil. Le jeu s’ouvre alors sans les barres du navigateur. Une connexion reste nécessaire au chargement.</p></div></div><div class="panel-foot"><span>La sensibilité tactile et l’aide à la précision se règlent dans les paramètres. Passer en portrait met la partie en pause.</span></div>`;
   } else {
     content.innerHTML = `<div class="eyebrow">COMMANDES ET OBJECTIFS</div><h2>Guide de survie</h2><p class="panel-description"><b>Survival · Pavillon 13</b> · Activez les disjoncteurs A et B, prenez le badge à la morgue et revenez à la sortie. Visez avec le clic droit. Appuyez sur V dès qu’un infecté vous agrippe. Les armoires murales ne servent qu’une fois.</p><div class="guide-grid"><section><h3>COMMANDES</h3><div class="controls-list">${[
       [settings.layout === "azerty" ? "Z Q S D" : "W A S D", "Se déplacer"],
@@ -527,7 +514,7 @@ function openPanel(kind) {
       .map(([key, desc]) => `<div><kbd>${key}</kbd><span>${desc}</span></div>`)
       .join(
         "",
-      )}</div><h3>PAR VAGUES · ABBAYE DES CENDRES</h3><ol class="survival-steps"><li><b>Faites compter chaque balle.</b><p>Les tirs à la tête infligent davantage de dégâts et rapportent plus d’essences. Le couteau permet d’économiser vos munitions.</p></li><li><b>Équipez-vous.</b><p>Le Reliquaire coûte 950 essences. Vous pouvez porter deux armes. Récupérez le résultat avec E ou X avant sa disparition.</p></li><li><b>Ouvrez la voie.</b><p>Déverrouillez la grille pour 750 essences. Suis l’objectif vers le générateur.</p></li><li><b>Rétablissez le courant.</b><p>Activez les atouts et la Transfiguration. ${Object.values(
+      )}</div><h3>PAR VAGUES · ABBAYE DES CENDRES</h3><ol class="survival-steps"><li><b>Faites compter chaque balle.</b><p>Les tirs à la tête infligent davantage de dégâts et rapportent plus d’essences. Le couteau permet d’économiser vos munitions.</p></li><li><b>Équipez-vous.</b><p>Le Reliquaire coûte 950 essences. Vous pouvez porter deux armes. Récupérez le résultat avec E ou X avant sa disparition.</p></li><li><b>Ouvrez la voie.</b><p>Ouvrez le portail de la nef pour 750 essences. Suivez l’objectif vers le générateur. Deux casiers refont vos munitions : l’un au cimetière, l’autre au fond du scriptorium.</p></li><li><b>Rétablissez le courant.</b><p>Activez les atouts et la Transfiguration. ${Object.values(
       PERKS,
     )
       .map(
@@ -793,9 +780,6 @@ const launcher = createLauncher({
       ? "Rétablissez le courant puis cherchez le badge dans la morgue."
       : "Gardez vos munitions. Faites compter chaque balle.";
     state("loading");
-  },
-  onReady: (map) => {
-    $("#hud-map").textContent = map.short;
   },
   onError: (error) => {
     console.error(error);

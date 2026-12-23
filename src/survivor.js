@@ -2,277 +2,214 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { WEAPONS } from "./content/weapons.js";
-import { weaponModel } from "./weapons.js";
-import { createWeaponSync, weaponLoaded } from "./armory/models.js";
+import { createWeaponSync } from "./armory/models.js";
 import { RIGS } from "./armory/catalog.js";
 import { dressFlash, FLASH_STYLES } from "./armory/effects.js";
+import { dull } from "./dull.js";
+import { HORDE_BONES } from "./horde/bones.js";
+import { SHADE } from "./horde/infected.js";
 import { disposeModel } from "./resources.js";
+import { loadModel } from "./model-file.js";
+import { createMotion, moveSurvivor } from "./survivor-motion.js";
+
+// The other players of a co-op game: one equipped body, built by
+// scripts/survivor/build.mjs, that everybody shares. What tells a teammate
+// from the next is the colour of the light sticks and of the bands they wear.
 
 export const TEAM_COLORS = [0xe8a64a, 0x52bfe0, 0xe0655c, 0x8fd47c];
 let template, loading;
 export function prepareSurvivor() {
-  return (loading ||= new GLTFLoader()
-    .loadAsync("/models/survivor.glb")
+  return (loading ||= loadModel(new GLTFLoader(), "/models/survivor.glb")
     .then((gltf) => {
-      template = gltf;
       gltf.scene.traverse((o) => {
-        for (const material of o.material ? [o.material].flat() : [])
-          for (const texture of Object.values(material))
-            if (texture?.isTexture) {
-              texture.userData.sharedSurface = true;
-              texture.anisotropy = 4;
-            }
+        if (!o.isMesh) return;
+        o.geometry.userData.sharedSurface = true;
+        o.material.userData.sharedSurface = true;
+        dull(o.material).color.setScalar(SHADE);
+        for (const texture of Object.values(o.material))
+          if (texture?.isTexture) {
+            texture.userData.sharedSurface = true;
+            texture.anisotropy = 8;
+          }
       });
+      template = gltf;
     })
     .catch((error) => {
       loading = null;
       throw error;
     }));
 }
+
+/** What is lit or reflects in the colour of its owner: a material of its own. */
+const FITTINGS = {
+  signal: (color) =>
+    new T.MeshBasicMaterial({ color: new T.Color(color).multiplyScalar(1.7) }),
+  band: (color) =>
+    new T.MeshStandardMaterial({
+      color: new T.Color(color).multiplyScalar(SHADE * 0.7),
+      roughness: 0.6,
+    }),
+  lens: () => new T.MeshBasicMaterial({ color: 0x000000 }),
+  led: () => new T.MeshBasicMaterial({ color: new T.Color(3, 0.06, 0.03) }),
+};
+
 export function survivorModel(color = TEAM_COLORS[0]) {
   if (!template)
     throw new Error("Survivor must be prepared before starting co-op");
   const g = new T.Group(),
     body = clone(template.scene),
-    rig = new T.Group();
+    mount = new T.Group(),
+    fittings = {};
   g.name = "survivor";
-  g.add(rig);
-  rig.add(body);
-  const bones = {};
+  g.add(body, mount);
+  let mesh = null;
   body.traverse((o) => {
-    if (o.isBone) bones[o.name.replace(/^mixamorig:?/, "")] = o;
-    if (o.isMesh) {
-      // Instances own geometry/material handles; texture images stay cached.
-      o.geometry = o.geometry.clone();
-      o.material = o.material.clone();
-      o.material.roughness = 0.8;
-      if (o.name === "vanguard_visor") {
-        o.material.emissive.setHex(color);
-        o.material.emissiveIntensity = 0.12;
-      }
-      o.castShadow = o.receiveShadow = true;
-      o.frustumCulled = false;
+    if (!o.isSkinnedMesh) return;
+    const { name } = o.material;
+    if (FITTINGS[name]) o.material = fittings[name] = FITTINGS[name](color);
+    else {
+      mesh = o;
+      o.castShadow = true;
     }
+    o.receiveShadow = true;
+    // Every pose fits in there, on its feet or on its back.
+    o.boundingSphere = new T.Sphere(new T.Vector3(0, 0.9, 0), 1.9);
   });
-  body.updateMatrixWorld(true);
-  body.traverse((o) => {
-    if (o.isSkinnedMesh) o.computeBoundingBox();
-  });
-  const bounds = new T.Box3().setFromObject(body),
-    height = bounds.max.y - bounds.min.y;
-  body.scale.multiplyScalar(1.82 / height);
-  body.rotation.y = Math.PI;
-  body.position.y = (-bounds.min.y * 1.82) / height;
-  const mixer = new T.AnimationMixer(body);
-  const actions = Object.fromEntries(
-    ["Idle", "Walk", "Run"].map((name) => {
-      const action = mixer.clipAction(
-        T.AnimationClip.findByName(template.animations, name),
-      );
-      action.setEffectiveWeight(name === "Idle" ? 1 : 0).play();
-      return [name, action];
-    }),
+  const bones = Object.fromEntries(
+    Object.entries(HORDE_BONES).map(([key, name]) => [
+      key,
+      body.getObjectByName(name),
+    ]),
   );
-  mixer.update(0);
-  const mount = new T.Group();
-  mount.rotation.y = Math.PI;
-  g.add(mount);
   g.userData = {
     body,
-    rig,
     bones,
-    mixer,
-    actions,
+    fittings,
     mount,
-    baseY: body.position.y,
+    motion: createMotion(g, {
+      mesh,
+      bones,
+      clips: template.animations,
+      meta: template.parser.json.extras.survivor,
+    }),
     gun: null,
-    grip: new T.Vector3(),
-    foreGrip: new T.Vector3(),
-    downBlend: 0,
+    gunId: null,
+    weapon: null,
   };
   return g;
 }
-/**
- * A teammate's weapon: the real model once the armory has streamed it in,
- * the procedural stand-in until then. Hands target the rig's grips.
- */
-export function survivorWeapon(g, id, upgraded, level = upgraded ? 1 : 0) {
+
+const stocks = new Map();
+/** Where a weapon ends, against the shoulder: read once from its model. */
+function stockOf(look, gun) {
+  if (stocks.has(look)) return stocks.get(look);
+  const point = new T.Vector3(),
+    ends = [];
+  let back = -Infinity;
+  gun.updateMatrixWorld(true);
+  const own = new T.Matrix4().copy(gun.matrixWorld).invert();
+  gun.traverse(({ isMesh, geometry, matrixWorld }) => {
+    if (!isMesh) return;
+    const { position } = geometry.attributes,
+      to = new T.Matrix4().multiplyMatrices(own, matrixWorld);
+    for (let i = 0; i < position.count; i++) {
+      point.fromBufferAttribute(position, i).applyMatrix4(to);
+      back = Math.max(back, point.z);
+      ends.push([point.y, point.z]);
+    }
+  });
+  const heights = ends.filter(([, z]) => z > back - 0.02).map(([y]) => y),
+    stock = [0, (Math.min(...heights) + Math.max(...heights)) / 2, back];
+  stocks.set(look, stock);
+  return stock;
+}
+
+/** The grip of one hand in the space of the weapon, whatever part bears it. */
+function gripOf(gun, { knuckle, forward, lateral, space }) {
+  const part = space && gun.userData.armory.parts[space];
+  const [at, along, across] = [knuckle, forward, lateral].map((v) =>
+    new T.Vector3().fromArray(v),
+  );
+  if (part) {
+    for (const v of [at, along, across]) v.applyQuaternion(part.quaternion);
+    at.add(part.position);
+  }
+  return { knuckle: at, forward: along, lateral: across };
+}
+
+/** Put a weapon in the hands of a teammate, in place of the previous one. */
+export function equipSurvivor(g, gun, weapon) {
   const d = g.userData;
-  const look = WEAPONS[id].look || id;
-  const armory = !!RIGS[look] && weaponLoaded(look);
-  const key = `${id}-${level}-${armory ? "a" : "p"}`;
-  if (d.gunId === key) return d.gun;
   if (d.gun) {
     d.gun.removeFromParent();
     disposeModel(d.gun);
   }
-  d.pistol = look === "vigil";
-  let gun = armory ? createWeaponSync(look, { camo: level }) : null;
-  if (gun) {
-    const rig = RIGS[look];
-    const muzzle = gun.userData.armory.sockets.muzzle;
-    const flash = new T.Group();
-    if (muzzle) flash.position.copy(muzzle.position);
-    flash.visible = false;
-    gun.add(flash);
-    dressFlash(flash, FLASH_STYLES[rig.flash] || FLASH_STYLES.rifle, level > 0);
-    gun.userData.flash = flash;
-    const knuckle = (side) => {
-      const grip = rig.grips[side];
-      const point = new T.Vector3().fromArray(grip.knuckle || grip.wrist);
-      const part = grip.space && gun.userData.armory.parts[grip.space];
-      if (part) point.applyQuaternion(part.quaternion).add(part.position);
-      return point;
-    };
-    d.grip.copy(knuckle("right"));
-    d.foreGrip.copy(knuckle("left"));
-  } else {
-    gun = weaponModel(id, level > 0);
-    gun.scale.setScalar(0.7);
-    d.grip.set(0.013, -0.171, d.pistol ? 0.02 : 0.075);
-    d.foreGrip.set(0, -0.075, d.pistol ? -0.12 : -0.34);
-  }
   d.mount.add(gun);
   d.gun = gun;
-  d.gunId = key;
+  d.weapon = weapon && { mount: d.mount, ...weapon };
   return gun;
 }
-const shoulder = new T.Vector3(),
-  elbow = new T.Vector3(),
-  hand = new T.Vector3(),
-  direction = new T.Vector3(),
-  bend = new T.Vector3(),
-  target = new T.Vector3(),
-  pole = new T.Vector3(),
-  current = new T.Vector3(),
-  desired = new T.Vector3(),
-  origin = new T.Vector3();
-const rotation = new T.Quaternion(),
-  world = new T.Quaternion(),
-  parent = new T.Quaternion();
-function aimBone(bone, child, at) {
-  bone.getWorldPosition(origin);
-  child.getWorldPosition(current);
-  current.sub(origin).normalize();
-  desired.copy(at).sub(origin).normalize();
-  rotation.setFromUnitVectors(current, desired);
-  bone.getWorldQuaternion(world);
-  world.premultiply(rotation);
-  bone.parent.getWorldQuaternion(parent).invert();
-  bone.quaternion.copy(parent.multiply(world));
-  bone.updateWorldMatrix(false, true);
+
+/**
+ * A teammate's weapon. Until the armory has streamed the new one in, the one
+ * they had stays in their hands.
+ */
+export function survivorWeapon(g, id, upgraded, level = upgraded ? 1 : 0) {
+  const d = g.userData,
+    look = WEAPONS[id].look || id,
+    key = `${id}-${level}`;
+  if (d.gunId === key) return d.gun;
+  const gun = createWeaponSync(look, { camo: level });
+  if (!gun) return d.gun;
+  const rig = RIGS[look],
+    { sockets, meshes } = gun.userData.armory;
+  for (const mesh of meshes) mesh.castShadow = mesh.receiveShadow = true;
+  const flash = new T.Group();
+  flash.position.copy(sockets.muzzle.position);
+  flash.visible = false;
+  gun.add(flash);
+  dressFlash(flash, FLASH_STYLES[rig.flash] || FLASH_STYLES.rifle, level > 0);
+  gun.userData.flash = flash;
+  d.gunId = key;
+  return equipSurvivor(g, gun, {
+    pistol: look === "vigil",
+    butt: stockOf(look, gun),
+    sight: sockets.sight_rear.position.y,
+    sling: rig.sprint.rotation,
+    kick: rig.kick.back,
+    grips: {
+      right: gripOf(gun, rig.grips.right),
+      left: gripOf(gun, rig.grips.left),
+    },
+  });
 }
-function reach(upper, lower, wrist, at, poleAt) {
-  upper.getWorldPosition(shoulder);
-  lower.getWorldPosition(elbow);
-  wrist.getWorldPosition(hand);
-  const a = shoulder.distanceTo(elbow),
-    b = elbow.distanceTo(hand);
-  direction.copy(at).sub(shoulder);
-  const distance = T.MathUtils.clamp(
-    direction.length(),
-    Math.abs(a - b) + 0.005,
-    a + b - 0.005,
-  );
-  direction.normalize();
-  const cosine = T.MathUtils.clamp(
-    (a * a + distance * distance - b * b) / (2 * a * distance),
-    -1,
-    1,
-  );
-  bend.copy(poleAt).sub(shoulder);
-  bend.addScaledVector(direction, -bend.dot(direction)).normalize();
-  elbow
-    .copy(shoulder)
-    .addScaledVector(direction, cosine * a)
-    .addScaledVector(bend, Math.sqrt(1 - cosine * cosine) * a);
-  aimBone(upper, lower, elbow);
-  aimBone(lower, wrist, at);
-}
-export function animateSurvivor(
-  g,
-  t,
-  speed,
-  {
-    crouch = false,
-    pitch = 0,
-    firing = false,
-    down = false,
-    reviving = false,
-  } = {},
-) {
+
+const STANDING = {
+  pitch: 0,
+  crouch: false,
+  sprint: false,
+  raised: false,
+  down: false,
+  dead: false,
+  reviving: false,
+};
+/**
+ * Pose a teammate at time `t`. Their speed is read from the places they have
+ * been at; `intent` is described in survivor-motion.js.
+ */
+export function animateSurvivor(g, t, intent = {}) {
   const d = g.userData;
   const dt = Math.max(0, Math.min(0.1, t - (d.time ?? t)));
   d.time = t;
-  const moving = T.MathUtils.clamp(speed, 0, 1.8);
-  const run = T.MathUtils.smoothstep(moving, 0.85, 1.5),
-    walk = T.MathUtils.smoothstep(moving, 0.02, 0.3) * (1 - run);
-  for (const [name, weight] of Object.entries({
-    Idle: 1 - walk - run,
-    Walk: walk,
-    Run: run,
-  })) {
-    const action = d.actions[name];
-    action.setEffectiveWeight(
-      T.MathUtils.damp(
-        action.getEffectiveWeight(),
-        down ? (name === "Idle" ? 1 : 0) : weight,
-        10,
-        dt,
-      ),
-    );
-  }
-  d.actions.Walk.setEffectiveTimeScale(Math.max(0.35, moving * 1.35));
-  d.actions.Run.setEffectiveTimeScale(Math.max(0.6, moving * 0.8));
-  d.mixer.update(dt);
-  d.downBlend = T.MathUtils.damp(d.downBlend, down ? 1 : 0, 6, dt);
-  d.rig.rotation.x = (-Math.PI / 2) * d.downBlend;
-  d.rig.position.y = 0.28 * d.downBlend;
-  d.rig.position.z = -0.25 * d.downBlend;
-  d.body.position.y = d.baseY - (reviving ? 0.26 : crouch ? 0.18 : 0);
-  if (crouch || reviving) {
-    for (const side of ["Left", "Right"]) {
-      d.bones[side + "UpLeg"].rotation.x -= reviving ? 0.65 : 0.45;
-      d.bones[side + "Leg"].rotation.x += reviving ? 1.2 : 0.8;
-    }
-  }
-  if (d.gun) {
-    d.gun.visible = !down && !reviving;
-    d.mount.position.set(
-      d.pistol ? 0.08 : 0.15,
-      (crouch ? 1.12 : 1.4) + Math.sin(t * 1.7) * 0.003,
-      d.pistol ? 0.4 : 0.24,
-    );
-    d.mount.rotation.set(pitch, Math.PI, 0, "YXZ");
-    if (firing) d.mount.position.z -= (0.5 + 0.5 * Math.sin(t * 55)) * 0.018;
-    if (!down) {
-      g.updateWorldMatrix(true, true);
-      for (const [side, grip, sign] of [
-        ["Right", d.grip, 1],
-        ["Left", d.foreGrip, -1],
-      ]) {
-        if (reviving)
-          target.set(sign * 0.23, 0.65, 0.65).applyMatrix4(g.matrixWorld);
-        else {
-          target.copy(grip);
-          d.gun.localToWorld(target);
-        }
-        pole
-          .set(sign * 0.75, crouch || reviving ? 0.7 : 1.1, 0.12)
-          .applyMatrix4(g.matrixWorld);
-        reach(
-          d.bones[side + "Arm"],
-          d.bones[side + "ForeArm"],
-          d.bones[side + "Hand"],
-          target,
-          pole,
-        );
-      }
-    }
-  }
+  if (d.gun) d.gun.visible = !intent.down && !intent.reviving;
+  moveSurvivor(
+    g,
+    d.motion,
+    { ...STANDING, ...intent },
+    d.gun?.visible ? d.weapon : null,
+    dt,
+  );
 }
 export function releaseSurvivor(g) {
-  g.userData.mixer?.stopAllAction();
-  g.userData.mixer?.uncacheRoot(g.userData.body);
   disposeModel(g);
 }

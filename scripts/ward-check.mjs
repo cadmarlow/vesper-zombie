@@ -50,7 +50,7 @@ async function launch(touch = false, forceGL = false) {
   await page.waitForFunction(
     () =>
       window.__vesper.run.time > 0.35 &&
-      window.__vesper.run.mapGameplay?.source?.loop,
+      window.__vesper.sound.place?.source?.loop,
   );
   const inventory = await page.evaluate(() => {
     const { map, difficultyId, weapons, player } = window.__vesper.run;
@@ -65,7 +65,7 @@ async function launch(touch = false, forceGL = false) {
     const g = window.__vesper;
     const native = g.view.renderer.backend?.isWebGPUBackend === true;
     if (
-      native !== !!document.querySelector("#ward-gpu") ||
+      native !== !!document.querySelector("#sensor-canvas") ||
       native !== (g.inspect().renderer === "webgpu")
     )
       throw Error("Renderer and active canvas disagree");
@@ -92,7 +92,7 @@ const snap = async (page, id) => {
 };
 try {
   const page = await launch();
-  assert.equal(await page.locator(".minimap-wrap").isVisible(), false);
+  assert.equal(await page.locator(".wave-line").isVisible(), false);
   assert.equal(await page.locator("#recording").isVisible(), true);
   await page.evaluate(async () => {
     const g = window.__vesper;
@@ -111,11 +111,13 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => window.__vesper.resize());
   await page.keyboard.press("f");
-  assert.equal(
-    await page.evaluate(() => window.__vesper.view.flashlight.intensity),
-    0,
+  await page.waitForFunction(
+    () => window.__vesper.view.flashlight.intensity < 0.01,
   );
   await page.keyboard.press("f");
+  await page.waitForFunction(
+    () => window.__vesper.view.flashlight.intensity > 1,
+  );
   await page.evaluate(() => {
     const g = window.__vesper,
       m = g.run.mapGameplay;
@@ -125,17 +127,17 @@ try {
       g.film.uniforms.bodyCam.value !== 1
     )
       throw Error("Body camera");
-    const source = m.source;
+    const { place } = g.sound,
+      source = place.source;
     g.pause();
     if (
-      !document
-        .querySelector("#pause p")
-        .textContent.includes(g.view.gpu ? "WebGPU" : "WebGL 2")
+      document.querySelector("#pause-version").title !==
+      (g.view.gpu ? "WebGPU" : "WebGL 2")
     )
       throw Error("Pause renderer");
-    if (m.source) throw Error("Room tone continued while paused");
+    if (place.source) throw Error("Room tone continued while paused");
     g.resume(false, false);
-    if (!m.source?.loop || m.source === source || m.bedOffset <= 0)
+    if (!place.source?.loop || place.source === source || place.offset <= 0)
       throw Error("Room tone did not resume");
     g.sound.setVolume(0);
     // Step the actual simulation at a fixed rate so the checks also run on slow GPUs.
@@ -156,13 +158,21 @@ try {
     };
     m.nextSpawn = Infinity;
     window.stepWard(64);
+    // Bodies already wait in the rooms, none of them alerted.
+    const asleep = g.enemies.filter((e) => !e.awake);
+    if (asleep.length < 4 || asleep.length !== g.enemies.length)
+      throw Error("Sleepers in the rooms");
+    // They would join in at random: the rest of the mission runs without them.
+    for (const e of g.enemies.splice(0)) e.model.removeFromParent();
   });
   await snap(page, "couloir");
   const hit = await page.evaluate(() => {
     const g = window.__vesper,
       m = g.run.mapGameplay;
     // Choose a hidden side door, then let navigation and the attack controller run.
-    g.world.spawnPoints = [[-5, 10.5]];
+    g.world.spawnPoints = g.world.spawnPoints.filter(
+      ([x, z]) => x > -8 && x < -5 && z > 12 && z < 16,
+    );
     m.knockAt = g.time + 0.48;
     m.nextSpawn = g.time + 1.6;
     window.stepWard(98);
@@ -192,43 +202,42 @@ try {
     g.melee();
     window.stepWard(160);
     check(!m.grappler && p.health === 83 && p.kills === 1, "Knife counter");
-    const use = (window.useWard = (x, z, id) => {
-      p.position.set(x, 1.7, z);
+    // Walks up to a panel, then uses it.
+    const use = (window.useWard = (id) => {
+      window.auditStand(id);
       g.updateNavigation();
-      const near = g.nearInteraction()?.id;
-      check(near === id, "Expected " + id + " instead of " + near);
       g.state = "playing";
       g.interact();
       m.nextSpawn = Infinity;
     });
-    use(0, 18.42, "exit");
+    // Is there a way on foot to the cell in front of a panel?
+    const reach = (window.reachWard = (id) => {
+      const from = p.position.clone();
+      window.auditStand(id);
+      const to = p.position.clone();
+      p.position.copy(from);
+      return !!g.navigation.route(from, to, 9000);
+    });
+    use("exit");
     check(g.state === "playing" && g.wave === 0, "Unsecured exit");
-    check(
-      !g.navigation.route(p.position, { x: 0, z: -18.42 }, 5000),
-      "Open cold room",
-    );
-    use(-10, -7.12, "A");
+    check(!reach("key"), "Open cold room");
+    check(reach("A") && reach("B"), "Circuit out of reach");
+    use("A");
     window.stepWard(640);
     check(p.health === 83, "Unexpected regeneration");
     check(
-      g.world.shutters.every(
-        (s) => s.obstacle.active && s.shutter.position.y === 0,
-      ),
+      g.world.shutters.every((s) => s.obstacle.active),
       "Isolation doors",
     );
-    const detour = g.navigation.route(p.position, { x: 10, z: -7.12 }, 5000);
-    check(
-      detour?.some((pt) => pt.z >= 9),
-      "No route via main lobby",
-    );
-    use(-5, 12.6, "aid1");
+    check(reach("B"), "No way round the isolation doors");
+    use("aid1");
     check(p.health === 100 && !g.nearInteraction(), "Single-use first aid");
-    use(5, 12.6, "ammo1");
+    use("ammo1");
     check(
       g.weapons[0].reserve === 32 && !g.nearInteraction(),
       "Single-use ammunition",
     );
-    use(10, -7.12, "B");
+    use("B");
     check(!g.world.power, "Instant power");
     window.stepWard(193);
     check(
@@ -237,10 +246,7 @@ try {
         g.world.shutters.every((s) => !s.obstacle.active),
       "Power and doors",
     );
-    check(
-      g.navigation.route(p.position, { x: 0, z: -18.42 }, 5000),
-      "Cold room inaccessible",
-    );
+    check(reach("key"), "Cold room inaccessible");
     const patient = g.enemies.find((e) => e.prone);
     check(patient, "No body in cold room");
     const headHeight = () =>
@@ -248,9 +254,9 @@ try {
         p.position.clone(),
       ).y;
     check(headHeight() < 0.6, "Patient already upright at " + headHeight());
-    p.position.set(0, 1.7, -10);
-    g.pitch = -0.31;
-    g.yaw = 0.24;
+    p.position.set(-0.6, 1.7, -21.6);
+    g.pitch = -0.24;
+    g.yaw = -0.32;
     window.stepWard(30);
   });
   await snap(page, "morgue");
@@ -263,11 +269,17 @@ try {
     };
     const use = window.useWard;
     const patient = g.enemies.find((e) => e.prone);
-    use(0, -18.42, "key");
+    use("key");
     check(m.key && g.world.alarm && g.wave === 3, "Badge");
-    g.pitch = -0.16;
-    g.yaw = Math.PI - 0.32;
-    window.stepWard(94);
+    check(window.reachWard("exit"), "No way back to the exit");
+    // The body gets up behind the player, who watches it from a safe distance.
+    p.invulnerable = Infinity;
+    g.pitch = -0.1;
+    g.yaw = Math.atan2(
+      p.position.x - patient.model.position.x,
+      p.position.z - patient.model.position.z,
+    );
+    window.stepWard(150);
     const head = patient.model.userData.horde.bones.head;
     check(
       !patient.prone &&
@@ -289,10 +301,10 @@ try {
       "Headshot changed the vertex layout",
     );
     window.stepWard(12);
-    use(0, 18.42, "exit");
+    use("exit");
     check(g.state === "playing", "Early escape");
     g.pitch = -0.075;
-    p.position.set(0, 1.7, -8);
+    p.position.set(0, 1.7, -10);
     g.yaw = Math.PI;
     window.stepWard(120);
   });
@@ -301,7 +313,7 @@ try {
     const g = window.__vesper;
     window.stepWard(970);
     if (g.world.alarm) throw Error("Alarm did not stop");
-    g.player.position.set(0, 1.7, 18.42);
+    window.auditStand("exit");
     g.state = "playing";
     g.interact();
     if (g.state !== "gameover") throw Error("No extraction");
@@ -315,20 +327,20 @@ try {
   await page.waitForFunction(() => window.__vesper.state === "playing", null, {
     timeout: 90000,
   });
+  // Same camera and same recording on both maps; only the rules differ.
   assert.equal(
     await page.evaluate(() => window.__vesper.film.uniforms.bodyCam.value),
-    0,
+    1,
   );
-  assert.equal(await page.locator(".minimap-wrap").isVisible(), true);
-  assert.equal(await page.locator("#ward-gpu").count(), 0);
+  assert.equal(await page.locator(".wave-line").isVisible(), true);
+  assert.equal(await page.locator("#recording").isVisible(), true);
   await page.close();
   const mobile = await launch(true);
   assert.equal(await mobile.locator('[data-action="melee"]').isVisible(), true);
   await snap(mobile, "mobile");
   await mobile.locator('[data-action="light"]').tap();
-  assert.equal(
-    await mobile.evaluate(() => window.__vesper.view.flashlight.intensity),
-    0,
+  await mobile.waitForFunction(
+    () => window.__vesper.view.flashlight.intensity < 0.01,
   );
   await mobile.close();
   const fallback = await launch(false, true);

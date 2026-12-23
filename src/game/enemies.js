@@ -11,9 +11,9 @@ import * as T from "three";
 import { setSurfaceQuality } from "../surfaces.js";
 import { releaseZombie, setZombieDetail } from "../creatures.js";
 import {
-  EMERGE_DEPTH,
   enemyActionDuration,
   enemyActionPresentation,
+  enemyHeading,
   enemySpeed,
   enemyVariation,
   isWaveCleanup,
@@ -42,6 +42,7 @@ import {
   hordeGait,
   hordeRandom,
 } from "../content/horde.js";
+import { arrive, riseProgress, settleBody } from "./arrival.js";
 import { CRAWL_REACH, crawlSpeed } from "./crawlers.js";
 import {
   VAULT,
@@ -52,9 +53,26 @@ import {
   vaultPhase,
   vaultWorld,
 } from "./vaulting.js";
+import { chooseWay, isLarge, stranded, walledOff } from "./way.js";
 const vec = new T.Vector3(),
   dir = new T.Vector3(),
   point = new T.Vector3();
+
+/** Whoever wakes up beside an open grave was lying in it. */
+function graveBeside(pits, from, occupied) {
+  return pits?.find(
+    ({ x, z }) =>
+      Math.hypot(x - from.x, z - from.z) < 2.6 &&
+      occupied.every((other) => Math.hypot(other.x - x, other.z - z) > 1.4),
+  );
+}
+
+/** Too far from a body for anyone to see it go. */
+const far = (e) => (person) =>
+  Math.hypot(
+    person.position.x - e.model.position.x,
+    person.position.z - e.model.position.z,
+  ) > 5;
 
 /** enemies owns its rules; commands are the explicit cross-system operations. */
 export class EnemySystem {
@@ -70,30 +88,30 @@ export class EnemySystem {
     }
     this.run.session?.updateFields(rebuild);
   }
-  spawnEnemy(typeOverride, positionOverride) {
-    const plan =
-      !typeOverride && !positionOverride ? nextAssaultSpawn(this.run) : null;
-    const type = typeOverride || plan?.type || enemyType(this.run.wave);
+  /** The flow field that leads to somebody, for a slender or a large body. */
+  fieldTo(prey, large) {
+    if (prey?.bait) return prey.navigation;
+    if (prey && !prey.local && this.run.session?.field)
+      return this.run.session.field(prey.id, large);
+    return large ? this.run.largeNavigation : this.run.navigation;
+  }
+  /** A place to come in by, or null: { position, crowded }. */
+  entrance(type, plan = null) {
     const people = huntTargets(this.run);
     const prey = people[(plan?.group || 0) % Math.max(1, people.length)] || {
       local: true,
       position: this.run.player.position,
     };
-    const large = (ENEMIES[type].radius || 0.36) > 0.4;
-    const navigation =
-      !prey.local && this.run.session?.field
-        ? this.run.session.field(prey.id, large)
-        : large
-          ? this.run.largeNavigation
-          : this.run.navigation;
-    let pos = positionOverride;
-    let crowdedArrival = false;
-    if (!pos) {
-      const anchors =
-        this.run.mapGameplay?.spawnAnchors() || this.run.world.spawnPoints;
-      const occupied = this.run.enemies
-        .filter((e) => !e.dead)
-        .map((e) => e.model.position);
+    const large = isLarge(ENEMIES[type].radius || 0.36);
+    const anchors =
+      this.run.mapGameplay?.spawnAnchors() || this.run.world.spawnPoints;
+    const occupied = this.run.enemies
+      .filter((e) => !e.dead)
+      .map((e) => e.model.position);
+    // With the prey out of reach of the giants' lanes, any way in will do.
+    for (const navigation of large
+      ? [this.fieldTo(prey, true), this.fieldTo(prey, false)]
+      : [this.fieldTo(prey, false)]) {
       const options = {
         avoid: people.map((p) => p.position),
         score: navigation.clear
@@ -107,6 +125,7 @@ export class EnemySystem {
         occupied,
         options,
       );
+      let crowded = false;
       if (!candidate && people.length > 1) {
         // A spread-out team can cover all preferred entrances. Keep a safe
         // emergence available, with extra time before this body can attack.
@@ -127,12 +146,51 @@ export class EnemySystem {
               (options.score?.(p) || 0) * 0.15,
           },
         );
-        crowdedArrival = !!candidate;
+        crowded = !!candidate;
       }
-      if (!candidate) return false;
+      if (!candidate) continue;
       // Always spawn at the validated position. The old fallback used the
       // authored anchor even when it overlapped a column or scenery collider.
-      pos = new T.Vector3(candidate.x, 0, candidate.z);
+      const position = new T.Vector3(candidate.x, 0, candidate.z);
+      const pit =
+        !large && graveBeside(this.run.world.pits, position, occupied);
+      if (pit) position.set(pit.x, 0, pit.z);
+      return { position, crowded };
+    }
+    return null;
+  }
+  /** Out of sight and going nowhere: the body comes in again elsewhere. */
+  comeAgain(e) {
+    const place = this.entrance(e.type, e.assault);
+    if (!place) return;
+    e.model.position.copy(place.position);
+    Object.assign(e, {
+      mark: null,
+      exit: null,
+      leaning: false,
+      vaultedUntil: 0,
+      rising: false,
+      dirtStage: undefined,
+    });
+    // Without its legs it cannot get up: it was crawling there all along.
+    if (e.crawler) return;
+    arrive(e, this.run.world);
+    if (e.prone) {
+      e.riseAt += e.age;
+      settleBody(e, this.run.world.obstacles);
+    }
+  }
+  spawnEnemy(typeOverride, positionOverride) {
+    const plan =
+      !typeOverride && !positionOverride ? nextAssaultSpawn(this.run) : null;
+    const type = typeOverride || plan?.type || enemyType(this.run.wave);
+    let pos = positionOverride;
+    let crowdedArrival = false;
+    if (!pos) {
+      const place = this.entrance(type, plan);
+      if (!place) return false;
+      pos = place.position;
+      crowdedArrival = place.crowded;
     }
     const id = this.run.nextEnemyId++;
     const variation = enemyVariation(id);
@@ -147,8 +205,6 @@ export class EnemySystem {
       this.view.surfaceQuality ?? this.run.settings.quality,
     );
     model.position.copy(pos);
-    model.position.y = model.userData.horde ? -EMERGE_DEPTH : -1.9;
-    if (this.run.world.definition?.mission) model.position.y = 0;
     const gait = hordeGait(type, id, this.run.wave);
     model.rotation.y = Math.atan2(
       this.run.player.position.x - pos.x,
@@ -159,7 +215,7 @@ export class EnemySystem {
       ENEMIES[type].health *
       (1 + (this.run.wave - 1) * 0.15) *
       this.run.difficulty.health;
-    this.run.enemies.push({
+    const enemy = {
       id,
       model,
       type,
@@ -179,7 +235,13 @@ export class EnemySystem {
       gait: gait.gait,
       assault: plan,
       arrivalUntil: crowdedArrival ? this.run.time + 2.8 : 0,
-    });
+    };
+    this.run.enemies.push(enemy);
+    if (!this.run.world.definition?.mission) {
+      // An explicit position is always dug out of the ground.
+      arrive(enemy, positionOverride ? {} : this.run.world);
+      if (enemy.prone) settleBody(enemy, this.run.world.obstacles);
+    }
     if (plan) commitAssaultSpawn(this.run);
     return true;
   }
@@ -247,11 +309,12 @@ export class EnemySystem {
         e.nextDetailCheck = this.run.time + 0.4;
         this.applyDetail(e, dLocal);
       }
-      if (e.prone && mission) {
-        const phase = mission.wakeProgress(e);
+      if (e.prone) {
+        const patient = mission ? mission.wakeProgress(e) : riseProgress(e);
         animateZombie(e.model, this.run.time, 0, false, 0, {
           dt,
-          patient: phase,
+          patient,
+          getup: e.getup,
         });
         continue;
       }
@@ -271,52 +334,75 @@ export class EnemySystem {
       origin.y = 1;
       const blocked =
         this.commands.obstacleDistance(origin, direct, d) < d - 0.1;
-      const large = (ENEMIES[e.type].radius || 0.36) > 0.4;
-      const navigation = focus?.bait
-        ? focus.navigation
-        : focus && !focus.local
-          ? this.run.session.field(focus.id, large)
-          : large
-            ? this.run.largeNavigation
-            : this.run.navigation;
+      const girth = ENEMIES[e.type].radius || 0.36;
+      const { obstacles } = this.run.world;
+      const { navigation, goal, radius } = chooseWay(
+        e,
+        (large) => this.fieldTo(focus, large),
+        girth,
+        prey,
+        obstacles,
+      );
+      if (
+        !mission &&
+        stranded(
+          e,
+          this.run.time,
+          blocked && this.run.enemyTactics.people.every(far(e)),
+        )
+      ) {
+        this.comeAgain(e);
+        continue;
+      }
       const tacticalGoal =
         !mission &&
         enemyTacticalGoal(this.run, e, focus, navigation, d, blocked, cleanup);
       presentEnemyIntent(e, this.run.time);
-      target =
-        tacticalGoal ||
-        navigation.direction(e.model.position.x, e.model.position.z, prey);
-      // Near the prey, low obstacles in the way are climbed over.
-      const radius = ENEMIES[e.type].radius || 0.36;
+      target = tacticalGoal || goal;
+      // Near the prey, low obstacles in the way are climbed over. Whoever lost
+      // its legs up there still has to come down.
       const solid = vaultWorld(this.run.world);
       const vaulter = canVault(e);
-      const crossing = vaulter
-        ? vaultCrossing(
-            e.model.position.x,
-            e.model.position.z,
-            this.run.world.obstacles,
-          )
+      const climbs = vaulter || !!e.crawler;
+      const crossing = climbs
+        ? vaultCrossing(e.model.position.x, e.model.position.z, obstacles)
         : null;
       // Straight on for a moment after landing: the flow field still sees
       // the body at the obstacle's edge.
       const landed = this.run.time < (e.vaultedUntil || 0);
-      const overLow =
+      let overLow =
         !!crossing ||
         landed ||
         (vaulter &&
           blocked &&
-          shortcutOver(
-            e.model.position,
-            prey,
-            this.run.world.obstacles,
-            solid,
-            radius,
-          ));
-      const goal = overLow ? tacticalGoal || prey : target;
+          shortcutOver(e.model.position, prey, obstacles, solid, radius));
+      // Shut in a corner behind something it climbed over, or astride it with
+      // a wall ahead: climb out again.
+      const here = e.model.position;
+      if (e.exit) {
+        if (Math.hypot(e.exit.x - here.x, e.exit.z - here.z) < 0.12) {
+          e.exit = null;
+          e.vaultedUntil = 0;
+        } else overLow ||= climbs;
+      } else if (
+        crossing || landed
+          ? walledOff(here, tacticalGoal || prey, solid, radius)
+          : !overLow &&
+            !tacticalGoal &&
+            target.x === here.x &&
+            target.z === here.z
+      )
+        e.exit = navigation.exit(
+          here.x,
+          here.z,
+          climbs ? solid : obstacles,
+          radius * 0.85,
+        );
+      const next = e.exit || (overLow ? tacticalGoal || prey : target);
       const delta = dir.set(
-        goal.x - e.model.position.x,
+        next.x - e.model.position.x,
         0,
-        goal.z - e.model.position.z,
+        next.z - e.model.position.z,
       );
       const length = delta.length();
       // Even a sub-millimetre step must reach its waypoint exactly. Leaving
@@ -334,7 +420,7 @@ export class EnemySystem {
         beforeZ = e.model.position.z;
       // Arm's length from the prey: bodies stop there and spread around it
       // instead of stacking into the survivor (and through the camera).
-      const stop = e.crawler ? 0.45 + radius : 0.8 + radius;
+      const stop = e.crawler ? 0.45 + girth : 0.8 + girth;
       let sx = 0,
         sz = 0;
       for (const other of this.run.enemies) {
@@ -342,7 +428,10 @@ export class EnemySystem {
         const dx = e.model.position.x - other.model.position.x,
           dz = e.model.position.z - other.model.position.z,
           ds = dx * dx + dz * dz;
-        const space = radius + (ENEMIES[other.type].radius || 0.36) + 0.08;
+        // Whoever is on its feet steps over whoever drags itself along.
+        const space =
+          (girth + (ENEMIES[other.type].radius || 0.36) + 0.08) *
+          (!e.crawler === !other.crawler ? 1 : 0.6);
         if (ds < space * space && ds > 0.000001) {
           const distance = Math.sqrt(ds);
           const force = Math.min(0.9, (space - distance) * 1.8);
@@ -354,6 +443,15 @@ export class EnemySystem {
       if (separation > 0.9) {
         sx *= 0.9 / separation;
         sz *= 0.9 / separation;
+      }
+      // On its way the crowd slows a body down. It never holds it in a door.
+      if (d > 3.2) {
+        const push = sx * delta.x + sz * delta.z,
+          most = -0.7 * speed;
+        if (push < most) {
+          sx += delta.x * (most - push);
+          sz += delta.z * (most - push);
+        }
       }
       // A pounce carries the body at the prey between its coil and contact.
       const leapAction =
@@ -442,17 +540,21 @@ export class EnemySystem {
         prey.x - e.model.position.x,
         prey.z - e.model.position.z,
       );
-      const moved = Math.hypot(
-        e.model.position.x - beforeX,
-        e.model.position.z - beforeZ,
+      const x = e.model.position.x - beforeX,
+        z = e.model.position.z - beforeZ;
+      e.speed = T.MathUtils.damp(
+        e.speed || 0,
+        dt > 0 ? Math.hypot(x, z) / dt : 0,
+        8,
+        dt,
       );
-      e.speed = T.MathUtils.damp(e.speed || 0, dt > 0 ? moved / dt : 0, 8, dt);
-      e.velocityX = dt > 0 ? (e.model.position.x - beforeX) / dt : 0;
-      e.velocityZ = dt > 0 ? (e.model.position.z - beforeZ) / dt : 0;
+      e.velocityX = dt > 0 ? x / dt : 0;
+      e.velocityZ = dt > 0 ? z / dt : 0;
       const previousYaw = e.model.rotation.y;
+      const near = d < 2.4 && !blocked && !over;
       e.model.rotation.y = turnEnemyYaw(
         previousYaw,
-        moved > 0.0001 ? Math.atan2(e.velocityX, e.velocityZ) : e.targetYaw,
+        enemyHeading(e, { way: delta, approach, x, z, near }),
         dt,
         e.type,
       );

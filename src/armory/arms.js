@@ -1,48 +1,24 @@
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
+import { loadModel } from "../model-file.js";
+import { armsMaterial, prepareArmsMaps } from "./material.js";
 
-// First-person arms: sleeves and gloves of a Rocketbox soldier (MIT), built by
-// scripts/armory/build-arms.mjs. The upper body is seated so the eyes are at
-// the view origin; each hand is placed on a weapon grip frame by a two-bone
-// IK (the forearm takes the wrist twist, as a radius rolls around the ulna)
-// and its fingers follow per-weapon curl poses.
+// First-person arms: worn gloves with bare fingertips and the sleeves of a
+// field jacket, built by scripts/armory/build-arms.mjs. The model is authored
+// in view space, eyes at the origin; each hand is placed on a weapon grip
+// frame by a two-bone IK (the forearm takes the wrist twist, as a radius
+// rolls around the ulna) and its fingers follow per-weapon curl poses.
 
-const loader = new GLTFLoader();
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 let template = null;
 export function loadArmsTemplate() {
-  template ||= Promise.all([
-    loader.loadAsync("/models/armory/arms.glb"),
-    fetch("/models/armory/arms.json").then((r) => r.json()),
-  ]).catch((error) => {
+  template ||= loadModel(loader, "/models/armory/gloves.glb").catch((error) => {
     template = null;
     throw error;
   });
   return template;
-}
-
-const textures = new Map();
-function armsTexture(name, size, color) {
-  const key = `${name}-${size}`;
-  if (!textures.has(key)) {
-    textures.set(
-      key,
-      new T.TextureLoader()
-        .loadAsync(`/models/armory/arms-${name}-${size}.webp`)
-        .then((t) => {
-          t.flipY = false;
-          t.colorSpace = color ? T.SRGBColorSpace : T.NoColorSpace;
-          t.anisotropy = 4;
-          t.userData.sharedSurface = true;
-          return t;
-        })
-        .catch(() => {
-          textures.delete(key);
-          return null;
-        }),
-    );
-  }
-  return textures.get(key);
 }
 
 const SIDES = { right: "R", left: "L" };
@@ -58,8 +34,9 @@ const DEFAULT_CURL = [0.2, 0.2, 0.2];
 const DEFAULT_THUMB = [0.2, 0, 0.2, 0.2];
 // Longest reach as a share of the arm length: a straight elbow looks locked.
 const REACH = 0.97;
-// A hand on a grip keeps its wrist within ~15 degrees of neutral.
-const WRIST_LIMIT = (15 * Math.PI) / 180;
+// Largest bend of a wrist on a grip. A straighter one swings the elbow of the
+// support arm out to the side, and that of a pistol hold in front of the chest.
+const WRIST_LIMIT = (28 * Math.PI) / 180;
 const v1 = new T.Vector3(),
   v2 = new T.Vector3(),
   v3 = new T.Vector3(),
@@ -124,38 +101,22 @@ function rootRotation(bone, rootInv, out) {
 }
 
 export class Arms {
-  constructor(gltf, meta, maps) {
+  constructor(gltf, maps) {
     this.root = new T.Group();
     this.root.name = "fp-arms";
     this.body = cloneSkinned(gltf.scene);
     this.root.add(this.body);
-    this.material = new T.MeshStandardMaterial({
-      map: maps.color,
-      normalMap: maps.normal,
-      roughnessMap: maps.rough,
-      roughness: 1,
-      metalness: 0,
-      color: 0xffffff,
-    });
-    this.material.normalScale.set(0.9, -0.9);
     this.bones = {};
+    this.materials = [];
     this.body.traverse((o) => {
       if (o.isBone) this.bones[o.name] = o;
       if (o.isSkinnedMesh) {
-        o.material = this.material;
+        o.material = armsMaterial(maps, o.name.endsWith("R") ? 1 : -1);
         o.frustumCulled = false;
         o.castShadow = o.receiveShadow = false;
-        this.mesh = o;
+        this.materials.push(o.material);
       }
     });
-    // Seat the eyes at the origin, looking down -z (the avatar faces +z).
-    const eyes = new T.Vector3()
-      .fromArray(meta.landmarks.eyeL)
-      .add(new T.Vector3().fromArray(meta.landmarks.eyeR))
-      .multiplyScalar(0.5);
-    this.body.rotation.y = Math.PI;
-    eyes.applyAxisAngle(new T.Vector3(0, 1, 0), Math.PI);
-    this.body.position.copy(eyes).negate();
     this.root.updateMatrixWorld(true);
     this.sides = {};
     for (const [side, s] of Object.entries(SIDES))
@@ -212,8 +173,8 @@ export class Arms {
         fingers[`${f}${j}`] = {
           bone,
           rest: bone.quaternion.clone(),
-          // Curl axis: the hand's lateral axis in this joint's frame.
-          lateral: frame.l.clone().applyQuaternion(iq).normalize(),
+          // Fingers do not close in parallel planes: each one has its axis.
+          lateral: new T.Vector3().fromArray(bone.userData.axis),
           palm: frame.n.clone().applyQuaternion(iq).normalize(),
           forward: frame.f.clone().applyQuaternion(iq).normalize(),
           dir,
@@ -434,17 +395,14 @@ export class Arms {
   dispose() {
     // Geometry and textures are shared with the template.
     this.root.removeFromParent();
-    this.material.dispose();
+    for (const material of this.materials) material.dispose();
   }
 }
 
 export async function createArms(mobile = false) {
-  const size = mobile ? 512 : 1024;
-  const [[gltf, meta], color, normal, rough] = await Promise.all([
+  const [gltf, maps] = await Promise.all([
     loadArmsTemplate(),
-    armsTexture("color", size, true),
-    armsTexture("normal", size, false),
-    armsTexture("rough", size, false),
+    prepareArmsMaps(mobile),
   ]);
-  return new Arms(gltf, meta, { color, normal, rough });
+  return new Arms(gltf, maps);
 }

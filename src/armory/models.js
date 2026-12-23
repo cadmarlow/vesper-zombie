@@ -7,6 +7,7 @@ import {
   reticleMaterial,
   sightGlass,
 } from "./material.js";
+import { loadModel } from "../model-file.js";
 
 // First-person and world weapon models built by scripts/armory/. A template
 // is loaded once per weapon; instances clone the node tree and share
@@ -17,15 +18,16 @@ const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 const templates = new Map();
 
+const FOLDER = "/models/armory";
 export function weaponUrl(id) {
-  return `/models/armory/${id}.glb`;
+  return `${FOLDER}/${id}.glb`;
 }
 
 export function loadWeaponTemplate(id) {
   if (!templates.has(id)) {
     templates.set(
       id,
-      loader.loadAsync(weaponUrl(id)).then(
+      loadModel(loader, weaponUrl(id)).then(
         (gltf) => {
           gltf.scene.traverse((o) => {
             if (o.isMesh) o.geometry.userData.sharedSurface = true;
@@ -59,66 +61,84 @@ export async function preloadWeapons(ids, mobile) {
   );
 }
 
+const surfaces = new Map();
+/** Normal and wear maps of a weapon, or null: it then shows plain finishes. */
+function loadSurface(id, mobile) {
+  const size = mobile ? 1024 : 2048;
+  const key = `${id}-${size}`;
+  if (!surfaces.has(key)) {
+    const loader = new T.TextureLoader();
+    const load = async (name) => {
+      const url = `${FOLDER}/${id}-${name}-${size}.webp`,
+        response = await fetch(url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
+      const file = await response.blob(),
+        address = URL.createObjectURL(file),
+        texture = await loader.loadAsync(address);
+      URL.revokeObjectURL(address);
+      texture.colorSpace = T.NoColorSpace;
+      texture.flipY = false;
+      texture.anisotropy = 8;
+      texture.userData.sharedSurface = true;
+      // For the warm-up, which decodes it off the main thread.
+      texture.userData.file = file;
+      return texture;
+    };
+    surfaces.set(
+      key,
+      Promise.all([load("normal"), load("wear")])
+        .then(([normal, wear]) => ({ normal, wear }))
+        .catch((error) => {
+          console.warn(`Weapon surface unavailable: ${key}`, error);
+          surfaces.delete(key);
+          return null;
+        }),
+    );
+  }
+  return surfaces.get(key);
+}
+
+// Resolved resources, for synchronous instancing (teammates, displays).
+const resolved = { templates: new Map(), maps: new Map(), surfaces: new Map() };
+
 /**
  * A weapon instance: clone of the template with finish materials. The
  * returned group exposes its parts, sockets and part rest transforms.
  */
-const wearMaps = new Map();
-function loadWearMap(id, mobile) {
-  const key = `${id}-${mobile ? 512 : 1024}`;
-  if (!wearMaps.has(key))
-    wearMaps.set(
-      key,
-      new T.TextureLoader()
-        .loadAsync(`/models/armory/${key.replace(/-(\d+)$/, "-wear-$1")}.webp`)
-        .then((texture) => {
-          texture.colorSpace = T.NoColorSpace;
-          texture.flipY = false;
-          texture.anisotropy = 4;
-          texture.userData.sharedSurface = true;
-          return texture;
-        })
-        .catch((error) => {
-          console.warn(`Weapon wear map unavailable: ${key}`, error);
-          wearMaps.delete(key);
-          return null;
-        }),
-    );
-  return wearMaps.get(key);
-}
-
-// Resolved resources, for synchronous instancing (teammates, displays).
-const resolved = { templates: new Map(), maps: new Map(), wear: new Map() };
-
 export async function createWeapon(id, { camo = 0, mobile = false } = {}) {
-  const [template, maps, wearMap] = await Promise.all([
+  const [template, maps, surface] = await Promise.all([
     loadWeaponTemplate(id),
     prepareArmoryMaps(mobile),
-    loadWearMap(id, mobile),
+    loadSurface(id, mobile),
   ]);
   templates.get(id).settled = true;
   resolved.templates.set(id, template);
   resolved.maps.set(mobile, maps);
-  resolved.wear.set(`${id}-${mobile}`, wearMap);
-  return instantiate(id, template, maps, wearMap, camo, mobile);
+  resolved.surfaces.set(`${id}-${mobile}`, surface);
+  return instantiate(id, template, maps, { surface, camo, mobile });
 }
 
+// What lies in the level is lit by the lamp of the body camera itself.
+const WORLD_SHADE = 0.4;
 /**
- * A weapon whose resources are already loaded (the view model streams every
- * weapon in at the start of a run), or null: callers keep a stand-in.
+ * A weapon to put in the level, whose resources are already loaded (the view
+ * model streams every weapon in at the start of a run), or null.
  */
-export function createWeaponSync(id, { camo = 0, mobile = false } = {}) {
+export function createWeaponSync(
+  id,
+  { camo = 0, mobile = false, shade = WORLD_SHADE } = {},
+) {
   const template = resolved.templates.get(id);
   const maps = resolved.maps.get(mobile) || resolved.maps.get(!mobile);
   if (!template || !maps) return null;
-  const wearMap =
-    resolved.wear.get(`${id}-${mobile}`) ||
-    resolved.wear.get(`${id}-${!mobile}`) ||
+  const surface =
+    resolved.surfaces.get(`${id}-${mobile}`) ||
+    resolved.surfaces.get(`${id}-${!mobile}`) ||
     null;
-  return instantiate(id, template, maps, wearMap, camo, mobile);
+  return instantiate(id, template, maps, { surface, camo, mobile, shade });
 }
 
-function instantiate(id, template, maps, wearMap, camo, mobile) {
+function instantiate(id, template, maps, { surface, camo, mobile, shade }) {
   const root = template.clone(true);
   root.name = `armory-${id}`;
   const parts = {},
@@ -140,7 +160,7 @@ function instantiate(id, template, maps, wearMap, camo, mobile) {
       } else if (name.startsWith("glass")) {
         o.material = sightGlass();
         o.renderOrder = 1;
-      } else o.material = armoryMaterial(name, maps, { camo, wearMap });
+      } else o.material = armoryMaterial(name, maps, { camo, surface, shade });
       o.castShadow = false;
       o.receiveShadow = false;
       meshes.push(o);

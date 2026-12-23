@@ -20,6 +20,7 @@ import {
   crippleAfterHit,
   maimAfterHit,
 } from "../src/game/crawlers.js";
+import { headlessGeometry } from "../src/creature-headless.js";
 import { ARM_LEFT, ARM_RIGHT, LIMBS } from "../src/horde/dismember.js";
 import { validSnapshot } from "../server/protocol.js";
 
@@ -401,6 +402,27 @@ test("torn limbs travel as an optional validated mask", () => {
   assert.equal(validSnapshot({ ...base, lp: [[0, 2]] }), false);
 });
 
+test("the infected share one disease, stable per network id", async () => {
+  const { infect } = await import("../src/horde/infected.js");
+  const { hordeUniforms } = await import("../src/horde/material.js");
+  const { hordeRandom } = await import("../src/content/horde.js");
+  const landmarks = { eyeL: [0.03, 1.7, 0.1], eyeR: [-0.03, 1.7, 0.1] };
+  const look = (type, seed) => {
+    const u = hordeUniforms();
+    infect(u, landmarks, type, (salt) => hordeRandom(seed, salt));
+    return u;
+  };
+  const host = look("runner", 41),
+    guest = look("runner", 41),
+    other = look("walker", 42);
+  assert.deepEqual(host.hordeTint.value, guest.hordeTint.value);
+  assert.equal(host.hordeBlood.value, guest.hordeBlood.value);
+  assert.notEqual(host.hordeBlood.value, other.hordeBlood.value);
+  // Eyes reflect a light. They must stay black in the dark, in every mode.
+  for (const u of [host, other]) assert.ok(u.hordeEye.value.r < 0.01);
+  assert.ok(host.wardEyes.value.x > host.wardEyes.value.z);
+});
+
 test("fast eyes drag a streak on desktop, none on phones", async () => {
   const { HordeEyes } = await import("../src/horde/eyes.js");
   // The glow sprite is painted on a canvas once: a minimal stand-in.
@@ -446,5 +468,74 @@ test("fast eyes drag a streak on desktop, none on phones", async () => {
       mobile ? "no streak" : "streaks",
     );
     eyes.dispose();
+  }
+});
+
+test("a body that loses its head keeps the storage it was first drawn with", () => {
+  // WebGPU reads a mesh in the vertex format of its first frame, whatever
+  // geometry it is given later: another storage would tear the body apart.
+  const source = new T.BufferGeometry();
+  const ring = (y) => [0.1, y, 0, -0.05, y, 0.09, -0.05, y, -0.09];
+  source.setAttribute(
+    "position",
+    new T.BufferAttribute(
+      new Float32Array([...ring(1.4), ...ring(1.58), ...ring(1.8)]),
+      3,
+    ),
+  );
+  source.setAttribute(
+    "normal",
+    new T.BufferAttribute(new Float32Array(27).fill(1), 3),
+  );
+  source.setAttribute(
+    "uv",
+    new T.BufferAttribute(new Uint16Array(18).fill(40000), 2, true),
+  );
+  source.setAttribute(
+    "skinIndex",
+    new T.BufferAttribute(
+      new Uint8Array(
+        [0, 1, 2].flatMap((bone) => Array(3).fill([bone, 0, 0, 0]).flat()),
+      ),
+      4,
+    ),
+  );
+  source.setAttribute(
+    "skinWeight",
+    new T.BufferAttribute(
+      new Uint16Array(Array(9).fill([65535, 0, 0, 0]).flat()),
+      4,
+      true,
+    ),
+  );
+  const index = [];
+  for (let level = 0; level < 2; level++)
+    for (let k = 0; k < 3; k++) {
+      const a = level * 3 + k,
+        b = level * 3 + ((k + 1) % 3);
+      index.push(a, b, a + 3, b, b + 3, a + 3);
+    }
+  source.setIndex(index);
+  const skeleton = {
+    bones: ["chest", "neck", "head"].map((name) => ({ name })),
+  };
+  const cut = headlessGeometry(source, skeleton, 1.7, { removed: ["head"] });
+  for (const [name, attribute] of Object.entries(source.attributes)) {
+    const kept = cut.attributes[name];
+    assert.equal(kept.array.constructor, attribute.array.constructor, name);
+    assert.equal(kept.normalized, attribute.normalized, name);
+    assert.equal(kept.itemSize, attribute.itemSize, name);
+  }
+  cut.computeBoundingBox();
+  assert.ok(Math.abs(cut.boundingBox.max.y - 1.7) < 1e-5);
+  const { skinIndex, skinWeight, uv } = cut.attributes;
+  assert.ok(Math.abs(uv.getX(0) - 40000 / 65535) < 1e-4);
+  for (let i = 0; i < skinWeight.count; i++) {
+    let sum = 0;
+    for (let k = 0; k < 4; k++) {
+      sum += skinWeight.getComponent(i, k);
+      assert.ok(skinIndex.getComponent(i, k) < 2, "nothing follows the head");
+    }
+    assert.ok(Math.abs(sum - 1) < 1e-3);
   }
 });

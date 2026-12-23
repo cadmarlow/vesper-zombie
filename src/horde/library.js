@@ -5,8 +5,8 @@ import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { ENEMIES } from "../content/enemies.js";
 import {
   HORDE_ANIMATIONS,
+  HORDE_BODIES,
   HORDE_CAST,
-  HORDE_EYES,
   hordePackUrl,
   hordeRandom,
 } from "../content/horde.js";
@@ -17,80 +17,100 @@ import {
 } from "./material.js";
 import { headlessGeometry } from "../creature-headless.js";
 import { HORDE_BONES } from "./bones.js";
+import { solePoints } from "./feet.js";
+import { infect } from "./infected.js";
 import { LIMBS, cutGeometry, limbPieces, limbRims } from "./dismember.js";
+import { mirrorOf } from "./pose.js";
+import { sectionAt, stumpMesh, stumpTextures } from "./stump.js";
+import { loadModel } from "../model-file.js";
 
 // Loads the shared clip library and the character packs, builds one template
 // per character and detail level, and clones light instances from them.
-// Geometry, textures and clips are shared; bones, poses, mixers and material
-// uniforms belong to each zombie.
+// Geometry, textures and clips are shared; bones, poses and material uniforms
+// belong to each zombie.
 
 const DETAILS = ["full", "lite", "far"];
 // Pelvis height of the body the clips were retargeted to (civilian-08).
-const REFERENCE_HIP = 0.8952;
+export const REFERENCE_HIP = 0.8952;
 const state = {
   clips: null,
   clipInfo: new Map(),
   packs: new Map(), // key -> pack
   pending: new Map(),
   profile: null,
-  loaded: false,
 };
 const loader = new GLTFLoader();
 
 export { HORDE_BONES };
 
-async function fetchGLTF(url, timeout) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
-    const bytes = await response.arrayBuffer();
-    return await loader.parseAsync(
-      bytes,
-      url.slice(0, url.lastIndexOf("/") + 1),
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function loadClips(mobile) {
   if (state.clips) return;
-  const gltf = await fetchGLTF(HORDE_ANIMATIONS, mobile ? 45000 : 30000);
+  const gltf = await loadModel(
+    loader,
+    HORDE_ANIMATIONS,
+    mobile ? 45000 : 30000,
+  );
   state.clips = new Map();
   const extras = gltf.parser.json.animations || [];
+  const flip = mirrorOf(gltf.scene);
   gltf.animations.forEach((clip, i) => {
     const info = extras[i]?.extras || {};
     state.clips.set(clip.name, clip);
-    state.clipInfo.set(clip.name, {
+    const entry = {
       loop: !!info.loop,
       speed: info.speed || 0,
       contact: info.contact ?? 0.4,
       death: !!info.death,
       emergeFrom: info.emergeFrom,
+      jaw: info.jaw || 0,
+      // Falls: when the trunk lands, the walk (m/s) they start from, and how
+      // far ahead (m) the head ever gets.
+      thud: info.thud,
+      pace: info.pace || 0,
+      ahead: info.ahead || 0,
       steps: info.steps || [],
+      // When each foot is down, in turns of the loop, and for how long.
+      feet: info.feet,
+      stance: meanSpan(info.feet),
       duration: clip.duration,
+    };
+    state.clipInfo.set(clip.name, entry);
+    // Every clip has a mirror image, for the body hurt on the other side.
+    const name = `${clip.name}_m`;
+    state.clips.set(name, { name, duration: clip.duration, twin: clip, flip });
+    state.clipInfo.set(name, {
+      ...entry,
+      feet: info.feet && [info.feet[1], info.feet[0]],
     });
   });
-  // Additive variants of the flinches, layered over any other motion.
-  for (const name of ["hit_chest", "hit_head"]) {
-    const clip = state.clips.get(name);
-    if (!clip) continue;
-    const additive = clip.clone();
-    additive.name = `${name}+`;
-    T.AnimationUtils.makeClipAdditive(additive, 0, clip, 30);
-    state.clips.set(additive.name, additive);
-    state.clipInfo.set(additive.name, { ...state.clipInfo.get(name) });
-  }
 }
 
-/** Bone-local centre of the vertices a bone (set) mostly drives. */
-function volumeCentre(mesh, boneNames) {
+/** Mean length of the contacts of a gait. */
+function meanSpan(feet = []) {
+  const spans = feet.flat();
+  return (
+    spans.reduce((sum, [from, to]) => sum + to - from, 0) /
+    Math.max(1, spans.length)
+  );
+}
+
+/**
+ * Bone-local centre of the vertices a bone (set) mostly drives. Packs with
+ * open wounds record it for the `intact` body: the wounds are finer than the
+ * skin around them and would pull the average out of the limb.
+ */
+function volumeCentre(mesh, boneNames, intact) {
   const skeleton = mesh.skeleton;
   const indices = boneNames
     .map((n) => skeleton.bones.findIndex((b) => b.name === n))
     .filter((i) => i >= 0);
+  if (intact)
+    return {
+      bone: skeleton.bones[indices[0]].name,
+      local: new T.Vector3()
+        .fromArray(intact)
+        .applyMatrix4(skeleton.boneInverses[indices[0]]),
+    };
   const g = mesh.geometry;
   const pos = g.attributes.position,
     si = g.attributes.skinIndex,
@@ -118,47 +138,6 @@ function volumeCentre(mesh, boneNames) {
   const local = sum.clone().applyMatrix4(boneInverse);
   const size = max.clone().sub(min);
   return { bone: skeleton.bones[indices[0]].name, local, size, bind: sum };
-}
-
-/**
- * Heel and toe-tip points of each sole, in foot / toe bone space: the lowest
- * bind vertices mostly driven by that foot, furthest back and forward.
- */
-function solePoints(mesh) {
-  const skeleton = mesh.skeleton;
-  const g = mesh.geometry;
-  const pos = g.attributes.position,
-    si = g.attributes.skinIndex,
-    sw = g.attributes.skinWeight;
-  const index = (name) => skeleton.bones.findIndex((b) => b.name === name);
-  const p = new T.Vector3();
-  return ["L", "R"].map((side) => {
-    const foot = index(HORDE_BONES[`foot${side}`]),
-      toe = index(HORDE_BONES[`toe${side}`]);
-    let heel = null,
-      tip = null;
-    for (let i = 0; i < pos.count; i++) {
-      if (pos.getY(i) > 0.035) continue;
-      let w = 0;
-      for (let k = 0; k < 4; k++) {
-        const j = si.getComponent(i, k);
-        if (j === foot || j === toe) w += sw.getComponent(i, k);
-      }
-      if (w < 0.5) continue;
-      p.fromBufferAttribute(pos, i);
-      if (!heel || p.z < heel.z) heel = p.clone();
-      if (!tip || p.z > tip.z) tip = p.clone();
-    }
-    if (!heel || foot < 0 || toe < 0) return null;
-    // Height of the ball (toe joint) above the floor in the bind pose.
-    const ball = new T.Matrix4().copy(skeleton.boneInverses[toe]).invert()
-      .elements[13];
-    return {
-      heel: heel.applyMatrix4(skeleton.boneInverses[foot]),
-      tip: tip.applyMatrix4(skeleton.boneInverses[toe]),
-      ball,
-    };
-  });
 }
 
 /** Centre, normal and radius of the neck cut, in neck-bone space. */
@@ -198,7 +177,9 @@ function neckRim(mesh, cut) {
   return {
     local: centre.applyMatrix4(inverse),
     normal: new T.Vector3(0, 1, 0).transformDirection(inverse),
+    front: new T.Vector3(0, 0, 1).transformDirection(inverse),
     radius,
+    points: sectionAt(mesh.geometry, cut).map((q) => q.applyMatrix4(inverse)),
   };
 }
 
@@ -222,7 +203,7 @@ function preparePack(gltf, id, mobile) {
     // entire interleaved byte stream when uploading four joint indices.
     deinterleaveGeometry(o.geometry);
     // Animated bounds include lunges and deaths without per-frame work.
-    o.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0.9, 0), 1.6);
+    o.boundingSphere = new T.Sphere(new T.Vector3(0, 0.9, 0), 1.6);
     o.frustumCulled = true;
     if (o.material.name === "zombie") {
       if (!bodyMaterial)
@@ -249,9 +230,22 @@ function preparePack(gltf, id, mobile) {
   reference.traverse((o) => {
     if (o.isSkinnedMesh && o.name === "horde-body") body = o;
   });
-  const head = volumeCentre(body, [HORDE_BONES.head, HORDE_BONES.jaw]);
-  const chest = volumeCentre(body, [HORDE_BONES.chest, HORDE_BONES.spine1]);
-  const pelvis = volumeCentre(body, [HORDE_BONES.pelvis, HORDE_BONES.spine]);
+  const intact = meta.volumes || {};
+  const head = volumeCentre(
+    body,
+    [HORDE_BONES.head, HORDE_BONES.jaw],
+    intact.head,
+  );
+  const chest = volumeCentre(
+    body,
+    [HORDE_BONES.chest, HORDE_BONES.spine1],
+    intact.chest,
+  );
+  const pelvis = volumeCentre(
+    body,
+    [HORDE_BONES.pelvis, HORDE_BONES.spine],
+    intact.pelvis,
+  );
   const soles = solePoints(body);
   const neckBone = body.skeleton.bones.find((b) => b.name === HORDE_BONES.neck);
   const headBone = body.skeleton.bones.find((b) => b.name === HORDE_BONES.head);
@@ -282,7 +276,8 @@ function preparePack(gltf, id, mobile) {
       ["thigh", 0.13, false],
       ["calf", 0.1, true],
     ]) {
-      const part = volumeCentre(body, [HORDE_BONES[`${key}${side}`]]);
+      const name = `${key}${side}`;
+      const part = volumeCentre(body, [HORDE_BONES[name]], intact[name]);
       if (part)
         hitParts.push({
           bone: part.bone,
@@ -299,7 +294,8 @@ function preparePack(gltf, id, mobile) {
       ["arm", 0.075, false],
       ["forearm", 0.065, true],
     ]) {
-      const part = volumeCentre(body, [HORDE_BONES[`${key}${side}`]]);
+      const name = `${key}${side}`;
+      const part = volumeCentre(body, [HORDE_BONES[name]], intact[name]);
       if (part)
         hitParts.push({
           bone: part.bone,
@@ -357,12 +353,32 @@ function preparePack(gltf, id, mobile) {
   };
 }
 
+/** One body, once: a pack already loaded or on its way is not asked again. */
+function loadPack(id, profile) {
+  const key = `${profile}:${id}`,
+    mobile = profile === "mobile";
+  if (state.packs.has(key)) return state.packs.get(key);
+  if (!state.pending.has(key))
+    state.pending.set(
+      key,
+      loadModel(loader, hordePackUrl(id, mobile), mobile ? 60000 : 40000)
+        .then((gltf) => {
+          const pack = preparePack(gltf, id, mobile);
+          state.packs.set(key, pack);
+          return pack;
+        })
+        .catch((error) => console.warn(`Horde body ${id} unavailable`, error))
+        .finally(() => state.pending.delete(key)),
+    );
+  return state.pending.get(key);
+}
+
 /**
- * Load the clip library and every character pack behind the loading screen.
- * A pack that fails keeps the other bodies of its type; a type without any
- * body keeps the procedural fallback. Nothing here blocks a run on error.
+ * Load the clip library and the `ids` a run opens with, behind the loading
+ * screen. A pack that fails keeps the other bodies of its type; without any
+ * body the procedural fallback stays. Nothing here blocks a run on error.
  */
-export async function prepareHorde(mobile = false) {
+export async function prepareHorde(mobile = false, ids = HORDE_BODIES) {
   const profile = mobile ? "mobile" : "desktop";
   try {
     await loadClips(mobile);
@@ -373,79 +389,49 @@ export async function prepareHorde(mobile = false) {
     );
     return false;
   }
-  const ids = [...new Set(Object.values(HORDE_CAST).flat())];
-  await Promise.all(
-    ids.map(async (id) => {
-      const key = `${profile}:${id}`;
-      if (state.packs.has(key)) return;
-      if (!state.pending.has(key))
-        state.pending.set(
-          key,
-          fetchGLTF(hordePackUrl(id, mobile), mobile ? 60000 : 40000)
-            .then((gltf) => state.packs.set(key, preparePack(gltf, id, mobile)))
-            .catch((error) =>
-              console.warn(`Horde body ${id} unavailable`, error),
-            )
-            .finally(() => state.pending.delete(key)),
-        );
-      await state.pending.get(key);
-    }),
-  );
+  await Promise.all(ids.map((id) => loadPack(id, profile)));
   state.profile = profile;
-  state.loaded = true;
-  return true;
+  return state.packs.size > 0;
 }
 
+/**
+ * The rest of the cast, one body after the other while the run plays.
+ * `admit` gets each of its textures: upload them in frames that can bear it.
+ */
+export async function streamHorde(admit) {
+  const { profile } = state;
+  for (const id of HORDE_BODIES) {
+    if (state.packs.has(`${profile}:${id}`)) continue;
+    const pack = await loadPack(id, profile);
+    for (const texture of packTextures(pack)) await admit(texture);
+  }
+}
+
+const available = (ids = []) =>
+  ids.map((id) => state.packs.get(`${state.profile}:${id}`)).filter(Boolean);
+/** The bodies a type may wear; while its own are on their way, anyone's. */
 function castFor(type) {
-  const ids = HORDE_CAST[type] || HORDE_CAST[ENEMIES[type]?.look] || [];
-  return ids
-    .map((id) => state.packs.get(`${state.profile}:${id}`))
-    .filter(Boolean);
+  const own = available(HORDE_CAST[type] || HORDE_CAST[ENEMIES[type]?.look]);
+  return own.length ? own : available(HORDE_BODIES);
 }
 
-export const hordeReady = (type) => !!state.clips && castFor(type).length > 0;
-
+const packTextures = (pack) => [
+  ...new Set(
+    [pack?.bodyMaterial, pack?.hairMaterial].flatMap((material) =>
+      Object.values(material || {}).filter((value) => value?.isTexture),
+    ),
+  ),
+];
 /** Every texture of the loaded bodies (uploaded behind the loading screen). */
 export function hordeTextures() {
-  const textures = new Set();
-  for (const [key, pack] of state.packs) {
-    if (!key.startsWith(`${state.profile}:`)) continue;
-    for (const material of [pack.bodyMaterial, pack.hairMaterial])
-      for (const value of Object.values(material || {}))
-        if (value?.isTexture) textures.add(value);
-  }
+  const textures = new Set(stumpTextures());
+  for (const [key, pack] of state.packs)
+    if (key.startsWith(`${state.profile}:`))
+      for (const texture of packTextures(pack)) textures.add(texture);
   return [...textures];
 }
 export const hordeClip = (name) => state.clips?.get(name);
 
-/**
- * The clip adapted to one body: rotations are shared, the pelvis translation
- * is scaled by the body's leg length so feet meet the floor on every avatar.
- */
-export function hordeClipFor(pack, name) {
-  const base = state.clips?.get(name);
-  if (!base || !pack) return base;
-  const ratio = pack.hipHeight / REFERENCE_HIP;
-  if (Math.abs(ratio - 1) < 0.004) return base;
-  const cache = (pack.clips ||= new Map());
-  if (!cache.has(name)) {
-    const tracks = base.tracks.map((track) => {
-      if (!track.name.startsWith(`${HORDE_BONES.pelvis}.position`))
-        return track;
-      const values = track.values.slice();
-      for (let i = 0; i < values.length; i++) values[i] *= ratio;
-      return new T.VectorKeyframeTrack(track.name, track.times, values);
-    });
-    const clip = new T.AnimationClip(
-      base.name,
-      base.duration,
-      tracks,
-      base.blendMode,
-    );
-    cache.set(name, clip);
-  }
-  return cache.get(name);
-}
 export const hordeClipInfo = (name) => state.clipInfo.get(name);
 export const hordeClips = () => state.clips;
 
@@ -504,17 +490,7 @@ export function hordeModel(type, detail = "full", seed = 0, roles) {
   model.scale.setScalar(scale);
   const uniforms = body[0]?.material.userData.hordeUniforms;
   if (uniforms) {
-    // Skin/cloth variation, fresh blood and the type's eye glow.
-    const warm = hordeRandom(seed, 14) - 0.5;
-    uniforms.hordeTint.value.setRGB(
-      0.92 + warm * 0.12,
-      0.93,
-      0.92 - warm * 0.1,
-    );
-    uniforms.hordeBlood.value = 0.15 + hordeRandom(seed, 15) * 0.45;
-    const eye = HORDE_EYES[type] || HORDE_EYES.walker;
-    const glow = definition.boss ? 5 : 3.2;
-    uniforms.hordeEye.value.setRGB(eye[0] * glow, eye[1] * glow, eye[2] * glow);
+    infect(uniforms, pack.landmarks, type, (salt) => hordeRandom(seed, salt));
     oldWounds(body[0], seed);
   }
   const bone = (key) => model.getObjectByName(HORDE_BONES[key]);
@@ -614,42 +590,17 @@ function headlessFor(pack, geometry, skeleton) {
   return result;
 }
 
-let stumpGeometry, stumpMaterial, boneGeometry, boneMaterial;
-function woundMaterials() {
-  stumpGeometry ||= new T.SphereGeometry(1, 12, 8);
-  stumpMaterial ||= new T.MeshStandardMaterial({
-    color: 0x330605,
-    roughness: 0.5,
-    metalness: 0,
-  });
-  boneGeometry ||= new T.CylinderGeometry(0.014, 0.02, 0.09, 6);
-  boneMaterial ||= new T.MeshStandardMaterial({
-    color: 0xcbbfa6,
-    roughness: 0.55,
-    metalness: 0,
-  });
-}
 const stumpAxis = new T.Vector3(),
   stumpUp = new T.Vector3(0, 1, 0),
+  stumpRight = new T.Vector3(1, 0, 0),
+  stumpTurn = new T.Quaternion(),
   rimWorld = new T.Vector3(),
   childWorld = new T.Vector3();
 
 /** Raw flesh closing a torn end, with the bone poking out of it. */
-export function hordeWound(radius, small = false) {
-  woundMaterials();
-  const cap = new T.Mesh(stumpGeometry, stumpMaterial);
+export function hordeWound(radius) {
+  const cap = stumpMesh("limb", { radius });
   cap.name = "limb-stump";
-  cap.scale.set(radius, radius * 0.7, radius);
-  cap.castShadow = true;
-  const stub = new T.Mesh(boneGeometry, boneMaterial);
-  stub.name = "limb-stump-bone";
-  stub.position.set(0, (radius * 0.75) / (radius * 0.7), 0);
-  stub.scale.set(
-    (small ? 0.75 : 1) / radius,
-    (small ? 0.75 : 1) / (radius * 0.7),
-    (small ? 0.75 : 1) / radius,
-  );
-  cap.add(stub);
   return cap;
 }
 
@@ -665,19 +616,16 @@ export function destroyHordeHead(model) {
   const rim = data.horde.pack.neckStump;
   const neck = data.horde.bones.neck;
   if (rim && neck) {
-    woundMaterials();
-    const radius = Math.min(0.08, Math.max(0.035, rim.radius));
-    const cap = new T.Mesh(stumpGeometry, stumpMaterial);
+    const turn = new T.Quaternion().setFromRotationMatrix(
+      new T.Matrix4().makeBasis(
+        new T.Vector3().crossVectors(rim.normal, rim.front),
+        rim.normal,
+        rim.front,
+      ),
+    );
+    const cap = stumpMesh("neck", rim, turn);
     cap.name = "neck-wound";
-    cap.quaternion.setFromUnitVectors(stumpUp, rim.normal);
-    cap.position.copy(rim.local).addScaledVector(rim.normal, -radius * 0.4);
-    cap.scale.set(radius, radius * 0.35, radius);
-    const spine = new T.Mesh(boneGeometry, boneMaterial);
-    spine.name = "neck-wound-bone";
-    spine.quaternion.copy(cap.quaternion);
-    spine.position.copy(rim.local).addScaledVector(rim.normal, 0.012);
-    spine.scale.setScalar(0.8);
-    neck.add(cap, spine);
+    neck.add(cap);
   }
   return true;
 }
@@ -740,14 +688,17 @@ export function hordeSever(model, key, onPieces = null) {
   if (key === "jaw") {
     // Flesh lining the skull, seen through the torn mouth.
     const head = horde.bones.head;
-    const volume = horde.pack?.hitParts.find((p) => p.head);
-    if (head && volume) {
-      woundMaterials();
-      const inner = new T.Mesh(stumpGeometry, stumpMaterial);
-      inner.name = "jaw-wound";
-      inner.position.copy(volume.offset);
-      inner.scale.setScalar(0.068);
-      head.add(inner);
+    if (head && rims[0]) {
+      // The hole faces forward and a little down on the body at rest.
+      const { bones, boneInverses } = horde.skeleton;
+      const turn = new T.Quaternion()
+        .setFromRotationMatrix(boneInverses[bones.indexOf(head)])
+        .multiply(
+          new T.Quaternion().setFromAxisAngle(stumpRight, Math.PI / 2 + 0.2),
+        );
+      const maw = stumpMesh("maw", rims[0], turn);
+      maw.name = "jaw-wound";
+      head.add(maw);
     }
     return true;
   }
@@ -757,18 +708,16 @@ export function hordeSever(model, key, onPieces = null) {
     if (!parent || !child) return;
     // In the parent's space the lost joint sits at the child's position.
     stumpAxis.copy(child.position).normalize();
-    const small = key !== "legs";
     const rim = rims[i] || {
       local: child.position.clone().multiplyScalar(0.93),
-      radius: small ? 0.045 : 0.06,
+      radius: key === "legs" ? 0.06 : 0.045,
     };
-    const radius = Math.min(
-      small ? 0.065 : 0.09,
-      Math.max(0.03, rim.radius * 1.08),
+    const cap = stumpMesh(
+      "limb",
+      rim,
+      stumpTurn.setFromUnitVectors(stumpUp, stumpAxis),
     );
-    const cap = hordeWound(radius, small);
-    cap.position.copy(rim.local).addScaledVector(stumpAxis, -radius * 0.2);
-    cap.quaternion.setFromUnitVectors(stumpUp, stumpAxis);
+    cap.name = "limb-stump";
     parent.add(cap);
   });
   return true;
@@ -780,8 +729,6 @@ export const hordeLoseLegs = (model, onPieces) =>
 
 export function releaseHorde(model) {
   const data = model.userData.horde;
-  data?.mixer?.stopAllAction();
-  data?.mixer?.uncacheRoot(model);
   for (const mesh of data?.body || []) mesh.material.dispose();
   data?.skeleton?.dispose();
 }

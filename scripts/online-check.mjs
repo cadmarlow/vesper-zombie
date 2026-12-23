@@ -215,6 +215,13 @@ try {
     for (const [profile, options] of profiles) {
       const context = await browser.newContext(options);
       await observeAudio(context);
+      // The reticle is an option now, and the only visible trace of the aim.
+      await context.addInitScript(() =>
+        localStorage.setItem(
+          "vesper-settings",
+          JSON.stringify({ reticle: true }),
+        ),
+      );
       page = await context.newPage();
       observe(page, `${engine}-${profile}`);
       const touch = !!options.hasTouch;
@@ -307,11 +314,11 @@ try {
         if (touch) await press("#hud-pause", true);
         else await page.keyboard.press("Escape");
         await page.locator("#pause:not(.hidden)").waitFor();
-        const time = await page.locator("#session-timer").innerText();
+        const time = await page.locator("#record-time").innerText();
         await page.waitForTimeout(1200);
         check(
           `${label}: pause freezes timer`,
-          (await page.locator("#session-timer").innerText()) === time,
+          (await page.locator("#record-time").innerText()) === time,
         );
         await press("#pause-settings", touch);
         for (const quality of ["low", "medium", "high"])

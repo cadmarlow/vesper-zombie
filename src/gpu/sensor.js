@@ -1,304 +1,515 @@
 import * as T from "three/webgpu";
 import {
-  texture,
   sampler,
-  wgsl,
-  wgslFn,
-  uniform,
   screenUV,
+  texture,
+  texture3D,
+  uniform,
   vec2,
 } from "three/tsl";
-import { patina } from "./surfaces.js";
+import { forget, last } from "./afloat.js";
+import { haze, occlusion, settle, survey } from "./air.js";
+import { bright, develop, diffuse, film, meter } from "./film.js";
+import { rng } from "../logic.js";
 
-// Glare from exposed lamps and muzzle flashes. The entire chain stays linear,
-// including the wide, low-energy scatter that lifts the blacks near a source.
-const bright = wgslFn(`
-fn isolate(uv:vec2f,sceneTex:texture_2d<f32>,s:sampler)->vec4f{
- let d=1./vec2f(textureDimensions(sceneTex));
- var light=vec3f(0.);
- for(var i=0;i<4;i++){
-   let p=uv+d*vec2f(select(-1.,1.,i%2==1),select(-1.,1.,i>=2));
-   let c=textureSampleLevel(sceneTex,s,p,0.).rgb;
-   let peak=max(c.r,max(c.g,c.b));
-   light+=min(c,vec3f(12.))*smoothstep(.48,1.35,peak);
- }
- return vec4f(light*.25,1.);
-}`);
-const diffuse = wgslFn(`
-fn scatter(uv:vec2f,src:texture_2d<f32>,s:sampler,axis:vec2f)->vec4f{
- let delta=axis/vec2f(textureDimensions(src));
- var c=textureSampleLevel(src,s,uv,0.).rgb*.174;
- for(var i=1;i<=6;i++){
-   let d=delta*f32(i);
-   let weight=.174*exp(-.094*f32(i*i));
-   c+=weight*(textureSampleLevel(src,s,uv+d,0.).rgb+textureSampleLevel(src,s,uv-d,0.).rgb);
- }
- return vec4f(c,1.);
-}`);
+const STILL_AIR = {
+  color: new T.Color(0.004, 0.005, 0.006),
+  density: 0.012,
+  ground: 0,
+  height: 1,
+  grain: 0.6,
+  reach: 30,
+  beam: 0.055,
+  moon: null,
+};
+export const LAMP_SLOTS = 10;
 
-const field = wgsl(
-  `
-// A curved drop refracts light from the scene behind it. The center stays
-// clear for the sights. Different droplet sizes slide down at different rates.
-fn sprayLens(p:vec2f,scale:f32,age:f32,seed:f32)->vec3f{
- let cell=p*scale+seed;
- let id=floor(cell);
- let random=mottling(id);
- if(random<.77){return vec3f(0.);}
- let r=.039+.119*pow(mottling(id+8.13),2.);
- let center=.24+.39*vec2f(mottling(id+1.),mottling(id-3.));
- let fall=min(.22,age*age*r*.35);
- var xy=fract(cell)-center-vec2f(.0,fall);
- xy.x+=sin(id.y+xy.y*28.)*.008;
- xy.y*=1.-fall*1.25;
- let n=xy/r;
- let alpha=1.-smoothstep(.72,1.26,length(n));
- return vec3f(n*alpha,alpha);
-}
-fn distanceZ(t:texture_depth_2d,uv:vec2f,eye:vec4f)->f32{
- let d=textureLoad(t,vec2i(uv*vec2f(textureDimensions(t))),0);
- return eye.x*eye.y/(eye.y-d*(eye.y-eye.x));
-}
-// Compare opposite depth samples to reject a tilted plane. Reduce the radius
-// with distance and discard background surfaces across large depth jumps.
-fn contact(t:texture_depth_2d,coord:vec2f,z:f32,eye:vec4f,focal:vec2f)->f32{
- var occlusion=0.;
- let radius=.14/(focal*max(z,.95));
- for(var i=0;i<5;i++){
-  let angle=f32(i)*2.39996;
-  let d=vec2f(cos(angle),sin(angle))*radius*(.21+.19*f32(i));
-  let a=z-distanceZ(t,coord+d,eye);
-  let b=z-distanceZ(t,coord-d,eye);
-  let bias=.006+z*.001;
-  let bend=smoothstep(bias,.085,a+b);
-  occlusion+=bend*(1.-smoothstep(.055,.39,max(abs(a),abs(b))));
- }
- return 1.-occlusion*.126;
-}
-// March a reflected ray in camera space. Only the wet patches on the actual
-// floor can reflect. Fade at the boundaries and retain PBR lighting on misses.
-fn puddle(t:texture_depth_2d,src:texture_2d<f32>,s:sampler,eye:vec4f,
- focal:vec2f,v:vec3f,up:vec3f,point:vec3f)->vec3f{
- let water=moisture(point.xz);
- if(water<.04){return vec3f(0.);}
- let ripple=vec2f(stains(point.xz*32.),stains(point.zx*19.))-.5;
- let dir=reflect(normalize(v),normalize(up+vec3f(ripple*.037,0.)));
- let fresnel=pow(1.-clamp(dot(up,dir),0.,1.),3.);
- var last=0.;
- for(var i=1;i<=20;i++){
-  let stride=.027*f32(i*i)+.045*f32(i);
-  let p=v+dir*stride;
-  if(p.z>-.08){break;}
-  let tap=.5+vec2f(.5,-.5)*p.xy/(-p.z*focal);
-  let border=.5-max(abs(tap.x-.5),abs(tap.y-.5));
-  if(border<=0.){break;}
-  let gap=-p.z-distanceZ(t,tap,eye);
-  if(gap>0. && last<0. && gap<.19+.047*f32(i)){
-   let stepBack=(.054*f32(i)+.018)*gap/(gap-last);
-   let hit=p-dir*stepBack;
-   let uv=.5+vec2f(.5,-.5)*hit.xy/(-hit.z*focal);
-   let light=textureSampleLevel(src,s,uv,0.).rgb;
-   return min(light,vec3f(1.7))*smoothstep(0.,.09,border)*water*(.048+.34*fresnel)*(1.-stride*.077);
-  }
-  last=gap;
- }
- return vec3f(0.);
-}
-`,
-  [patina],
-);
-const film = wgslFn(
-  `
-fn expose(uv:vec2f,sceneTex:texture_2d<f32>,hands:texture_2d<f32>,depthTex:texture_depth_2d,
- glow:texture_2d<f32>,veil:texture_2d<f32>,s:sampler,lens:vec4f,eye:vec4f,
- axes:mat4x4f,focal:vec2f,torch:vec4f,stain:vec3f)->vec4f{
- let p=uv-0.5;
- let r2=dot(p*vec2f(1.48,1.12),p*vec2f(1.48,1.12));
- let coord=0.5+p*(.911+r2*(.139+.052*r2))+vec2f(.005*r2*eye.z*sin(uv.y*8.+lens.y*19.),0.);
- let size=vec2f(textureDimensions(sceneTex));
- let d=.78/size;
- let fringe=p*r2*(.004+eye.z*.023);
- var c=textureSampleLevel(sceneTex,s,coord,0.).rgb;
- let edges=textureSampleLevel(sceneTex,s,coord+d,0.).rgb+textureSampleLevel(sceneTex,s,coord-d,0.).rgb+
-  textureSampleLevel(sceneTex,s,coord+vec2f(d.x,-d.y),0.).rgb+textureSampleLevel(sceneTex,s,coord-vec2f(d.x,-d.y),0.).rgb;
- let delta=edges*.25-c;
- let aa=smoothstep(.018,.28,length(delta));
- c+=delta*mix(-.1,.42,aa);
- c.r=mix(c.r,textureSampleLevel(sceneTex,s,coord+fringe,0.).r,.68);
- c.b=mix(c.b,textureSampleLevel(sceneTex,s,coord-fringe,0.).b,.68);
- let z=distanceZ(depthTex,coord,eye);
- let ray=vec3f((coord-.5)*vec2f(2.,-2.)*focal,-1.);
- let dir=(axes*vec4f(ray,0.)).xyz;
- let hand=textureSampleLevel(hands,s,coord,0.);
- let cover=hand.a*lens.w;
- if(eye.w>.5 && z<19. && cover<.999){
-  c*=contact(depthTex,coord,z,eye,focal);
-  let point=axes[3].xyz+dir*z;
-  if(abs(point.y)<.022){
-   let up=vec3f(axes[0].y,axes[1].y,axes[2].y);
-   c+=puddle(depthTex,sceneTex,s,eye,focal,z*ray,up,point);
-  }
- }
- // The airborne haze follows the delayed flashlight cone, stopping at
- // geometry and attenuating towards the camera.
- let cone=smoothstep(.889,.999,dot(normalize(dir),torch.xyz));
- let air=(1.-exp(-.108*z))*cone*cone*torch.w;
- c+=vec3f(.013,.014,.0135)*air;
- c=mix(c,hand.rgb,cover);
- let spill=textureSampleLevel(glow,s,coord,0.).rgb*.23+textureSampleLevel(veil,s,coord,0.).rgb*.52;
- c=max(c+spill*(1.-cover*.82),vec3f(0.))*lens.x;
- c=mix(vec3f(dot(c,vec3f(.2126,.7152,.0722))),c,.74);
- c*=mix(vec3f(.76,.924,1.023),vec3f(1.05,1.,.91),smoothstep(.06,.73,c.g));
- c=clamp((c*(2.51*c+0.026))/(c*(2.43*c+0.59)+0.14),vec3f(0.),vec3f(1.));
- let edge=smoothstep(.095,.83,r2);
- let seed=uv*size+floor(lens.y*30.);
- let grain=fract(52.982*fract(dot(seed,vec2f(.06711056,.00583715))))-.5;
- c+=vec3f(.0009,.0014,.0019)+grain*(.004+.041*sqrt(c.g))*(1.-smoothstep(.1,.94,c.g)*.62);
- c*=1.-edge*(.87+.13*eye.z);
- c=mix(c,vec3f(.221,.007,.004),lens.z*edge*.68);
- if(stain.x>0. && r2>.083){
-   let pxy=p*vec2f(focal.x/focal.y,1.);
-   let droplet=sprayLens(pxy,8.,stain.y,stain.z)+sprayLens(pxy,27.,stain.y*.54,stain.z+4.1);
-   let k=clamp(droplet.z,0.,1.)*smoothstep(.083,.24,r2)*stain.x;
-   if(k>.001){
-     let refracted=textureSampleLevel(sceneTex,s,coord-droplet.xy*.046,0.).rgb;
-     let glint=pow(max(0.,dot(normalize(vec3f(droplet.xy,.66)),vec3f(-.37,-.49,.79))),16.);
-     let filmColor=vec3f(.047,.0013,.0009)+refracted*vec3f(.38,.035,.02)+vec3f(.069,.048,.042)*glint;
-     c=mix(c,filmColor,k);
-   }
- }
- let frame=abs(coord-.5);
- c*=1.-smoothstep(.48,.501,max(frame.x,frame.y)+.08*r2*r2);
- return vec4f(max(c,vec3f(0.)),1.);
-}`,
-  [field],
-);
-
-function quad(fragment) {
+function quad(fragment, name) {
   const material = new T.NodeMaterial();
+  material.name = name;
   material.depthTest = material.depthWrite = false;
+  material.blending = T.NoBlending;
   material.fragmentNode = fragment;
   return new T.QuadMesh(material);
 }
-function surface() {
+function plate(filter = T.LinearFilter) {
   return new T.RenderTarget(1, 1, {
     type: T.HalfFloatType,
     depthBuffer: false,
+    minFilter: filter,
+    magFilter: filter,
   });
 }
+// Tileable value noise, shared by every fog. Generated once: 32 KB.
+function noiseVolume() {
+  const n = 32,
+    data = new Uint8Array(n ** 3),
+    random = rng(7741),
+    seeds = [8, 16].map((cells) => ({
+      cells,
+      values: Float32Array.from({ length: cells ** 3 }, () => random()),
+    }));
+  const smooth = (t) => t * t * (3 - 2 * t);
+  for (let i = 0; i < data.length; i++) {
+    const at = [i % n, Math.floor(i / n) % n, Math.floor(i / n / n)];
+    let sum = 0;
+    for (const { cells, values } of seeds) {
+      const cell = at.map((v) => Math.floor((v * cells) / n)),
+        f = at.map((v, axis) => smooth((v * cells) / n - cell[axis]));
+      let value = 0;
+      for (let corner = 0; corner < 8; corner++) {
+        const o = [corner & 1, (corner >> 1) & 1, corner >> 2];
+        const [x, y, z] = o.map((v, axis) => (cell[axis] + v) % cells);
+        value +=
+          values[x + cells * (y + cells * z)] *
+          o.reduce((k, v, axis) => k * (v ? f[axis] : 1 - f[axis]), 1);
+      }
+      sum += value * (cells === 8 ? 0.66 : 0.34);
+    }
+    data[i] = sum * 255;
+  }
+  const volume = new T.Data3DTexture(data, n, n, n);
+  volume.format = T.RedFormat;
+  volume.wrapS = volume.wrapT = volume.wrapR = T.RepeatWrapping;
+  volume.minFilter = volume.magFilter = T.LinearFilter;
+  volume.unpackAlignment = 1;
+  volume.needsUpdate = true;
+  return volume;
+}
+function blankShadow() {
+  const depth = new T.DepthTexture(1, 1);
+  depth.compareFunction = T.LessEqualCompare;
+  return depth;
+}
+
+/**
+ * The image pipeline of the body camera. Order: scene, view model, survey,
+ * occlusion and air at half size, development, glare, light meter, film.
+ */
 export class Sensor {
   constructor(renderer, view) {
     this.renderer = renderer;
     this.view = view;
+    this.size = new T.Vector2(1, 1);
+    this.frame = 0;
+    this.cut = true;
+    this.noise = noiseVolume();
+    // Two rows for the bare lamps, three for the torches of the teammates.
+    this.lampData = new Float32Array(LAMP_SLOTS * 4 * 5);
+    this.lampTexture = new T.DataTexture(
+      this.lampData,
+      LAMP_SLOTS,
+      5,
+      T.RGBAFormat,
+      T.FloatType,
+    );
+    this.noShadow = blankShadow();
+    const u = (value) => uniform(value);
+    this.u = {
+      lens: u(new T.Vector4()),
+      eye: u(new T.Vector4()),
+      axes: u(new T.Matrix4()),
+      before: u(new T.Matrix4()),
+      focal: u(new T.Vector2()),
+      show: u(new T.Vector4()),
+      motion: u(new T.Vector4()),
+      scope: u(new T.Vector4()),
+      sight: u(new T.Vector4()),
+      grade: u(new T.Vector4()),
+      stain: u(new T.Vector4()),
+      rate: u(new T.Vector4()),
+      frame: u(0),
+      torchMatrix: u(new T.Matrix4()),
+      torchAt: u(new T.Vector4()),
+      torchDir: u(new T.Vector4()),
+      torchColor: u(new T.Vector4()),
+      moonMatrix: u(new T.Matrix4()),
+      moonColor: u(new T.Vector4()),
+      fogColor: u(new T.Vector4()),
+      fogShape: u(new T.Vector4()),
+      drift: u(new T.Vector4()),
+    };
+    this.projection = new T.Matrix4();
+    this.previous = new T.Matrix4();
+    this.lastAim = new T.Euler();
+    this.build(0);
+  }
+  /** Sample count is part of every pipeline: only a quality change rebuilds. */
+  build(samples) {
+    this.release();
+    this.samples = samples;
     this.scene = new T.RenderTarget(1, 1, {
       type: T.HalfFloatType,
-      depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
+      samples,
+      depthTexture: new T.DepthTexture(1, 1, T.FloatType),
     });
-    this.hands = new T.RenderTarget(1, 1, { type: T.HalfFloatType });
-    this.lens = uniform(new T.Vector4());
-    this.eye = uniform(new T.Vector4());
-    this.axes = uniform(new T.Matrix4());
-    this.focal = uniform(new T.Vector2());
-    this.torch = uniform(new T.Vector4());
-    this.stain = uniform(new T.Vector3());
-    const color = texture(this.scene.texture);
-    const s = sampler(color);
+    this.hands = new T.RenderTarget(1, 1, { type: T.HalfFloatType, samples });
     this.passes = [];
-    const stage = (scale, fragment) => {
-      const target = surface();
-      this.passes.push({ scale, target, mesh: quad(fragment) });
+    const { u } = this,
+      color = texture(this.scene.texture),
+      depth = texture(this.scene.depthTexture),
+      linear = sampler(color);
+    const stage = (name, scale, fragment, filter) => {
+      const target = plate(filter);
+      const pass = { name, scale, target, mesh: quad(fragment, name) };
+      this.passes.push(pass);
+      this[name] = pass;
       return texture(target.texture);
     };
-    // Measure both axes in destination texels when the first pass downsamples.
-    const blur = (scale, source, reduction = 1) =>
-      stage(
-        scale,
-        diffuse(
-          screenUV,
-          stage(scale, diffuse(screenUV, source, s, vec2(reduction, 0))),
-          s,
-          vec2(0, 1),
-        ),
+    const field = stage(
+      "survey",
+      2,
+      survey(samples)(screenUV, depth, u.eye, u.focal),
+      T.NearestFilter,
+    );
+    const soften = (name, source) => {
+      const once = stage(
+        name + "X",
+        2,
+        settle(screenUV, source, field, vec2(1, 0)),
       );
-    const glow = blur(4, stage(4, bright(screenUV, color, s)));
-    const veil = blur(16, blur(8, glow, 2), 2);
-    this.quad = quad(
-      film(
+      return stage(name + "Y", 2, settle(screenUV, once, field, vec2(0, 1)));
+    };
+    const shade = soften(
+      "shade",
+      stage("occlusion", 2, occlusion(screenUV, field, u.focal, u.frame)),
+    );
+    this.torchMap = texture(this.noShadow);
+    this.moonMap = texture(this.noShadow);
+    const volume = texture3D(this.noise);
+    const air = soften(
+      "air",
+      stage(
+        "haze",
+        2,
+        haze(
+          screenUV,
+          field,
+          this.torchMap,
+          this.moonMap,
+          volume,
+          sampler(volume),
+          texture(this.lampTexture),
+          u.axes,
+          u.focal,
+          u.torchMatrix,
+          u.torchAt,
+          u.torchDir,
+          u.torchColor,
+          u.moonMatrix,
+          u.moonColor,
+          u.fogColor,
+          u.fogShape,
+          u.drift,
+          u.frame,
+        ),
+      ),
+    );
+    const picture = stage(
+      "picture",
+      1,
+      develop(samples)(
         screenUV,
         color,
         texture(this.hands.texture),
-        texture(this.scene.depthTexture),
-        glow,
-        veil,
-        s,
-        this.lens,
-        this.eye,
-        this.axes,
-        this.focal,
-        this.torch,
-        this.stain,
+        depth,
+        field,
+        shade,
+        air,
+        linear,
+        u.eye,
+        u.axes,
+        u.focal,
+        u.show,
       ),
     );
+    this.lastReading = plate(T.NearestFilter);
+    // Measure both axes in destination texels when the first pass downsamples.
+    const blur = (name, scale, source, reduction = 1) =>
+      stage(
+        name + "Y",
+        scale,
+        diffuse(
+          screenUV,
+          stage(
+            name + "X",
+            scale,
+            diffuse(screenUV, source, linear, vec2(reduction, 0)),
+          ),
+          linear,
+          vec2(0, 1),
+        ),
+      );
+    const glow = blur(
+      "glow",
+      4,
+      stage(
+        "bright",
+        4,
+        bright(
+          screenUV,
+          picture,
+          texture(this.lastReading.texture),
+          linear,
+          u.lens,
+          u.grade,
+        ),
+      ),
+    );
+    const veil = blur("veil", 16, blur("bloom", 8, glow, 2), 2);
+    const reading = stage(
+      "meter",
+      0,
+      meter(
+        screenUV,
+        picture,
+        texture(this.lastReading.texture),
+        linear,
+        u.rate,
+      ),
+      T.NearestFilter,
+    );
+    this.quad = quad(
+      film(samples)(
+        screenUV,
+        picture,
+        depth,
+        glow,
+        veil,
+        reading,
+        linear,
+        u.lens,
+        u.eye,
+        u.axes,
+        u.before,
+        u.focal,
+        u.motion,
+        u.scope,
+        u.sight,
+        u.grade,
+        u.stain,
+      ),
+      "film",
+    );
+    last.survey.value = this.survey.target.texture;
+    last.air.value = this.airY.target.texture;
+    this.cut = true;
+    this.fit();
   }
-  resize(w, h) {
+  resize(w, h, samples = this.samples) {
+    this.size.set(w, h);
+    if (samples !== this.samples) this.build(samples);
+    else this.fit();
+  }
+  fit() {
+    const { x: w, y: h } = this.size;
     this.scene.setSize(w, h);
     this.hands.setSize(w, h);
     for (const { scale, target } of this.passes)
-      target.setSize(Math.ceil(w / scale), Math.ceil(h / scale));
+      if (scale) target.setSize(Math.ceil(w / scale), Math.ceil(h / scale));
+    this.unshaded = false;
+    this.cut = true;
+  }
+  /** Torch, moon and lamps as the fog sees them this frame. */
+  light(air) {
+    const { view: v, u } = this,
+      lamp = v.flashlight,
+      shadow = lamp.shadow;
+    const torch = lamp.castShadow && shadow.map?.depthTexture;
+    this.torchMap.value = torch || this.noShadow;
+    const strength = torch ? (lamp.intensity / 27) * air.beam : 0;
+    u.torchMatrix.value.copy(shadow.matrix);
+    u.torchAt.value.set(...lamp.position.toArray(), lamp.distance || 30);
+    const d = u.torchDir.value;
+    d.set(
+      lamp.target.position.x - lamp.position.x,
+      lamp.target.position.y - lamp.position.y,
+      lamp.target.position.z - lamp.position.z,
+      0,
+    ).normalize();
+    d.w = Math.cos(lamp.angle);
+    u.torchColor.value.set(
+      lamp.color.r * strength,
+      lamp.color.g * strength,
+      lamp.color.b * strength,
+      strength > 0.0005 ? 1 : 0,
+    );
+    const moon = air.moon,
+      lit = moon?.shadow.map?.depthTexture;
+    this.moonMap.value = lit || this.noShadow;
+    if (lit) {
+      u.moonMatrix.value.copy(moon.shadow.matrix);
+      const k = moon.intensity * (air.shafts ?? 0.05);
+      u.moonColor.value.set(
+        moon.color.r * k,
+        moon.color.g * k,
+        moon.color.b * k,
+        1,
+      );
+    } else u.moonColor.value.w = 0;
+    u.fogColor.value.set(air.color.r, air.color.g, air.color.b, air.density);
+    u.fogShape.value.set(air.ground ?? 0, air.height ?? 1, air.grain ?? 0.6, 0);
+    last.reach.value = air.reach ?? 30;
+    const t = v.run.time || 0,
+      wind = air.wind ?? 0.012;
+    u.drift.value.set(
+      t * wind,
+      t * wind * 0.21,
+      t * wind * 0.63,
+      air.reach ?? 30,
+    );
+    this.lampData.fill(0);
+    let i = 0;
+    for (const halo of air.halos || []) {
+      if (i === LAMP_SLOTS) break;
+      if (halo.strength <= 0.0004) continue;
+      this.lampData.set(
+        [halo.position.x, halo.position.y, halo.position.z, halo.radius],
+        i * 4,
+      );
+      this.lampData.set(
+        [
+          halo.color.r * halo.strength,
+          halo.color.g * halo.strength,
+          halo.color.b * halo.strength,
+          1,
+        ],
+        (LAMP_SLOTS + i++) * 4,
+      );
+    }
+    (v.run.world?.torches || []).forEach((torch, column) => {
+      const { position: p, aim, color, range, angle, intensity, haze } = torch,
+        strength = (intensity / 27) * air.beam * haze;
+      if (strength <= 0) return;
+      const rows = [
+        [p.x, p.y, p.z, range],
+        [aim.x, aim.y, aim.z, Math.cos(angle)],
+        [
+          color.r * strength,
+          color.g * strength,
+          color.b * strength,
+          torch.glare,
+        ],
+      ];
+      rows.forEach((row, k) =>
+        this.lampData.set(row, ((2 + k) * LAMP_SLOTS + column) * 4),
+      );
+    });
+    this.lampTexture.needsUpdate = true;
+  }
+  optics(dt) {
+    const { renderer: r, view: v, u } = this,
+      f = v.film.uniforms,
+      cam = v.camera,
+      shake = v.run.settings.shake;
+    this.frame = (this.frame + 1) % 64;
+    u.frame.value = this.frame;
+    u.lens.value.set(
+      r.toneMappingExposure,
+      f.time.value * 0.001,
+      f.hurt.value,
+      f.impact.value,
+    );
+    u.eye.value.set(cam.near, cam.far, 0, 0);
+    u.axes.value.copy(cam.matrixWorld);
+    const projection = cam.projectionMatrix.elements;
+    u.focal.value.set(1 / projection[0], 1 / projection[5]);
+    this.projection.multiplyMatrices(
+      cam.projectionMatrix,
+      cam.matrixWorldInverse,
+    );
+    if (this.cut) this.previous.copy(this.projection);
+    u.before.value.copy(this.previous);
+    this.previous.copy(this.projection);
+    // A 1/50 s shutter whatever the display rate, and none when shake is off.
+    const turn = this.cut ? 0 : wrap(cam.rotation.y - this.lastAim.y),
+      nod = this.cut ? 0 : cam.rotation.x - this.lastAim.x;
+    this.lastAim.copy(cam.rotation);
+    const rate = shake && !f.scope.value ? 1 / Math.max(dt, 0.004) : 0;
+    u.motion.value.set(
+      shake ? T.MathUtils.clamp(0.0105 / Math.max(dt, 0.004), 0.2, 1.3) : 0,
+      T.MathUtils.clamp(turn * rate * 0.009, -0.05, 0.05),
+      T.MathUtils.clamp(nod * rate * 0.007, -0.03, 0.03),
+      v.run.touch ? 0.8 : 1,
+    );
+    u.scope.value.set(
+      f.scope.value,
+      f.scopeOpen.value,
+      f.scopeShift.value.x,
+      -f.scopeShift.value.y,
+    );
+    u.sight.value.set(f.scopeGlow.value, f.loss.value, 0, 0);
+    const grade = v.grade;
+    u.grade.value.set(grade.key, grade.pull, grade.min, grade.max);
+    u.rate.value.set(
+      1 - Math.exp(-dt * 9),
+      1 - Math.exp(-dt * 1.35),
+      this.cut ? 1 : 0,
+      0,
+    );
+    u.stain.value.copy(f.stain.value);
+    u.show.value.x = v.viewPass.enabled ? 1 : 0;
+    this.cut = false;
   }
   render() {
     const { renderer: r, view: v } = this;
-    const u = v.film.uniforms;
-    this.lens.value.set(
-      r.toneMappingExposure,
-      u.time.value * 0.001,
-      u.hurt.value,
-      v.viewPass.enabled ? 1 : 0,
-    );
-    const splash = v.lensSplash;
-    if (splash) {
-      const age = v.run.time - splash.time;
-      this.stain.value.set(
-        splash.strength * (1 - T.MathUtils.smoothstep(age, 0.65, 3.8)),
-        age,
-        splash.seed,
-      );
-    } else this.stain.value.x = 0;
-    this.eye.value.set(
-      v.camera.near,
-      v.camera.far,
-      u.impact.value,
-      v.ao.enabled ? 1 : 0,
-    );
-    const lamp = v.flashlight;
-    this.torch.value.set(
-      (lamp.target.position.x - lamp.position.x) / 14,
-      (lamp.target.position.y - lamp.position.y) / 14,
-      (lamp.target.position.z - lamp.position.z) / 14,
-      Math.min(1, lamp.intensity / 35),
-    );
+    const now = performance.now(),
+      dt = Math.min(0.05, Math.max(0.004, (now - (this.last ?? now)) / 1000));
+    this.last = now;
+    v.feedLights();
     r.setRenderTarget(this.scene);
     r.render(v.scene, v.camera);
-    this.axes.value.copy(v.camera.matrixWorld);
-    const projection = v.camera.projectionMatrix.elements;
-    this.focal.value.set(1 / projection[0], 1 / projection[5]);
     r.setRenderTarget(this.hands);
     if (v.viewPass.enabled) r.render(v.viewScene, v.viewCamera);
     else r.clear();
-    for (const { mesh, target } of this.passes) {
-      r.setRenderTarget(target);
-      mesh.render(r);
+    this.optics(dt);
+    this.light(v.run.world?.air ?? STILL_AIR);
+    const shaded = v.ao.enabled;
+    for (const pass of this.passes) {
+      if (!shaded && (pass === this.shadeX || pass === this.shadeY)) continue;
+      r.setRenderTarget(pass.target);
+      if (!shaded && pass === this.occlusion) {
+        // Phones and the low preset keep the binding and skip the search.
+        if (!this.unshaded) this.blank();
+        continue;
+      }
+      pass.mesh.render(r);
     }
+    if (shaded) this.unshaded = false;
+    r.copyTextureToTexture(this.meter.target.texture, this.lastReading.texture);
     r.setRenderTarget(null);
     this.quad.render(r);
   }
-  dispose() {
+  blank() {
+    const { renderer: r } = this,
+      color = r.getClearColor(new T.Color()).clone(),
+      alpha = r.getClearAlpha();
+    r.setClearColor(0xffffff, 1);
+    for (const pass of [this.occlusion, this.shadeX, this.shadeY]) {
+      r.setRenderTarget(pass.target);
+      r.clear();
+    }
+    r.setClearColor(color, alpha);
+    this.unshaded = true;
+  }
+  release() {
+    if (!this.passes) return;
+    forget();
     for (const { mesh, target } of this.passes) {
       mesh.material.dispose();
       target.dispose();
     }
+    this.lastReading.dispose();
     this.quad.material.dispose();
     this.scene.dispose();
     this.hands.dispose();
+    this.unshaded = false;
+  }
+  dispose() {
+    this.release();
+    this.noise.dispose();
+    this.lampTexture.dispose();
+    this.noShadow.dispose();
   }
 }
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));

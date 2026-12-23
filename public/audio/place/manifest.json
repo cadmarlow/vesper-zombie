@@ -1,0 +1,191 @@
+{
+ "bell": [
+  "bell-1.mp3"
+ ],
+ "thunder": [
+  "thunder-1.mp3",
+  "thunder-2.mp3",
+  "thunder-3.mp3"
+ ],
+ "slam": [
+  "slam-1.mp3",
+  "slam-2.mp3",
+  "slam-3.mp3"
+ ],
+ "thud": [
+  "thud-1.mp3",
+  "thud-2.mp3",
+  "thud-3.mp3"
+ ],
+ "knock": [
+  "knock-1.mp3",
+  "knock-2.mp3",
+  "knock-3.mp3"
+ ],
+ "creak": [
+  "creak-1.mp3",
+  "creak-2.mp3",
+  "creak-3.mp3",
+  "creak-4.mp3"
+ ],
+ "groan": [
+  "groan-1.mp3",
+  "groan-2.mp3",
+  "groan-3.mp3"
+ ],
+ "chain": [
+  "chain-1.mp3",
+  "chain-2.mp3",
+  "chain-3.mp3"
+ ],
+ "tinkle": [
+  "tinkle-1.mp3",
+  "tinkle-2.mp3",
+  "tinkle-3.mp3"
+ ],
+ "drip": [
+  "drip-1.mp3",
+  "drip-2.mp3",
+  "drip-3.mp3",
+  "drip-4.mp3",
+  "drip-5.mp3",
+  "drip-6.mp3"
+ ],
+ "gust": [
+  "gust-1.mp3",
+  "gust-2.mp3",
+  "gust-3.mp3"
+ ],
+ "arc": [
+  "arc-1.mp3",
+  "arc-2.mp3",
+  "arc-3.mp3"
+ ],
+ "whisper": [
+  "whisper-1.mp3",
+  "whisper-2.mp3",
+  "whisper-3.mp3",
+  "whisper-4.mp3"
+ ],
+ "breath": [
+  "breath-1.mp3",
+  "breath-2.mp3",
+  "breath-3.mp3"
+ ],
+ "pant": [
+  "pant-1.mp3",
+  "pant-2.mp3",
+  "pant-3.mp3",
+  "pant-4.mp3"
+ ],
+ "gasp": [
+  "gasp-1.mp3",
+  "gasp-2.mp3"
+ ],
+ "foot": [
+  "foot-1.mp3",
+  "foot-2.mp3",
+  "foot-3.mp3",
+  "foot-4.mp3",
+  "foot-5.mp3",
+  "foot-6.mp3"
+ ],
+ "mud": [
+  "mud-1.mp3",
+  "mud-2.mp3",
+  "mud-3.mp3",
+  "mud-4.mp3",
+  "mud-5.mp3"
+ ],
+ "wade": [
+  "wade-1.mp3",
+  "wade-2.mp3",
+  "wade-3.mp3",
+  "wade-4.mp3",
+  "wade-5.mp3"
+ ],
+ "gear": [
+  "gear-1.mp3",
+  "gear-2.mp3",
+  "gear-3.mp3",
+  "gear-4.mp3"
+ ],
+ "heart": [
+  "heart-1.mp3"
+ ],
+ "glass": [
+  "glass-1.mp3",
+  "glass-2.mp3",
+  "glass-3.mp3"
+ ],
+ "scrape": [
+  "scrape-1.mp3",
+  "scrape-2.mp3",
+  "scrape-3.mp3"
+ ],
+ "hit-plaster": [
+  "hit-plaster-1.mp3",
+  "hit-plaster-2.mp3",
+  "hit-plaster-3.mp3"
+ ],
+ "hit-ceramic": [
+  "hit-ceramic-1.mp3",
+  "hit-ceramic-2.mp3",
+  "hit-ceramic-3.mp3"
+ ],
+ "hit-stone": [
+  "hit-stone-1.mp3",
+  "hit-stone-2.mp3",
+  "hit-stone-3.mp3",
+  "hit-stone-4.mp3"
+ ],
+ "hit-metal": [
+  "hit-metal-1.mp3",
+  "hit-metal-2.mp3",
+  "hit-metal-3.mp3",
+  "hit-metal-4.mp3"
+ ],
+ "hit-wood": [
+  "hit-wood-1.mp3",
+  "hit-wood-2.mp3",
+  "hit-wood-3.mp3"
+ ],
+ "hit-cloth": [
+  "hit-cloth-1.mp3",
+  "hit-cloth-2.mp3"
+ ],
+ "hit-earth": [
+  "hit-earth-1.mp3",
+  "hit-earth-2.mp3",
+  "hit-earth-3.mp3"
+ ],
+ "hit-water": [
+  "hit-water-1.mp3",
+  "hit-water-2.mp3",
+  "hit-water-3.mp3"
+ ],
+ "hit-flesh": [
+  "hit-flesh-1.mp3",
+  "hit-flesh-2.mp3",
+  "hit-flesh-3.mp3",
+  "hit-flesh-4.mp3"
+ ],
+ "hit-glass": [
+  "hit-glass-1.mp3",
+  "hit-glass-2.mp3",
+  "hit-glass-3.mp3"
+ ],
+ "splat": [
+  "splat-1.mp3",
+  "splat-2.mp3",
+  "splat-3.mp3"
+ ],
+ "blast": [
+  "blast-1.mp3",
+  "blast-2.mp3"
+ ],
+ "rubble": [
+  "rubble-1.mp3",
+  "rubble-2.mp3"
+ ]
+}
