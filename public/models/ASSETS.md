@@ -8,7 +8,7 @@ The Mixamo character used until version 6.2.0 is no longer shipped. Keep the ass
 
 # Decor — version 7.0.0
 
-`decor/` holds the kits both maps are built from: `abbey`, `annex`, `ward`, `yard` and `machines`. They are original models authored for this project by the Blender scripts in `scripts/decor/`. Their dimensions, read by the collisions, are in `src/content/decor/`.
+`decor/` holds the kits both maps are built from: `abbey`, `annex`, `ward`, `yard` and `machines`. They are original models authored for this project by the Blender scripts in `scripts/decor/`. Their dimensions, read by the collisions, are in `src/content/decor/`. Phones load the `-mobile` files, computed from the full kits by `scripts/decor/lighten.mjs`.
 
 # Zombie horde — versions 4.0.0 and 7.0.0
 

@@ -63,3 +63,54 @@ test("the kits of the decor keep the name of every stuff", () => {
       );
   }
 });
+
+// Phones build the same level from their own kits: a prop that went missing
+// there would leave a hole that no computer shows.
+test("the kits for phones hold every prop, with fewer triangles", () => {
+  const count = (kit) => {
+    const { scenes, nodes, meshes, materials, accessors } = header(
+      new URL(`decor/${kit}.glb`, MODELS),
+    );
+    const props = new Map();
+    const visit = (i, list) => {
+      const { mesh, children = [] } = nodes[i];
+      for (const p of meshes[mesh]?.primitives ?? [])
+        list.push({
+          stuff: materials[p.material].name,
+          level: p.extras?.level ?? 0,
+          triangles: accessors[p.indices].count / 3,
+        });
+      for (const child of children) visit(child, list);
+      return list;
+    };
+    for (const i of scenes[0].nodes) props.set(nodes[i].name, visit(i, []));
+    return props;
+  };
+  const sum = (list) => list.reduce((n, part) => n + part.triangles, 0);
+  for (const kit of ["abbey", "yard", "machines", "ward", "annex"]) {
+    const full = count(kit),
+      mobile = count(kit + "-mobile");
+    assert.deepEqual([...mobile.keys()], [...full.keys()], kit);
+    const totals = [0, 0, 0];
+    for (const [name, parts] of full) {
+      const near = mobile.get(name).filter((part) => part.level === 0);
+      assert.deepEqual(
+        near.map((part) => part.stuff),
+        parts.map((part) => part.stuff),
+        `${kit}: ${name}`,
+      );
+      // A light model comes right after the part it stands for (kit.js).
+      mobile.get(name).forEach((part, i, list) => {
+        if (!part.level) return;
+        assert.equal(part.stuff, list[i - 1].stuff);
+        assert.ok(part.triangles < list[i - 1].triangles, `${kit}: ${name}`);
+        totals[2] += part.triangles - list[i - 1].triangles;
+      });
+      totals[0] += sum(parts);
+      totals[1] += sum(near);
+    }
+    totals[2] += totals[1];
+    assert.ok(totals[1] < totals[0] * 0.8, `${kit} up close: ${totals}`);
+    assert.ok(totals[2] < totals[0] * 0.45, `${kit} from afar: ${totals}`);
+  }
+});

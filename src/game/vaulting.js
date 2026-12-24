@@ -1,3 +1,4 @@
+import { near, sortGround } from "../ground-squares.js";
 import { clearPath } from "../logic.js";
 
 // Low obstacles (pews, crates) are climbed over by zombies close to their
@@ -35,7 +36,7 @@ export const canVault = (enemy) =>
  */
 export function vaultCrossing(x, z, obstacles) {
   const m = VAULT.margin;
-  for (const o of obstacles) {
+  for (const o of near(obstacles, x, z, m)) {
     if (!o.vaultable || o.active === false) continue;
     if (Math.abs(x - o.x) >= o.w / 2 + m || Math.abs(z - o.z) >= o.d / 2 + m)
       continue;
@@ -77,7 +78,7 @@ export function vaultWorld(world) {
   if (!world.solidObstacles) {
     const obstacles = world.obstacles || [];
     markVaultable(obstacles);
-    world.solidObstacles = solidObstacles(obstacles);
+    world.solidObstacles = sortGround(solidObstacles(obstacles));
   }
   return world.solidObstacles;
 }

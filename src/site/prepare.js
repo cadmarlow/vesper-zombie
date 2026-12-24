@@ -10,7 +10,7 @@ export async function prepareSite(plan, kits, mobile) {
   // A lost file leaves holes in the decor, not a player on the loading screen.
   const files = await Promise.all(
     kits.map((name) =>
-      prepareKit(name).catch((error) => {
+      prepareKit(name, mobile).catch((error) => {
         console.warn("Decor unavailable", name, error);
         return new Map();
       }),
@@ -46,5 +46,5 @@ export async function prepareSite(plan, kits, mobile) {
     prepareMarks(mobile),
     prepareSigns(plan, mobile),
   ]);
-  return { plan, kit };
+  return { plan, kit, mobile };
 }

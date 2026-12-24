@@ -1,8 +1,9 @@
 // Builds a decor kit: models it in Blender (scripts/decor/<kit>/kit.py on top
 // of forge.py), then quantizes and compresses the result.
 //   node scripts/decor/build.mjs <ward|abbey> [--only a,b] [--sheet dir]
-// Outputs public/models/decor/<kit>.glb and src/content/decor/<kit>.js, the
-// list of props with their triangles and bounds (used for collisions).
+// Outputs public/models/decor/<kit>.glb, its version for phones (lighten.mjs)
+// and src/content/decor/<kit>.js, the list of props with their triangles and
+// bounds (used for collisions).
 // `--pack` leaves Blender out: it only compresses again what it made last.
 // Needs Blender 4.5 LTS in .cache/tools or in $BLENDER.
 import { execFileSync } from "node:child_process";
@@ -14,6 +15,7 @@ import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { dedup, meshopt, prune, weld } from "@gltf-transform/functions";
 import { MeshoptEncoder } from "meshoptimizer";
 import prettier from "prettier";
+import { lighten } from "./lighten.mjs";
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -101,3 +103,4 @@ const total = Object.values(report).reduce((n, p) => n + p.triangles, 0);
 console.log(
   `${kit}: ${lines.length} props, ${total} triangles, ${(fs.statSync(out).size / 1024).toFixed(0)} KB`,
 );
+await lighten(kit);

@@ -67,6 +67,8 @@ try {
       const g = window.__vesper;
       g.phaseTimer = 1000;
       g.player.invulnerable = 1e8;
+      // This machine draws slowly: the picture would lose its resolution.
+      g.settings.touchAdaptiveQuality = false;
     });
     await page.waitForTimeout(700);
     check(
@@ -325,6 +327,9 @@ try {
     );
     await page.screenshot({ path: `${out}/${map}-horde.png` });
   }
+  await page.evaluate(() => {
+    window.__vesper.settings.touchAdaptiveQuality = true;
+  });
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 8 });
   await page.waitForFunction(
     () => window.__vesper.mobileResolutionScale < 1,

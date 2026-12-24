@@ -1,4 +1,5 @@
 import * as T from "three";
+import { sortGround } from "../ground-squares.js";
 import { clearPath, rng } from "../logic.js";
 import { Dust } from "../dust.js";
 import { Lamp, LightPool } from "../light-pool.js";
@@ -22,6 +23,12 @@ const { damp } = T.MathUtils;
 // How bright a source looks for the light it gives.
 const GLARE = { tube: 0.55, flame: 1.7 };
 const REAL_LAMPS = 9;
+/**
+ * Point lights of a WebGL picture. Every pixel pays for each of them, lit or
+ * not, and their number cannot change without building all the shaders again.
+ */
+const LAMPS = 6,
+  LAMPS_MOBILE = 4;
 
 /** Brightness over time of a source, 0 to about 1. `s` is its own seed. */
 const MOODS = {
@@ -55,14 +62,14 @@ const MOODS = {
  * dust. Both maps are built here and only here, which makes them one game.
  */
 export class Site {
-  constructor(world, plan, kit) {
+  constructor(world, { plan, kit, mobile }) {
     this.world = world;
     this.plan = plan;
     this.random = rng(world.definition.seed * 31 + 7);
     this.ground = groundMap(plan, siteGround.size);
     setGround(this.ground);
     this.buildShell();
-    this.decor = new DecorSet(world.root, kit);
+    this.decor = new DecorSet(world.root, kit, mobile);
     /** Copies, parts and lamps the game wants to find again, by id. */
     this.found = new Map();
     this.swinging = [];
@@ -98,7 +105,7 @@ export class Site {
     buildSigns(world.root, plan.signs);
     this.pool = new LightPool(
       world.root,
-      world.field ? REAL_LAMPS : 6,
+      world.field ? REAL_LAMPS : mobile ? LAMPS_MOBILE : LAMPS,
       world.field,
     );
     for (const { lamp } of this.lamps) this.pool.add(lamp);
@@ -113,7 +120,9 @@ export class Site {
     this.struck = -Infinity;
     this.trouble = 0;
     this.time = 0;
-    const tall = plan.solids.filter((s) => s.h >= 2.2 && !s.machine);
+    const tall = sortGround(
+      plan.solids.filter((s) => s.h >= 2.2 && !s.machine),
+    );
     this.clear = (from, to) => clearPath(from, to, tall, 0.02);
   }
   buildShell() {
@@ -320,7 +329,9 @@ export class Site {
   }
   setQuality(quality, mobile) {
     const low = quality === "low" || mobile;
-    this.pool.limit(low ? 4 : quality === "medium" ? 6 : REAL_LAMPS);
+    this.pool.limit(
+      low ? LAMPS_MOBILE : quality === "medium" ? LAMPS : REAL_LAMPS,
+    );
     this.dust.limit(low ? 70 : quality === "medium" ? 140 : 240);
   }
   dispose() {

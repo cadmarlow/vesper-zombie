@@ -1,4 +1,5 @@
 import { WEAPONS, ENEMIES, UPGRADE } from "./config.js";
+import { along, near } from "./ground-squares.js";
 export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 export function rng(seed = 1) {
   return () => {
@@ -66,7 +67,7 @@ export function inside(x, z, o, r = 0.38) {
   );
 }
 export function canStand(x, z, obstacles, r = 0.38) {
-  return !obstacles.some((o) => inside(x, z, o, r));
+  return !near(obstacles, x, z, r).some((o) => inside(x, z, o, r));
 }
 export function moveSlide(position, dx, dz, obstacles, r = 0.38) {
   const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.2));
@@ -83,7 +84,7 @@ export function moveSlide(position, dx, dz, obstacles, r = 0.38) {
 export function clearPath(from, to, obstacles, radius = 0.38) {
   const dx = to.x - from.x,
     dz = to.z - from.z;
-  for (const o of obstacles) {
+  for (const o of along(obstacles, from.x, from.z, dx, dz, radius)) {
     if (o.active === false) continue;
     let enter = 0,
       leave = 1;

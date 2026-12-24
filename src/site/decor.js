@@ -1,5 +1,6 @@
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { Batch } from "./batch.js";
 import {
   GLAZING,
   bulbMaterial,
@@ -61,9 +62,10 @@ function tether(length, chain) {
  * culled on its own by the camera and by the lamp's shadow.
  */
 export class DecorSet {
-  constructor(parent, kit) {
+  constructor(parent, kit, mobile = false) {
     this.parent = parent;
     this.kit = kit;
+    this.mobile = mobile;
     this.copies = [];
     /** Moving parts: { group, parts, reach }, as src/site/strike.js reads them. */
     this.loose = [];
@@ -118,11 +120,13 @@ export class DecorSet {
         plan.copies++;
         if (plan.parts.has(part)) continue;
         plan.parts.set(part, -1);
-        plan.vertices += part.geometry.attributes.position.count;
-        plan.indices += part.geometry.index.count;
+        for (const geometry of [part.geometry, part.light]) {
+          plan.vertices += geometry?.attributes.position.count ?? 0;
+          plan.indices += geometry?.index.count ?? 0;
+        }
       }
     for (const [kind, plan] of plans) {
-      const batch = new T.BatchedMesh(
+      const batch = new (this.mobile ? Batch : T.BatchedMesh)(
         plan.copies,
         plan.vertices,
         plan.indices,
@@ -136,7 +140,10 @@ export class DecorSet {
       batch.sortObjects = solid;
       batch.frustumCulled = false;
       for (const part of plan.parts.keys())
-        plan.parts.set(part, batch.addGeometry(part.geometry));
+        plan.parts.set(
+          part,
+          batch.addPart?.(part) ?? batch.addGeometry(part.geometry),
+        );
       this.batches.set(kind, batch);
       this.parent.add(batch);
     }

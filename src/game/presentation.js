@@ -8,6 +8,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { FXAAShader } from "three/addons/shaders/FXAAShader.js";
 import {
   cinematicShader,
+  sendAhead,
   softenGlints,
   softenTorch,
   WorldOcclusionPass,
@@ -15,6 +16,7 @@ import {
 import { knifeModel } from "../assets.js";
 import { disposeModel } from "../resources.js";
 import { LampField, Torch } from "../light-pool.js";
+import { siteGlow, siteGround } from "../site/material.js";
 // Automatic gain: target level, how hard it corrects, and its two limits.
 const SENSOR = { key: 0.2, pull: 0.66, min: 0.07, max: 2.5 };
 export class Presentation {
@@ -46,6 +48,7 @@ export class Presentation {
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.setClearColor(0x111d25);
+    sendAhead(this.renderer, [siteGlow.texture, siteGround.texture]);
     this.scene = new T.Scene();
     const pmrem = new T.PMREMGenerator(this.renderer);
     const room = new RoomEnvironment();
@@ -134,12 +137,18 @@ export class Presentation {
   get surfaceQuality() {
     return this.gpu ? "high" : this.run.settings.quality;
   }
+  /**
+   * Phones stay on WebGL 2: this engine asks them for more work, and holds
+   * the picture for every shader a fight discovers.
+   */
   async enableGPU() {
+    const asked = new URLSearchParams(location.search).get("renderer");
     if (
       !navigator.gpu ||
       this.gpuFailed ||
       this.gpu ||
-      new URLSearchParams(location.search).get("renderer") === "webgl"
+      asked === "webgl" ||
+      (this.run.touch && asked !== "webgpu")
     )
       return;
     try {

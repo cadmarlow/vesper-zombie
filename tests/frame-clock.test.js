@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FrameClock, secondsSince } from "../src/game/frame-clock.js";
+import { FrameClock, secondsSince, stepsFor } from "../src/game/frame-clock.js";
 
 test("30 and 60 FPS caps preserve cadence on common high-refresh displays", () => {
   for (const refresh of [60, 90, 120, 144, 165, 240]) {
@@ -32,4 +32,19 @@ test("slow frames and a resumed run do not generate catch-up bursts", () => {
 test("a first frame stamped before the run began does not turn time back", () => {
   assert.equal(secondsSince(9000, 4700), 0);
   assert.equal(secondsSince(9000, 9016), 0.016);
+});
+
+test("a slow image is simulated in several steps, a freeze is not caught up", () => {
+  assert.deepEqual(stepsFor(1 / 60), { time: 1 / 60, count: 1, step: 1 / 60 });
+  assert.deepEqual(stepsFor(0.05), { time: 0.05, count: 1, step: 0.05 });
+  assert.deepEqual(stepsFor(0.08), { time: 0.08, count: 2, step: 0.04 });
+  for (const elapsed of [0, 0.02, 0.051, 0.1, 0.149]) {
+    const { time, count, step } = stepsFor(elapsed);
+    assert.ok(Math.abs(count * step - elapsed) < 1e-12, "normal speed");
+    assert.equal(time, elapsed);
+    assert.ok(step <= 0.05 + 1e-9);
+  }
+  const frozen = stepsFor(4);
+  assert.equal(frozen.count, 3);
+  assert.ok(Math.abs(frozen.time - 0.15) < 1e-12);
 });

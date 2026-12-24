@@ -6,7 +6,8 @@ import { GLAZING } from "./material.js";
 import { loadModel } from "../model-file.js";
 
 // Props modelled offline in scripts/decor/. A kit is loaded once and shared by
-// every run; a level only stores matrices.
+// every run; a level only stores matrices. Phones have their own: fewer
+// triangles, and a lighter model of each part for the distance.
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const kits = new Map();
 
@@ -125,11 +126,12 @@ function kindle(geometry) {
 }
 
 /** name → parts, one part per surface of the prop. */
-export function prepareKit(name) {
-  if (!kits.has(name))
+export function prepareKit(name, mobile = false) {
+  const file = name + (mobile ? "-mobile" : "");
+  if (!kits.has(file))
     kits.set(
-      name,
-      loadModel(loader, `/models/decor/${name}.glb`)
+      file,
+      loadModel(loader, `/models/decor/${file}.glb`)
         .then(({ scene }) => {
           scene.updateMatrixWorld(true);
           const parts = new Map();
@@ -139,6 +141,9 @@ export function prepareKit(name) {
             node.traverse((o) => {
               if (!o.isMesh) return;
               const part = dress(o);
+              // The part before this one, as phones draw it from afar.
+              if (o.geometry.userData.level)
+                return (list.at(-1).light = part.geometry);
               if (part.kind === "bulb" && BURNING.test(name)) {
                 part.kind = "flame";
                 kindle(part.geometry);
@@ -150,9 +155,9 @@ export function prepareKit(name) {
           return parts;
         })
         .catch((error) => {
-          kits.delete(name);
+          kits.delete(file);
           throw error;
         }),
     );
-  return kits.get(name);
+  return kits.get(file);
 }

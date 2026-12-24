@@ -21,7 +21,7 @@ Choisissez **Survival**, réglez la difficulté puis cliquez sur **Jouer solo**.
 
 ### Rendu
 
-Les deux cartes utilisent Three.js avec WebGPU lorsque le navigateur et la machine le permettent. Le mode actif est visible dans le menu de pause. WebGPU nécessite un contexte sécurisé (HTTPS ou localhost). Sur un téléphone connecté en HTTP par le réseau local, le jeu utilise généralement WebGL 2.
+Sur ordinateur, les deux cartes utilisent Three.js avec WebGPU lorsque le navigateur et la machine le permettent. Le mode actif est visible dans le menu de pause. WebGPU nécessite un contexte sécurisé (HTTPS ou localhost). Les téléphones et les tablettes utilisent WebGL 2 et des décors allégés ; `?renderer=webgpu` y force l’autre moteur pour un essai.
 
 Sur ordinateur, la qualité élevée active les reflets dans les flaques et l’occlusion de contact. La résolution adaptative peut les réduire sous forte charge. Pour comparer le rendu de secours, ouvrez le jeu avec `?renderer=webgl`. Pour exiger WebGPU pendant le test du pavillon, lancez `VESPER_REQUIRE_WEBGPU=1 npm run test:ward` avec le serveur de développement actif.
 

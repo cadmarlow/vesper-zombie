@@ -16,6 +16,7 @@ import { maimAfterHit } from "./crawlers.js";
 import { aimHeld } from "./input.js";
 
 import { WEAPONS, ENEMIES } from "../config.js";
+import { along } from "../ground-squares.js";
 import { THROW } from "../content/rules.js";
 import { createGrenade, throwSound, worldPlace } from "../effects/grenade.js";
 import {
@@ -374,7 +375,10 @@ export class CombatSystem {
   obstacleDistance(origin, direction, max = 100, details = null) {
     ray.set(origin, direction);
     let nearest = max;
-    for (const o of this.run.world.obstacles) {
+    const { x, z } = origin,
+      wayX = direction.x * max,
+      wayZ = direction.z * max;
+    for (const o of along(this.run.world.obstacles, x, z, wayX, wayZ, 0)) {
       if (o.active === false) continue;
       aabb.min.set(o.x - o.w / 2, 0, o.z - o.d / 2);
       aabb.max.set(o.x + o.w / 2, o.h, o.z + o.d / 2);

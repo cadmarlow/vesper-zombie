@@ -3,6 +3,33 @@
 // are also published in version.json so an open game can announce them.
 export const RELEASES = [
   {
+    version: "6.3.1",
+    date: "2026-12-24",
+    title: "Le téléphone tient la cadence",
+    tagline: "La même Abbaye, bien plus légère à porter.",
+    art: "/art/abbey.webp",
+    highlights: [
+      "Sur téléphone, l’image est bien plus légère et le début de partie plus fluide",
+      "La partie garde sa vitesse, même quand l’image ralentit",
+    ],
+    sections: [
+      {
+        title: "Sur téléphone",
+        items: [
+          "Les décors demandent moins de la moitié du travail à la puce, avec le même aspect à l’écran.",
+          "Les téléphones retrouvent le moteur d’image d’avant la 6.3.0 : il évite les longs arrêts des premières secondes.",
+          "Certains téléphones Android affichaient un écran noir. C’est corrigé.",
+        ],
+      },
+      {
+        title: "Partout",
+        items: [
+          "Quand l’image ralentit, les infectés et le chronomètre avancent quand même à vitesse normale.",
+        ],
+      },
+    ],
+  },
+  {
     version: "6.3.0",
     date: "2026-12-24",
     title: "Personne ne reste derrière",

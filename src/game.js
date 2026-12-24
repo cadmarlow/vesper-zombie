@@ -1,6 +1,6 @@
 import { TonicSystem } from "./game/tonics.js";
 import { RunLifecycle } from "./game/lifecycle.js";
-import { FrameClock, secondsSince } from "./game/frame-clock.js";
+import { FrameClock, secondsSince, stepsFor } from "./game/frame-clock.js";
 import { resolutionForFrameTime } from "./game/adaptive-quality.js";
 import { mapDefinition } from "./maps/catalog.js";
 import { observeGame } from "./game/diagnostics.js";
@@ -582,7 +582,7 @@ export class Game {
     )
       return;
     const elapsed = secondsSince(this.run.last, now);
-    const delta = Math.min(elapsed, 0.05);
+    const { time: delta, count: steps, step } = stepsFor(elapsed);
     this.run.last = now;
     const state = this.run.state;
     this.gamepadControls.update(delta);
@@ -598,7 +598,11 @@ export class Game {
         1 / Math.max(elapsed, 0.001),
         0.035,
       );
-      this.update(delta);
+      for (let i = 0; i < steps && this.run.state === "playing"; i++) {
+        this.update(step);
+        // The trigger was pulled once, however long this image took.
+        this.input.gamepad.firePressed = false;
+      }
       this.view.contactShadows?.update(this.run.enemies);
       this.view.hordeGibs?.update(delta);
       if (

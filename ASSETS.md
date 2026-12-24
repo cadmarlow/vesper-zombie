@@ -4,7 +4,7 @@
 
 Both maps, the infected, the hands and the weapons are rebuilt. Everything below is made offline by scripts of this repository; nothing is generated at runtime and the game calls no external service. No Call of Duty asset, map, logo or audio sample is included.
 
-**Decor.** `public/models/decor/` holds the kits `abbey`, `annex`, `ward`, `yard` and `machines` (masonry, furniture, medical and industrial equipment, corpses under sheets, graves, the coin-fed dispensers and what the dead drop). They are original models written as Blender scripts in `scripts/decor/<kit>/`, with cloth and ropes simulated offline and grime baked into vertex colours. No external model was used.
+**Decor.** `public/models/decor/` holds the kits `abbey`, `annex`, `ward`, `yard` and `machines` (masonry, furniture, medical and industrial equipment, corpses under sheets, graves, the coin-fed dispensers and what the dead drop). They are original models written as Blender scripts in `scripts/decor/<kit>/`, with cloth and ropes simulated offline and grime baked into vertex colours. No external model was used. The `-mobile` files are lighter versions of the same kits for phones, computed by `scripts/decor/lighten.mjs`.
 
 **Surfaces.** The sets listed in `scripts/surfaces/sets/` (tiles, peeling paint, formwork, masonry, cobbles, lime render, mud, stacked bones, winding sheets…) are modelled from height fields by `scripts/surfaces/build.mjs`. Part of their fine detail is taken from the CC0 Poly Haven scans credited below. The atlas of marks (blood, rust, soot, bullet holes, handwriting) in `public/textures/decals/` is procedural and original.
 

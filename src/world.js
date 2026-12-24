@@ -6,6 +6,7 @@ import { createWeaponSync, weaponLoaded } from "./armory/models.js";
 import { WEAPONS } from "./content/weapons.js";
 import { disposeModel } from "./resources.js";
 import { rng } from "./logic.js";
+import { sortGround } from "./ground-squares.js";
 import { setSurfaceQuality } from "./surfaces.js";
 import { Site } from "./site/site.js";
 
@@ -14,7 +15,7 @@ export class World {
   /** `site`: the plan and decor kit loaded by prepareMap(). */
   constructor(scene, id, quality, { field = null, site }) {
     const definition = mapDefinition(id),
-      { plan, kit } = site;
+      { plan } = site;
     Object.assign(this, { scene, id, quality, field, definition, plan });
     this.theme = definition.theme;
     this.root = new T.Group();
@@ -48,10 +49,11 @@ export class World {
       z: Math.max(-z1, z2),
     };
     try {
-      this.site = new Site(this, plan, kit);
+      this.site = new Site(this, site);
       this.pool = this.site.pool;
       this.detail = buildMap(this, definition);
       validateWorld(this);
+      sortGround(this.obstacles);
     } catch (error) {
       this.dispose();
       throw error;

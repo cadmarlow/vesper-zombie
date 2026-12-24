@@ -20,6 +20,10 @@ export async function createGPURenderer(view) {
     await renderer.init();
     if (!renderer.backend.isWebGPUBackend)
       throw new Error("No hardware WebGPU backend");
+    // The reduced profile of older chips cannot read a shadow map the way
+    // lights.js does: every surface would stay black, without any failure.
+    if (renderer.backend.compatibilityMode)
+      throw new Error("WebGPU in compatibility mode only");
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFShadowMap;
     renderer.toneMapping = T.NoToneMapping;

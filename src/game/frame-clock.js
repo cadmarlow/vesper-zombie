@@ -24,3 +24,16 @@ export class FrameClock {
  * stamp the first frame before the run began: time never goes backwards.
  */
 export const secondsSince = (last, now) => Math.max(0, (now - last) / 1000);
+
+/** Longest step the rules are made for, and how many one image may take. */
+const STEP = 0.05,
+  STEPS = 3;
+/**
+ * The time to simulate before an image, cut in steps. A phone that shows eight
+ * images a second still plays at normal speed; a real freeze is not caught up.
+ */
+export function stepsFor(elapsed) {
+  const time = Math.min(elapsed, STEP * STEPS),
+    count = Math.max(1, Math.ceil(time / STEP - 1e-6));
+  return { time, count, step: time / count };
+}

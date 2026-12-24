@@ -29,6 +29,29 @@ export function softenTorch() {
     );
 }
 
+/**
+ * WebGL only, once per renderer. What moves is sent before a picture begins:
+ * the pose of every body, the glow of the lamps, the `maps` of the level.
+ * Three.js sends each when it comes to draw it. A phone draws tile by tile,
+ * and has to put its unfinished picture aside and fetch it back every time.
+ */
+export function sendAhead(renderer, maps) {
+  const { shadowMap, renderLists, properties } = renderer,
+    drawShadows = shadowMap.render;
+  const send = (texture) => {
+    if (texture && properties.get(texture).__version !== texture.version)
+      renderer.initTexture(texture);
+  };
+  // Three.js calls this once it knows what it will draw, and before it does.
+  shadowMap.render = (lights, scene, camera) => {
+    for (const map of maps) send(map.value);
+    for (const { object } of renderLists.get(scene, 0).opaque)
+      if (object.isSkinnedMesh) send(object.skeleton.boneTexture);
+      else if (object.isBatchedMesh) send(object._colorsTexture);
+    drawShadows.call(shadowMap, lights, scene, camera);
+  };
+}
+
 export class WorldOcclusionPass extends GTAOPass {
   _renderOverride(renderer, ...args) {
     // The beauty pass has just updated the same scene and camera. AO changes
