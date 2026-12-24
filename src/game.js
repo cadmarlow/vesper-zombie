@@ -256,7 +256,11 @@ export class Game {
     this.view.retryGPU();
     this.loading = this.load(map, difficulty, touch, session, checkpoint).catch(
       (error) => {
-        if (!this.view.gpu || error.name === "AbortError") throw error;
+        if (
+          !this.view.gpu ||
+          ["AbortError", "SessionError"].includes(error.name)
+        )
+          throw error;
         this.view.restoreWebGL(error);
         checkpoint();
         return this.load(map, difficulty, touch, session, checkpoint);

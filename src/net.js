@@ -48,7 +48,7 @@ export class Net {
     this.id = null;
     this.room = null;
     this.seat = null;
-    /** The run this page holds, 0 outside of one. */
+    /** The run this page plays or loads, 0 outside of one. */
     this.run = 0;
     /** Number of the last lasting event received. */
     this.got = 0;
@@ -308,6 +308,7 @@ export class Net {
   }
   /** Back in the lobby while the others go on. */
   out(run) {
+    if (this.run === run) this.run = 0;
     this.send({ t: "out", run });
   }
   relay(to, m) {

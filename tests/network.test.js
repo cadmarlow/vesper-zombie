@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { WebSocket } from "ws";
 import { createRelay } from "../server/index.js";
 import { Net } from "../src/net.js";
+import { Game } from "../src/game.js";
 import { Session } from "../src/multiplayer.js";
 import {
   canRelay,
@@ -287,3 +288,29 @@ test(
     assert.equal(relay.rooms.size, 1);
   },
 );
+
+test("a run closed while it loads is not a failure of the GPU", async () => {
+  const load = async (reason) => {
+    const did = [];
+    const game = {
+      run: {},
+      view: {
+        gpu: true,
+        retryGPU() {},
+        restoreWebGL: () => did.push("WebGL"),
+      },
+      emit() {},
+      cleanup: () => did.push("cleanup"),
+      load() {
+        did.push("load");
+        return reason();
+      },
+    };
+    await assert.rejects(Game.prototype.start.call(game, "ward"));
+    return did;
+  };
+  const closed = () => Session.prototype.ready.call({ net: { room: null } });
+  assert.deepEqual(await load(closed), ["load", "cleanup"]);
+  const broken = () => Promise.reject(new Error("a shader that fails"));
+  assert.deepEqual(await load(broken), ["load", "WebGL", "load", "cleanup"]);
+});

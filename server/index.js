@@ -179,7 +179,10 @@ export function createRelay({
   /** The host has left the run for good, or no longer has it. */
   const succeed = (room) => {
     if (room.started) {
-      const next = successor(room, true);
+      const next =
+        successor(room, true) ??
+        // Nobody is in it yet: somebody on their way in will do.
+        room.players.find((p) => p.id !== room.host && room.loading.has(p.id));
       if (next) return appoint(room, next);
       const { run } = room;
       closeRun(room);

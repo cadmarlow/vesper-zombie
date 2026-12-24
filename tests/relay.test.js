@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { WebSocket } from "ws";
 import { createRelay } from "../server/index.js";
+import { createLauncher } from "../src/app/launch.js";
 import { Net } from "../src/net.js";
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -359,6 +360,56 @@ test("a run waits for those who load, not for those who gave up", async (t) => {
   const again = next(guest, "go");
   guest.ready(run);
   assert.equal((await again).late, true);
+});
+
+/** Both have pressed start, or heard it: the run is loading. */
+async function loading(team) {
+  const started = team.map((net) => next(net, "start"));
+  team[0].start();
+  return (await Promise.all(started))[0];
+}
+
+test("a line cut while the run loads does not close it", async (t) => {
+  const { room } = await open(t);
+  const [host, guest] = await room("Alpha", "Bravo");
+  const closed = listen(guest, "stop");
+  const briefing = await loading([host, guest]);
+  // The launcher of the page, held before the first download.
+  globalThis.matchMedia = () => ({ matches: false });
+  t.after(() => delete globalThis.matchMedia);
+  createLauncher({
+    net: host,
+    sound: { setVolume() {}, setMusicVolume() {}, async init() {} },
+    getSettings: () => ({}),
+    getSelection: () => ({}),
+    beforeLaunch: () => new Promise(() => {}),
+  }).start(null, briefing);
+  const resumed = next(host, "resumed");
+  host.socket.terminate();
+  assert.equal((await resumed).live, true, "still on its way in");
+  const go = next(guest, "go");
+  guest.ready(briefing.run);
+  host.ready(briefing.run);
+  assert.deepEqual((await go).players.sort(), [host.id, guest.id].sort());
+  assert.equal(guest.room.host, host.id);
+  assert.deepEqual(closed, []);
+});
+
+test("a host who gives up a run that loads leaves it to the others", async (t) => {
+  const { page, room } = await open(t);
+  for (const goes of ["out", "leave", "reload"]) {
+    const [host, guest] = await room("Alpha", "Bravo");
+    const closed = listen(guest, "stop");
+    const { run } = await loading([host, guest]);
+    const appointed = next(guest, "host");
+    if (goes === "reload") page(unload(host)).recall();
+    else host[goes](run);
+    assert.equal((await appointed).id, guest.id, goes);
+    const go = next(guest, "go");
+    guest.ready(run);
+    assert.deepEqual((await go).players, [guest.id], goes);
+    assert.deepEqual(closed, [], goes);
+  }
 });
 
 test("the end of a run opens the lobby again", async (t) => {

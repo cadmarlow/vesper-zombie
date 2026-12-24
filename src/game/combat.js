@@ -896,7 +896,8 @@ export class CombatSystem {
     this.run.reloadTime = 0;
     this.run.shellReload = null;
     this.view.viewModel?.stop();
-    this.input.mouse.aim = false;
+    // A mouse button still held aims again afterwards. A phone has a switch.
+    if (this.run.touch) this.input.mouse.aim = false;
     this.sound.melee();
     this.commands.updateHUD();
   }

@@ -27,6 +27,7 @@ export const RELEASES = [
           "Votre place vous attend pendant dix minutes. Le jeu se reconnecte seul, et une page rechargée propose de rentrer dans la partie avec votre équipement.",
           "Un ami peut entrer avec le code du salon, même si la partie a déjà commencé.",
           "Quand l’hôte s’en va, un autre joueur mène la partie et elle continue.",
+          "Un chargement trop long ne bloque plus l’équipe : la partie commence, et le retardataire la rejoint dès qu’il est prêt.",
           "Un invité qui change de fenêtre ne met plus toute l’équipe en pause.",
         ],
       },
@@ -38,11 +39,11 @@ export const RELEASES = [
         ],
       },
       {
-        title: "Sur téléphone",
+        title: "En main",
         items: [
-          "Le salon tient sur un écran en paysage : le code, l’équipe et le lancement restent visibles.",
+          "Sur téléphone, le salon tient en paysage : le code, l’équipe et le lancement restent visibles.",
           "Les commandes répondent dès la première seconde, même après un long chargement.",
-          "Maintenir la visée pendant un coup de couteau ne l’annule plus.",
+          "À la souris, la visée maintenue pendant un coup de couteau reprend aussitôt après.",
         ],
       },
     ],

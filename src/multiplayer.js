@@ -21,6 +21,7 @@ import { animatePickup } from "./maps/drops.js";
 import { LIFE } from "./content/drops.js";
 import { beginAssaultWave } from "./game/assault-director.js";
 import { deathDuration } from "./game/enemy-presentation.js";
+import { aimHeld, fireHeld } from "./game/input.js";
 import { releaseZombie } from "./creatures.js";
 
 import { ENEMIES, WEAPONS } from "./config.js";
@@ -35,6 +36,10 @@ const PURCHASE_PATIENCE = 4;
 /** Seconds during which somebody who was standing may still come back. */
 const GRACE = 25;
 const KIT_INTERVAL = 2;
+
+/** The others are gone, or never came: loading again would change nothing. */
+const failure = (code) =>
+  Object.assign(new Error(code), { name: "SessionError" });
 
 export class Session {
   constructor(net, { hostId, players, runId = net.room?.run }) {
@@ -340,9 +345,9 @@ export class Session {
     const flags =
       (p.crouched ? FLAGS.CROUCH : 0) |
       (p.sprinting ? FLAGS.SPRINT : 0) |
-      (g.input.mouse.fire && g.run.shotTimer > 0 ? FLAGS.FIRING : 0) |
+      (fireHeld(g.input) && g.run.shotTimer > 0 ? FLAGS.FIRING : 0) |
       (g.run.downed ? FLAGS.DOWN : 0) |
-      (g.input.mouse.aim ? FLAGS.AIM : 0) |
+      (aimHeld(g.input) && !(g.run.meleeTimer > 0) ? FLAGS.AIM : 0) |
       (g.run.eliminated ? FLAGS.DEAD : 0) |
       (rescueTarget ? FLAGS.REVIVING : 0) |
       (g.run.bodyCamera?.lightOn ? FLAGS.LIGHT : 0) |
@@ -701,12 +706,11 @@ export class Session {
     return true;
   }
   ready() {
-    if (
-      !this.net.room ||
-      this.net.room.run !== this.runId ||
-      this.net.room.started === false
-    )
-      return Promise.reject(new Error("session-lost"));
+    const open = () => {
+      const { room } = this.net;
+      return !!room && room.run === this.runId && room.started !== false;
+    };
+    if (!open()) return Promise.reject(failure("session-lost"));
     return new Promise((resolve, reject) => {
       let done = false;
       const finish = (error) => {
@@ -727,12 +731,14 @@ export class Session {
         }),
         // The signal may have gone by while the line was cut.
         this.net.on("resumed", (m) => m.live && say()),
+        // Over before this page came in: no signal will ever come.
+        this.net.on("room", () => open() || finish(failure("session-lost"))),
       ];
       const timer = setTimeout(
-        () => finish(new Error("players-not-ready")),
+        () => finish(failure("players-not-ready")),
         90000,
       );
-      this.cancelReady = () => finish(new Error("session-lost"));
+      this.cancelReady = () => finish(failure("session-lost"));
       say();
     });
   }
@@ -895,7 +901,8 @@ export class Session {
     this.pendingDamage.length = 0;
     this.pendingPurchase = null;
     if (!g?.run.world) return;
-    if (this.host) this.takeOver();
+    // Before the run begins there is nothing to take over: it starts here.
+    if (this.host) this.entered && this.takeOver();
     else if (was) this.stepDown();
     else this.replica.rebase();
     if (!this.entered) return;

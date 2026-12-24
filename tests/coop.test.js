@@ -282,6 +282,25 @@ test("a guest carries the run on when the host is gone", () => {
   assert.deepEqual([session.host, run.enemies.length], [false, 0]);
 });
 
+test("a run whose host never came in starts whole under another one", () => {
+  const { session, heard, mission } = page(2, 1);
+  session.entered = false;
+  const { nextSpawn } = mission;
+  heard.get("host")({ id: 2, run: 4 });
+  assert.equal(session.host, true);
+  assert.equal(mission.nextSpawn, nextSpawn, "the same respite");
+  assert.ok(!mission.settled, "those who lie in wait are still to be placed");
+});
+
+test("a run that ends while a player comes in lets them go", async () => {
+  const { session, net, heard } = page(2, 1);
+  net.ready = () => {};
+  const entering = session.ready();
+  Object.assign(net.room, { started: false });
+  heard.get("room")(net.room);
+  await assert.rejects(entering, { message: "session-lost" });
+});
+
 test("a cut line gives the last one standing time to come back", () => {
   const { session, run, heard } = page(1, 1);
   walk({ session }, 2, 3, 3);

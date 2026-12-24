@@ -85,6 +85,9 @@ export function createLauncher({
       sound.setMusicTrack?.(settings.musicTrack);
       void sound.init().catch(() => {});
       const selection = getSelection();
+      // Held from here on, before anything is downloaded: a line cut on the way
+      // in, or while a phone is being turned, is not a player who gave up.
+      if (coop) net.run = coop.run;
       const request = {
         map: coop?.map || selection.map,
         difficulty: coop?.difficulty || selection.difficulty,

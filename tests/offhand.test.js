@@ -373,6 +373,18 @@ test("the knife frees the grenade of the hand that draws it", () => {
   assert.equal(run.projectiles.length, 1);
 });
 
+test("a button held through the knife brings the sights back", () => {
+  const { combat, run } = thrower();
+  combat.input.mouse.aim = true;
+  combat.melee();
+  assert.equal(combat.input.mouse.aim, true);
+  // On a phone it is a switch: the knife turns it off.
+  run.touch = true;
+  run.meleeTimer = 0;
+  combat.melee();
+  assert.equal(combat.input.mouse.aim, false);
+});
+
 /** A guest's view of the projectiles of the host. */
 function guest() {
   const remoteProjectiles = new Map();

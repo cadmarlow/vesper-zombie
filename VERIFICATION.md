@@ -6,13 +6,17 @@ Les rapports et captures mentionnés dans l’historique sont des fichiers de tr
 
 Vérifié le 24 décembre 2026 sous Node.js 24, dans un conteneur Linux sans carte graphique.
 
-- 261 tests unitaires et réseau réussis, imports, formatage et compilation de production.
-- `coop-ward-check` joue une partie entière au Pavillon 13 avec deux puis trois navigateurs : circuit actionné par l’invité, coupure, page rechargée, départ définitif de l’hôte, arrivée d’un ami en cours de partie, badge, alarme et sortie commune.
+- 267 tests unitaires et réseau réussis, imports, formatage et compilation de production, aussi depuis un clone neuf.
+- `coop-ward-check` joue une partie entière au Pavillon 13 avec deux puis trois navigateurs : circuit actionné par l’invité, coupure, page rechargée, départ définitif de l’hôte, arrivée d’un ami en cours de partie, badge, alarme et sortie commune. La même partie passe avec le moteur WebGPU.
 - `coop-check` et `foundation-check` couvrent l’Abbaye jusqu’à quatre joueurs, dont la reprise de la partie par un coéquipier.
+- Trois départs difficiles joués dans de vraies pages : la connexion de l’hôte coupée pendant le chargement, un hôte trop lent remplacé puis de retour, un hôte qui recharge sa page. L’équipe finit réunie à chaque fois.
 - Les 27 suites de `verify:full` ont été lancées, appels de dessin WebGL neutralisés pour tenir la cadence sans carte graphique : elles valident les règles, les commandes et les ressources, pas l’image. Seule la comparaison de pixels de `thermal-check` n’a pas pu être faite.
-- Écrans du salon, du Pavillon 13 et de l’Abbaye regardés avec le vrai rendu WebGL logiciel, aux formats iPhone 13, iPhone SE et Pixel 7 émulés.
+- Images regardées avec un vrai rendu logiciel : Pavillon 13 et Abbaye en WebGPU et en WebGL, salon aux formats iPhone 13, iPhone SE et Pixel 7 émulés.
+- `relay-load-check` : 1 000 joueurs dans 250 salons sur une machine locale, aucun message perdu.
 
-Non vérifié pour cette version : WebKit, WebGPU, un téléphone physique, et la fluidité sur une vraie carte graphique.
+Poids sur un téléphone émulé (Pixel 7 en paysage, WebGL 2), 6.2.0 puis 6.3.0 : 27 puis 28 Mo téléchargés avant de jouer au Pavillon 13, 27 puis 33 Mo à l’Abbaye ; mémoire graphique estimée de 220 à 290 Mo et de 205 à 370 Mo.
+
+Non vérifié pour cette version : WebKit, un téléphone physique, et la fluidité sur une vraie carte graphique.
 
 Sur une machine sans carte graphique, `VESPER_GL=1` masque WebGPU et `VESPER_BLIND=1` saute le dessin pour les contrôles de règles.
 
