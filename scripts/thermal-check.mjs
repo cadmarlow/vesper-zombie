@@ -75,9 +75,11 @@ try {
       result.renders > 5 &&
         result.renders <= (result.elapsed * frameRate) / 1000 + 2,
     );
+    // A slow image is simulated in several steps, never the other way round.
     check(
-      `${frameRate} FPS keeps simulation and presentation together`,
-      result.renders === result.updates,
+      `${frameRate} FPS keeps the game at its normal speed`,
+      result.updates >= result.renders &&
+        Math.abs(result.time - result.elapsed / 1000) < 0.12,
     );
   }
   await page.evaluate(() => window.__vesper.pause());
