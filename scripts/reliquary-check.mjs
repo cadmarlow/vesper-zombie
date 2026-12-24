@@ -8,9 +8,15 @@ import { openGameAudit } from "./game-audit.mjs";
 const out = process.env.RELIC_OUTPUT || "artifacts/reliquary";
 fs.mkdirSync(out, { recursive: true });
 const report = { views: [], errors: [] };
-const server = createStaticServer();
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-process.env.VESPER_URL = `http://127.0.0.1:${server.address().port}`;
+// VESPER_DEV_URL: a dev server, when nothing has been built.
+const server =
+  process.env.VESPER_URL || process.env.VESPER_DEV_URL
+    ? null
+    : createStaticServer();
+if (server) {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  process.env.VESPER_URL = `http://127.0.0.1:${server.address().port}`;
+}
 const browser = await chromium.launch({
   headless: true,
   ...chromiumOptions,
@@ -31,7 +37,8 @@ try {
     page.on("console", (m) => {
       if (m.type() === "error") report.errors.push(m.text());
     });
-    await openGameAudit(page, "abbey");
+    // It reads counters of the WebGL renderer.
+    await openGameAudit(page, "abbey", { gl: true });
     await page.click("#play-button");
     await page.waitForFunction(
       () => window.__vesper?.state === "playing",
@@ -104,7 +111,7 @@ try {
               right: rect.right,
               bottom: rect.bottom,
             },
-            lid: b.lid.rotation.x,
+            lid: b.machine.parts.lid.rotation.x,
             cache: g.world.boxDisplays?.size || 0,
           };
         });
@@ -175,8 +182,8 @@ try {
       await step(1);
       const closed = await page.evaluate(
         () =>
-          window.__vesper.world.interactions.find((i) => i.kind === "box").lid
-            .rotation.x,
+          window.__vesper.world.interactions.find((i) => i.kind === "box")
+            .machine.parts.lid.rotation.x,
       );
       assert(Math.abs(closed) < 0.03, "lid closes after collection");
       // Capture the authored legendary presentation without changing the live loot table.
@@ -218,5 +225,5 @@ try {
 } finally {
   fs.writeFileSync(`${out}/report.json`, JSON.stringify(report, null, 2));
   await browser.close();
-  await new Promise((resolve) => server.close(resolve));
+  if (server) await new Promise((resolve) => server.close(resolve));
 }

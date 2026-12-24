@@ -1,4 +1,4 @@
-import { chromiumOptions } from "./browser.mjs";
+import { chromiumOptions, engines } from "./browser.mjs";
 import { chromium, webkit, devices } from "@playwright/test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -190,7 +190,7 @@ try {
   await context.close();
   await browser.close();
 
-  for (const engine of ["chromium", "webkit"]) {
+  for (const engine of engines(["chromium", "webkit"])) {
     browser =
       engine === "chromium"
         ? await chromium.launch({
@@ -215,6 +215,13 @@ try {
     for (const [profile, options] of profiles) {
       const context = await browser.newContext(options);
       await observeAudio(context);
+      // The reticle is an option now, and the only visible trace of the aim.
+      await context.addInitScript(() =>
+        localStorage.setItem(
+          "vesper-settings",
+          JSON.stringify({ reticle: true }),
+        ),
+      );
       page = await context.newPage();
       observe(page, `${engine}-${profile}`);
       const touch = !!options.hasTouch;
@@ -261,8 +268,14 @@ try {
         check(`${label}: crouch works`, true);
         if (touch) await press('[data-action="crouch"]', true);
         else await page.keyboard.press("KeyC");
-        const mouseAvailable =
-          touch || (await page.evaluate(() => !!document.pointerLockElement));
+        const locked = () => page.evaluate(() => !!document.pointerLockElement);
+        // The click on Play may be too old once the map is there: the first
+        // one in the game captures the mouse then.
+        if (!touch && !(await locked())) {
+          await page.mouse.click(720, 450);
+          await page.waitForTimeout(500);
+        }
+        const mouseAvailable = touch || (await locked());
         if (!mouseAvailable) {
           if (engine !== "webkit")
             throw new Error(`${label}: pointer lock unavailable`);
@@ -307,11 +320,11 @@ try {
         if (touch) await press("#hud-pause", true);
         else await page.keyboard.press("Escape");
         await page.locator("#pause:not(.hidden)").waitFor();
-        const time = await page.locator("#session-timer").innerText();
+        const time = await page.locator("#record-time").innerText();
         await page.waitForTimeout(1200);
         check(
           `${label}: pause freezes timer`,
-          (await page.locator("#session-timer").innerText()) === time,
+          (await page.locator("#record-time").innerText()) === time,
         );
         await press("#pause-settings", touch);
         for (const quality of ["low", "medium", "high"])

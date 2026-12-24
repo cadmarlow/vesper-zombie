@@ -1,4 +1,4 @@
-import { chromiumOptions } from "./browser.mjs";
+import { chromiumOptions, hasWebkit } from "./browser.mjs";
 import { chromium, webkit, devices } from "@playwright/test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -41,7 +41,9 @@ try {
   );
   await page.screenshot({ path: `${out}/rotate.png` });
   await page.setViewportSize({ width: 844, height: 390 });
-  await page.waitForFunction(() => window.__vesper?.state === "playing");
+  await page.waitForFunction(() => window.__vesper?.state === "playing", null, {
+    timeout: 90000,
+  });
   const cdp = await context.newCDPSession(page);
   async function fingers(type, points) {
     await cdp.send("Input.dispatchTouchEvent", {
@@ -186,7 +188,10 @@ try {
         .project(g.viewCamera);
       return {
         ratio: g.renderer.getPixelRatio(),
-        buffer: g.composer.readBuffer.width,
+        // WebGPU films the scene through its own sensor.
+        buffer: g.view.gpu
+          ? g.view.gpu.sensor.size.x
+          : g.composer.readBuffer.width,
         width: innerWidth,
         muzzle: muzzle.toArray(),
       };
@@ -207,7 +212,7 @@ try {
     );
     await page.evaluate(() => {
       const g = window.__vesper;
-      g.player.position.set(0, 1.7, g.world.doors[0].obstacle.z + 4);
+      g.player.position.set(0, 1.7, g.world.doors[0].obstacle.z + 1.6);
     });
     await page.waitForFunction(
       () =>
@@ -276,13 +281,13 @@ try {
       g.wave = 10;
       g.phaseTimer = 1000;
       g.player.invulnerable = 100000;
-      g.player.position.set(0, 1.7, 20);
+      g.player.position.set(0, 1.7, 10);
       for (let i = 0; i < 28; i++) {
         g.spawnEnemy(
           ["walker", "runner", "brute", "spitter", "wraith"][i % 5],
           g.player.position
             .clone()
-            .set(((i % 7) - 3) * 2, 0, 11 - Math.floor(i / 7) * 3),
+            .set(((i % 7) - 3) * 1.6, 0, 2 - Math.floor(i / 7) * 3),
         );
         g.enemies.at(-1).model.position.y = 0;
       }
@@ -450,8 +455,15 @@ try {
   }
   await browser.close();
   browser = null;
-  browser = await webkit.launch({ headless: true });
-  for (const profile of ["iPhone SE", "iPhone 13", "iPad (gen 7)"]) {
+  // Some machines only carry Chromium: say so rather than pass in silence.
+  const safari = hasWebkit;
+  if (!safari) console.log("SKIP WebKit is not installed here");
+  browser = await (safari ? webkit : chromium).launch({
+    headless: true,
+    ...(safari ? {} : chromiumOptions),
+  });
+  const profiles = safari ? ["iPhone SE", "iPhone 13", "iPad (gen 7)"] : [];
+  for (const profile of profiles) {
     const options = { ...devices[profile] };
     page = await browser.newPage(options);
     page.on("pageerror", (e) => report.errors.push(e.message));

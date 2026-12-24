@@ -51,7 +51,7 @@ function thrower(view, model, impulse) {
       if (!gibs || !material || triangles.length < 9) return;
       let cap = null;
       if (end) {
-        cap = hordeWound(end.radius, true);
+        cap = hordeWound(end.radius);
         cap.position.copy(end.position);
         cap.quaternion.setFromUnitVectors(UP, end.direction.clone().negate());
       }

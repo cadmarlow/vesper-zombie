@@ -38,6 +38,8 @@ export const icon = (name, cls = "") => {
     target:
       '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/>',
     chevron: '<path d="m9 5 7 7-7 7"/>',
+    pause: '<path stroke-width="2" d="M8 5v14M16 5v14"/>',
+    sprint: '<path d="m6 11 6-6 6 6M6 18l6-6 6 6"/>',
     shield:
       '<path d="m12 2 8 3v7c0 5-8 10-8 10S4 17 4 12V5z"/><path d="m8 12 3 3 5-6"/>',
     bullet: '<path d="M9 7 12 2l3 5v14H9zM9 16h6"/>',

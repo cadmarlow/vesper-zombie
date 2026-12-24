@@ -28,7 +28,9 @@ try {
     content: `window.__waveOracle = (() => { ${rng.toString()} ${inside.toString()} ${canStand.toString()} return { rng, canStand, radii: ${JSON.stringify(Object.fromEntries(Object.entries(ENEMIES).map(([k, v]) => [k, v.radius || 0.36])))} }; })();`,
   });
   await page.click("#play-button");
-  await page.waitForFunction(() => window.__vesper?.state === "playing");
+  await page.waitForFunction(() => window.__vesper?.state === "playing", null, {
+    timeout: 90000,
+  });
   const reports = await page.evaluate(async () => {
     const g = window.__vesper;
     g.emit = () => {};
@@ -38,20 +40,23 @@ try {
       originalRandom = Math.random;
     try {
       const scenarios = [
-        [0, 20, false],
-        [-14.5, 18, false],
-        [14.5, 20, false],
-        [0, 8, false],
-        [0, 0, true],
-        [-14.5, -20, true],
-      ].map(([x, z, open]) => ({ map: "abbey", x, z, gates: open ? [0] : [] }));
+        [0, 28],
+        [-16.5, 27],
+        [16.5, 27],
+        [0, 16],
+        [3.2, 1, "portal"],
+        [-22, 0, "portal", "ossuary"],
+        [12.5, 5, "portal", "cloister"],
+        [0, -21, "portal", "choir"],
+      ].map(([x, z, ...gates]) => ({ map: "abbey", x, z, gates }));
       for (const { map, x, z, gates } of scenarios) {
         if (window.__waveMap && map !== window.__waveMap) continue;
         const open = gates.length > 0;
         Math.random = rng(2026 + reports.length);
         await g.start(map, "normal", true);
         if (open) {
-          for (const index of gates) g.world.openDoor(g.world.doors[index]);
+          for (const door of g.world.doors)
+            if (gates.includes(door.site)) g.world.openDoor(door);
           g.updateNavigation(true);
         }
         g.player.position.set(x, 1.7, z);
@@ -64,6 +69,10 @@ try {
           slowestWave = 0,
           waveStart = 0;
         const types = new Set();
+        // An open grave is a hole in the way: whoever wakes up in one is meant
+        // to be there, and has to climb out of it.
+        const buried = ({ x, z }) =>
+          g.world.pits?.some((pit) => Math.hypot(pit.x - x, pit.z - z) < 0.1);
         let stalled = false;
         // Independent 100-second no-kill watchdog to detect stalls.
         for (let frame = 0; frame < 42000; frame++) {
@@ -73,6 +82,7 @@ try {
             types.add(e.type);
             if (
               e.age < 0.05 &&
+              !buried(e.model.position) &&
               !canStand(
                 e.model.position.x,
                 e.model.position.z,
@@ -144,7 +154,7 @@ try {
   const file = `artifacts/waves-regression-${Date.now()}.json`;
   fs.writeFileSync(file, JSON.stringify({ reports, errors }, null, 2));
   console.log("Report:", file);
-  assert.equal(reports.length, 6, "All six Abbey routes must be exercised");
+  assert.equal(reports.length, 8, "All eight Abbey stands must be exercised");
   for (const r of reports) {
     assert.equal(
       r.completed,

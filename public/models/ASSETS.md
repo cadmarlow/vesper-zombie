@@ -1,18 +1,20 @@
 # Survivor character
 
-`survivor.glb` is the Soldier / Vanguard character with Idle, Walk and Run animations from the Three.js r185 example assets, originally provided by Mixamo. Vesper supplies the weapon attachments, arm aiming, team visor tint, crouch and rescue presentation.
+`survivor.glb` is the teammate of co-op games, new in version 7.0.0. It is a modified [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) avatar, Professions/Police_Male_02 (MIT license, © 2020 Microsoft; notice in `public/licenses/ROCKETBOX-MIT.txt`): markings painted out, clothes darkened, hands closed on a weapon. The helmet lamp, the chest camera, the light sticks and the arm bands are original models. `scripts/survivor/build.mjs` builds it.
 
-- Source: https://github.com/mrdoob/three.js/blob/r185/examples/models/gltf/Soldier.glb
-- Three.js example and Mixamo attribution: https://github.com/mrdoob/three.js/blob/r185/examples/webgl_animation_skinning_blending.html
-- Adobe Mixamo usage terms: https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html
+Walks and runs come from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, funded by NSF EIA-0196217), trials 132_18, 35_18 and 104_37. Idles, falls and rises come from the Quaternius Universal Animation Library 1 and 2 (CC0 1.0). The aim, the grip of both hands and the feet are computed in game.
 
-Adobe permits the characters and animations in personal and commercial games. Keep the asset part of the game; do not redistribute it as a standalone asset library.
+The Mixamo character used until version 6.2.0 is no longer shipped. Keep the asset part of the game; do not redistribute it as a standalone asset library.
 
-# Zombie horde — version 4.0.0
+# Decor — version 7.0.0
+
+`decor/` holds the kits both maps are built from: `abbey`, `annex`, `ward`, `yard` and `machines`. They are original models authored for this project by the Blender scripts in `scripts/decor/`. Their dimensions, read by the collisions, are in `src/content/decor/`.
+
+# Zombie horde — versions 4.0.0 and 7.0.0
 
 `horde/` holds 18 zombie characters and the shared animation library `horde-anims.glb`. Each character exists as a desktop pack (`<id>.glb`: full/lite/far levels, 2048×1024 colour atlas) and a mobile pack (`<id>-mobile.glb`: lite/far, 1024×512). Every pack keeps the same 23-bone Rocketbox Biped skeleton, so one clip library animates all of them.
 
-The bodies are modified [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) avatars (MIT license, © 2020 Microsoft; notice in `public/licenses/ROCKETBOX-MIT.txt`). Their textures are repainted offline as decayed, bloodied corpses by `scripts/horde/build-characters.mjs`. The clips are retargeted from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, funded by NSF EIA-0196217) and the Quaternius Universal Animation Library 1 and 2 (CC0 1.0) by `scripts/horde/build-animations.mjs`, then extended with authored attacks, crawls and deaths.
+The bodies are modified [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) avatars (MIT license, © 2020 Microsoft; notice in `public/licenses/ROCKETBOX-MIT.txt`). Their textures are repainted offline as decayed, bloodied corpses by `scripts/horde/build-characters.mjs`. The 53 clips are retargeted from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, funded by NSF EIA-0196217) by `scripts/horde/build-animations.mjs`, then altered, with authored blows and crawls and simulated falls.
 
 | Type    | Packs                                                                                                  |
 | ------- | ------------------------------------------------------------------------------------------------------ |

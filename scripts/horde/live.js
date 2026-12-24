@@ -239,5 +239,3 @@ prepareHorde(params.has("mobile"))
   .catch((e) => {
     window.live.error = String(e.stack || e);
   });
-import { solveLeg } from "../../src/horde/animator.js";
-window.live.solveLeg = solveLeg;

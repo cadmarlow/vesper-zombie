@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { PerspectiveCamera, Vector3 } from "three";
 import { Navigation } from "../src/logic.js";
 import { ambushPoint, WardMission } from "../src/maps/ward/gameplay.js";
+import { BodyCamera } from "../src/game/body-camera.js";
 
 function scene() {
   const camera = new PerspectiveCamera();
@@ -22,6 +23,11 @@ function scene() {
   const mission = Object.assign(Object.create(WardMission.prototype), {
     run,
     view,
+    body: Object.assign(Object.create(BodyCamera.prototype), {
+      run,
+      view,
+      lightOn: true,
+    }),
     sound: { noise() {}, tone() {} },
     nextPounce: 0,
     circuits: 1,
@@ -90,9 +96,9 @@ test("Crouching in darkness does not wake a dormant infected, aiming a light doe
   const { run, mission, runner } = scene();
   run.player.crouched = true;
   runner.model.position.z = -5;
-  mission.lightOn = false;
+  mission.body.lightOn = false;
   assert.equal(mission.pace(runner, 5, false), 0);
-  mission.lightOn = true;
+  mission.body.lightOn = true;
   assert.equal(mission.pace(runner, 5, true), 0);
   assert.ok(mission.pace(runner, 5, false) > 0);
 });
@@ -121,16 +127,16 @@ test("A hunter pauses once in the beam and charges if the player looks away", ()
   const { mission, runner, run } = scene();
   runner.model.position.z = -6;
   Object.assign(runner, { id: 5, awake: true, stalking: true });
-  mission.lightOn = true;
+  mission.body.lightOn = true;
   assert.ok(mission.pace(runner, 6, true) > 0);
   assert.equal(runner.stareUntil, undefined);
   assert.equal(mission.pace(runner, 6, false), 0);
   run.time += 0.35;
   assert.equal(mission.pace(runner, 6, false), 0);
-  mission.lightOn = false;
+  mission.body.lightOn = false;
   assert.ok(mission.pace(runner, 6, false) > 0);
   assert.equal(runner.stalking, false);
-  mission.lightOn = true;
+  mission.body.lightOn = true;
   assert.ok(mission.pace(runner, 6, false) > 0);
 });
 test("A hunter cannot be pinned indefinitely and gunfire breaks its stare", () => {
@@ -146,7 +152,7 @@ test("A hunter cannot be pinned indefinitely and gunfire breaks its stare", () =
       heardShots: 0,
     });
     run.player.shots = 0;
-    mission.lightOn = true;
+    mission.body.lightOn = true;
     assert.equal(mission.pace(runner, 6, false), 0);
     assert.equal(mission.canPounce(runner, 4.3), false);
     if (cue === "time") run.time += 1.4;

@@ -48,15 +48,15 @@ try {
       g.phaseTimer = 1e6;
       g.player.invulnerable = 1e6;
       for (const e of g.enemies) e.health = 0;
-      g.player.position.set(0, 1.7, 20);
+      g.player.position.set(0, 1.7, 28);
       g.yaw = 0;
       g.pitch = -0.32;
       const ids = [];
       for (const [x, z] of [
-        [-0.8, 15.2],
-        [0.7, 15.0],
-        [-0.2, 14.4],
-        [1.2, 14.2],
+        [-0.8, 23.2],
+        [0.7, 23.0],
+        [-0.2, 22.4],
+        [1.2, 22.2],
       ]) {
         g.spawnEnemy("walker", g.player.position.clone().set(x, 0, z));
         const e = g.enemies.at(-1);
@@ -67,7 +67,7 @@ try {
       const random = Math.random;
       Math.random = () => 0.2;
       try {
-        g.explode(g.player.position.clone().set(0.2, 0.3, 14.8), null);
+        g.explode(g.player.position.clone().set(0.2, 0.3, 22.8), null);
       } finally {
         Math.random = random;
       }
@@ -147,7 +147,7 @@ try {
     await page.evaluate((ids) => {
       const g = window.__vesper;
       const e = g.enemies.find((e) => e.id === ids[0]);
-      e.model.position.set(0.1, 0, 19.0);
+      e.model.position.set(0.1, 0, 27.0);
       e.attack = 0;
     }, blast.ids);
     const attack = await page.evaluate(async (ids) => {
@@ -183,7 +183,7 @@ try {
     // Leg shots add up to crippling; the lower-leg volumes vanish.
     const legs = await page.evaluate(async () => {
       const g = window.__vesper;
-      g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 16));
+      g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 24));
       const e = g.enemies.at(-1);
       e.model.position.y = 0;
       e.health = e.maxHealth = 400;
@@ -203,7 +203,7 @@ try {
     // Real rounds at a forearm: the arm tears off at the elbow.
     const arm = await page.evaluate(async () => {
       const g = window.__vesper;
-      g.spawnEnemy("walker", g.player.position.clone().set(0.3, 0, 16.8));
+      g.spawnEnemy("walker", g.player.position.clone().set(0.3, 0, 24.8));
       const e = g.enemies.at(-1);
       e.model.position.y = 0;
       e.health = e.maxHealth = 150;
@@ -246,10 +246,61 @@ try {
     assert(arm.gibs >= 1, `${profile}: the forearm falls as a gib`);
     assert.equal(arm.volumes, 0, `${profile}: the lost forearm cannot be hit`);
     report.checks.push(`${profile}: forearm shot off`);
+    // Legs lost with a foot still in the air, as the body comes to a stop.
+    const stride = await page.evaluate(async () => {
+      const g = window.__vesper,
+        frame = () => new Promise((r) => requestAnimationFrame(r)),
+        bodies = [];
+      for (let i = 0; i < 6; i++) {
+        g.spawnEnemy(
+          i % 2 ? "runner" : "walker",
+          g.player.position.clone().set(-1 + i * 0.5, 0, 15 + (i % 3)),
+        );
+        const e = g.enemies.at(-1);
+        e.model.position.y = 0;
+        e.health = e.maxHealth = 4000;
+        bodies.push(e);
+      }
+      await new Promise((r) => setTimeout(r, 900));
+      for (const e of bodies) e.speedFactor = 0.001;
+      let raised = 0;
+      const left = new Set(bodies);
+      for (let i = 0; i < 90 && left.size; i++) {
+        await frame();
+        for (const e of left) {
+          if (!(e.model.userData.horde.anim.lastStep >= 0)) continue;
+          raised++;
+          left.delete(e);
+          e.model.updateMatrixWorld(true);
+          const position = e.model.userData.legs[0].root.getWorldPosition(
+            e.model.position.clone(),
+          );
+          const direction = position.clone().sub(g.camera.position).normalize();
+          g.damageEnemy(e, 2600, false, { position, direction, leg: true });
+        }
+      }
+      const time = g.run.time;
+      await new Promise((r) => setTimeout(r, 900));
+      const result = {
+        raised,
+        crawling: bodies.filter(
+          (e) => e.crawler && e.model.userData.horde.anim.crawling,
+        ).length,
+        time: g.run.time - time,
+      };
+      for (const e of bodies) g.damageEnemy(e, 1e6, false);
+      return result;
+    });
+    assert(stride.raised > 0, `${profile}: a body stops on a raised foot`);
+    assert.equal(stride.crawling, stride.raised, `${profile}: it crawls`);
+    assert(stride.time > 0.3, `${profile}: the game goes on`);
+    report.checks.push(
+      `${profile}: ${stride.raised} bodies maimed in mid-stride`,
+    );
     // A close headshot throws blood onto the view.
     const splash = await page.evaluate(async () => {
       const g = window.__vesper;
-      g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 18.3));
+      g.spawnEnemy("walker", g.player.position.clone().set(0, 0, 26.3));
       const e = g.enemies.at(-1);
       e.model.position.y = 0;
       e.health = 1;
@@ -268,7 +319,7 @@ try {
       g.weapon.ammo = 12;
       g.shoot();
       await new Promise((r) => setTimeout(r, 100));
-      return document.querySelectorAll(".screen-blood").length;
+      return g.view.lensSplash?.strength ?? 0;
     });
     assert(splash > 0, `${profile}: close headshot splashes the view`);
     report.checks.push(`${profile}: screen blood on a close kill`);

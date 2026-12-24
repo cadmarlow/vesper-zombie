@@ -25,13 +25,12 @@ import {
 export class InteractionSystem {
   constructor(
     { run, view, input, sound, emit },
-    { updateHUD, updateNavigation, burst, setGun, announce, useTonic },
+    { updateHUD, updateNavigation, setGun, announce, useTonic },
   ) {
     Object.assign(this, { run, view, input, sound, emit });
     this.commands = {
       updateHUD,
       updateNavigation,
-      burst,
       setGun,
       announce,
       useTonic,
@@ -135,10 +134,7 @@ export class InteractionSystem {
       case "map":
         break;
       case "door":
-        this.emit("toast", {
-          title: "Nouvelle zone ouverte",
-          text: "Le générateur et les machines d’atouts sont accessibles.",
-        });
+        this.emit("toast", { title: i.name, text: i.within, duration: 4200 });
         break;
       case "box":
         this.emit("toast", {
@@ -156,11 +152,8 @@ export class InteractionSystem {
         });
         break;
       case "power":
-        this.commands.burst(
-          i.position.clone().add(new T.Vector3(0, 1, 0)),
-          0xa8e9ef,
-          24,
-          0.8,
+        this.view.combatEffects.arc(
+          i.position.clone().add(new T.Vector3(0, 0.5, 0)),
         );
         this.emit("announce", {
           eyebrow: "LE CIRCUIT EST RÉTABLI",
@@ -193,8 +186,9 @@ export class InteractionSystem {
         break;
       }
       default:
-        if (PERKS[i.kind] && !this.commands.useTonic(i.kind, cost))
-          this.run.player.points += cost;
+        if (!PERKS[i.kind]) break;
+        if (this.commands.useTonic(i.kind, cost)) i.pulse = 1;
+        else this.run.player.points += cost;
     }
     this.commands.updateHUD();
   }
@@ -256,6 +250,25 @@ export class InteractionSystem {
       duration: 4000,
     });
     this.sound.wave();
+  }
+  /** Readies the weapon the box offers, or the finish the altar would give. */
+  foresee() {
+    const { run } = this,
+      vm = this.view.viewModel,
+      held = run.weapons[run.slot],
+      level = (held.level || 0) + 1;
+    const ready = (id, level) =>
+      vm?.expects(id) && vm.load(id, level).catch(() => {});
+    for (const i of run.world.interactions) {
+      if (i.kind === "box" && i.offered) ready(i.offered, 0);
+      else if (
+        i.kind === "upgrade" &&
+        run.world.power &&
+        level <= MAX_UPGRADE &&
+        interactionDistance(i, run.player.position) < 8
+      )
+        ready(held.id, level);
+    }
   }
   receiveWeapon(id) {
     if (!WEAPONS[id]) return;

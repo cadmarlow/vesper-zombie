@@ -1,6 +1,6 @@
 {
   "name": "necrose-survival",
-  "version": "6.2.0",
+  "version": "6.3.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -35,6 +35,7 @@
     "test:crawlers": "node scripts/crawler-check.mjs",
     "relay": "node server/index.js",
     "test:coop": "node scripts/coop-check.mjs",
+    "test:coop-ward": "node scripts/verify.mjs coop-ward-check",
     "test:deep": "node scripts/deep-play-check.mjs",
     "lint": "node scripts/architecture-check.mjs",
     "verify": "node scripts/verify.mjs",

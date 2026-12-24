@@ -1,4 +1,6 @@
 import { ENEMY_ACTIONS } from "../game/enemy-actions.js";
+import { risen } from "../game/arrival.js";
+import { PLAYER_FLAGS } from "../../server/protocol.js";
 
 const PICKUP_TYPES = ["health", "ammo", "double", "insta"];
 // Tuple ordering is part of the wire contract, independent from registry order.
@@ -16,7 +18,15 @@ export function snapshot(context, players, id, tick, me) {
     timer: +g.run.phaseTimer.toFixed(1),
     remaining: g.run.remaining,
     power: g.run.world.power ? 1 : 0,
-    ...(g.run.mapGameplay ? { mapState: g.run.mapGameplay.snapshot() } : {}),
+    ...(g.run.mapGameplay
+      ? {
+          mapState: g.run.mapGameplay.snapshot(),
+          g: g.run.mapGameplay.gripped(),
+          l: g.run.enemies
+            .filter((e) => e.prone && !e.dead)
+            .map((e) => [e.id, +risen(e).toFixed(3)]),
+        }
+      : {}),
     doors: g.run.world.doors.map((d) => [d.id, d.open ? 1 : 0]),
     box: box
       ? [
@@ -101,7 +111,7 @@ export function snapshot(context, players, id, tick, me) {
         p.level,
         p.health,
         p.maxHealth,
-        p.flags,
+        p.flags | (p.away ? PLAYER_FLAGS.AWAY : 0),
         p.points,
         p.grenades,
       ]),

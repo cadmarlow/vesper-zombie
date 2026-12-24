@@ -1,5 +1,27 @@
 # NÉCROSE — Asset provenance
 
+## Version 7.0.0 — Caméra embarquée
+
+Both maps, the infected, the hands and the weapons are rebuilt. Everything below is made offline by scripts of this repository; nothing is generated at runtime and the game calls no external service. No Call of Duty asset, map, logo or audio sample is included.
+
+**Decor.** `public/models/decor/` holds the kits `abbey`, `annex`, `ward`, `yard` and `machines` (masonry, furniture, medical and industrial equipment, corpses under sheets, graves, the coin-fed dispensers and what the dead drop). They are original models written as Blender scripts in `scripts/decor/<kit>/`, with cloth and ropes simulated offline and grime baked into vertex colours. No external model was used.
+
+**Surfaces.** The sets listed in `scripts/surfaces/sets/` (tiles, peeling paint, formwork, masonry, cobbles, lime render, mud, stacked bones, winding sheets…) are modelled from height fields by `scripts/surfaces/build.mjs`. Part of their fine detail is taken from the CC0 Poly Haven scans credited below. The atlas of marks (blood, rust, soot, bullet holes, handwriting) in `public/textures/decals/` is procedural and original.
+
+**Sky.** The night sky of the abbey is painted by `scripts/sky/build.mjs`.
+
+**Sound of the places and of the fights.** `public/audio/place/` and `public/audio/abbey.mp3` are synthesised by `scripts/ambience/build.mjs`: doors, chains, thunder, breath, footfalls, impacts by material, cartridges, explosions. Two sources come from the existing banks credited below: the moans of the horde, slowed down behind the wind, and two shots of the armory under the blast.
+
+**Infected.** The 18 bodies are repainted and partly remodelled (open wounds, torn cloth, entrails, stumps) from the same Microsoft Rocketbox avatars (MIT licence). Their eyes no longer glow.
+
+**Motion.** `public/models/horde/horde-anims.glb` now holds 53 clips. They come from the [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu/), trials 09_01, 16_35, 35_18, 77_19, 91_17, 91_25, 91_26, 104_19, 104_37, 104_53, 111_03, 120_22, 132_18, 133_01, 137_15, 137_16, 137_33, 137_42, 139_02, 139_17, 139_18, 140_01, 140_02, 140_03, 140_06, 140_08, 142_07, 142_12 and 143_01, then altered by the scripts in `scripts/horde/`. Falls and bodies on the ground are simulated. Feet, flinches and mirrored variants are computed in game. The library no longer contains any Quaternius clip.
+
+**Teammates.** `public/models/survivor.glb` is derived from the Rocketbox avatar Professions/Police_Male_02 (MIT licence) by `scripts/survivor/build.mjs`, with original equipment. Its walks and runs are CMU trials 132_18, 35_18 and 104_37; its idles, falls and rises come from the [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 1 and 2 (CC0 1.0). It replaces the Mixamo soldier of the former versions.
+
+**Hands and weapons.** Gloves and sleeves are a new original sculpt (`scripts/armory/blender/arms/`) on the arm skeleton of the Rocketbox avatar Professions/Military_Male_01, whose MIT notice therefore still applies. The weapons and the knife are original models with new relief and wear bakes. The walnut texture is no longer used.
+
+**Menu art.** `public/art/abbey.webp` is now a picture taken in the game, on the rebuilt map.
+
 ## Version 6.2 — Main menu
 
 The new [menu illustration and generation prompt](docs/necrose-art.md) are documented separately. The title mark and app icons are original. The six transparent inventory renders in `public/art/arsenal/` are generated from the game models with `node scripts/armory/previews.mjs` while the Vite dev server is running. The former cover images and playable levels for Boréal, Néréide and Lacuna have been retired. Earlier production notes below are historical.
@@ -54,6 +76,8 @@ The six first-person weapons, their arms, surfaces and sounds are rebuilt from s
 **Tools.** Blender 4.5 LTS (Cycles bakes), glTF Transform, meshoptimizer, Sharp and ffmpeg-static are development tools only; none ships with the game.
 
 ## Version 4.0.0 — the horde
+
+The bodies and the skeleton are still those described here; version 7.0.0 replaced their paint and every clip (see above).
 
 The zombies are rebuilt from open assets and offline tooling. Nothing is generated at runtime and the game calls no external service. The earlier generated-model attempt (unreleased 3.3–3.5 work) is not shipped; its files are archived outside the build in `art/zombies/`.
 

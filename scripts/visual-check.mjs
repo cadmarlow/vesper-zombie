@@ -62,8 +62,8 @@ try {
         g.world.openDoor(g.world.doors[0]);
         g.updateNavigation(true);
         g.world.setPower();
-        g.player.position.set(0, 1.7, 18);
-        g.yaw = -0.22;
+        g.player.position.set(0, 1.7, 29);
+        g.yaw = -0.06;
         g.pitch = 0.04;
       });
       await page.waitForTimeout(4200);
@@ -103,16 +103,20 @@ try {
           g.setGun();
           g.reload();
         });
-        await page.waitForTimeout(620);
+        // The gesture follows the game's clock, which a busy machine slows down.
+        assert(
+          await page
+            .waitForFunction(
+              () => window.__vesper.gun.userData.magazine.position.y < -0.08,
+              null,
+              { timeout: 8000 },
+            )
+            .catch(() => null),
+          "Magazine leaves the weapon during reload",
+        );
         await page.screenshot({
           path: `${out}/reload-${mobile ? "mobile" : "desktop"}.png`,
         });
-        assert(
-          await page.evaluate(
-            () => window.__vesper.gun.userData.magazine.position.y < -0.08,
-          ),
-          "Magazine leaves the weapon during reload",
-        );
         report.checks.push(
           `Six weapon models and mechanical reload: ${mobile ? "mobile" : "desktop"}`,
         );
@@ -132,7 +136,7 @@ try {
         for (let i = 0; i < 5; i++) {
           g.spawnEnemy(
             ["walker", "runner", "brute", "spitter", "wraith"][i],
-            g.player.position.clone().set((i - 2) * 1.5, 0, 11),
+            g.player.position.clone().set((i - 2) * 1.2, 0, 23.5),
           );
           const e = g.enemies.at(-1);
           e.model.position.y = 0;
@@ -159,9 +163,9 @@ try {
               g.player.position
                 .clone()
                 .set(
-                  ((g.enemies.length % 7) - 3) * 2,
+                  ((g.enemies.length % 7) - 3) * 1.2,
                   0,
-                  -5 - Math.floor(g.enemies.length / 7) * 2,
+                  11 - Math.floor(g.enemies.length / 7) * 2,
                 ),
             );
             g.enemies.at(-1).model.position.y = 0;

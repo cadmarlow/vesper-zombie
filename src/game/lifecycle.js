@@ -1,4 +1,5 @@
 import { mapDefinition } from "../maps/catalog.js";
+import { prepareMap } from "../maps/builders.js";
 import { createMapGameplay } from "../maps/gameplay.js";
 import { prepareSurvivor } from "../survivor.js";
 import { zombieModel } from "../creatures.js";
@@ -6,22 +7,30 @@ import * as T from "three";
 import { prepareSurfaces, setSurfaceQuality } from "../surfaces.js";
 import { releaseZombie } from "../creatures.js";
 import { prepareCreatureSkins } from "../creature-head.js";
-import { hordeTextures, prepareHorde } from "../horde/library.js";
-import { HordeEyes } from "../horde/eyes.js";
+import { hordeTextures, prepareHorde, streamHorde } from "../horde/library.js";
 import { HordeGibs } from "../horde/gibs.js";
 import { HordeAudio } from "../horde/voice.js";
 import { CombatEffects } from "../combat-effects.js";
+import { createGrenade } from "../effects/grenade.js";
 import { captureEnvironment, ContactShadows } from "../rendering.js";
 import { World } from "../world.js";
 import { disposeModel } from "../resources.js";
 
-import { ENEMIES, DIFFICULTIES, MAPS } from "../config.js";
+import { ENEMIES, DIFFICULTIES, MAPS, WEAPONS } from "../config.js";
 import { newWeapon, Navigation } from "../logic.js";
 import { ViewModel } from "../armory/viewmodel.js";
+import { createWeaponSync } from "../armory/models.js";
+import { warm } from "../armory/warmup.js";
 import { ViewEffects } from "../armory/effects.js";
 import { RIGS } from "../armory/catalog.js";
+import { gearTextures } from "../armory/gear.js";
+import { loadTonic } from "../armory/tonic.js";
+import { BodyCamera } from "./body-camera.js";
+import { Dread } from "./dread.js";
+import { PlaceAudio } from "../site/audio.js";
 import { WeaponAudio } from "../armory/audio.js";
-import { prepareSupplies, createPickup, supplyTextures } from "../supplies.js";
+import { DROPS } from "../content/drops.js";
+import { createPickup } from "../maps/drops.js";
 /** Owns one run's resources: prepare, attach, cancel, release. */
 export class RunLifecycle {
   constructor(
@@ -106,43 +115,50 @@ export class RunLifecycle {
     this.run.session = session;
     this.run.downed = false;
     this.run.eliminated = false;
+    this.run.aside = false;
     this.input.touchInteract = false;
-    await Promise.all([
+    const { bed, cold, mission, theme, vanguard } = mapDefinition(map);
+    const [site] = await Promise.all([
+      prepareMap(map, touch),
       this.prepareArmory(touch),
-      prepareSurfaces(touch, mapDefinition(map).theme),
-      prepareHorde(touch),
-      prepareSupplies(touch),
+      prepareSurfaces(touch, theme),
+      // Players of one session must meet the same infected: all of them load.
+      // The scanned faces only serve the procedural bodies that replace them.
+      prepareHorde(touch, session ? undefined : vanguard).then(
+        (ready) => ready || prepareCreatureSkins(touch),
+      ),
+      // Bonuses, vending machines and bottles only exist in the waves.
+      mission ? null : loadTonic(touch),
       (this.sound.horde ||= new HordeAudio(this.sound, touch))
         .load()
         .catch((error) => console.warn("Horde sounds unavailable", error)),
       (this.sound.armory ||= new WeaponAudio(this.sound, touch))
         .load()
         .catch((error) => console.warn("Weapon sounds unavailable", error)),
-      // Creatures fall back to procedural skin when the scanned faces are
-      // unavailable; a missing texture must not abort the whole session.
-      prepareCreatureSkins(touch).catch((error) =>
-        console.warn(
-          "Creature skins unavailable, using procedural fallback",
-          error,
-        ),
+      this.preparePlace(bed, touch).catch((error) =>
+        console.warn("Ambience unavailable", error),
       ),
     ]);
-    this.view.viewModel?.prepareTonics();
+    if (!mission) this.view.viewModel?.prepareTonics();
     checkpoint();
     this.run.map = map;
-    this.sound.armory?.setRoom(mapDefinition(map).theme);
-    this.view.film.uniforms.cold.value = mapDefinition(map).cold;
+    this.sound.armory?.setRoom(theme);
+    this.view.film.uniforms.cold.value = cold;
     this.run.difficulty = DIFFICULTIES[difficulty];
     this.run.difficultyId = difficulty;
-    if (mapDefinition(map).mission) {
-      await this.view.enableWardGPU();
-      checkpoint();
-    }
-    this.view.setBodyCamera(mapDefinition(map).mission === true);
-    this.run.world = new World(this.view.scene, map, this.run.settings.quality);
+    await this.view.enableGPU();
+    checkpoint();
+    this.run.world = new World(
+      this.view.scene,
+      map,
+      this.run.settings.quality,
+      { field: this.view.field, site },
+    );
+    this.view.setBodyCamera();
     this.view.camera.far = this.run.world.viewDistance || 160;
     this.view.camera.updateProjectionMatrix();
     this.run.world.viewer = this.view.camera;
+    this.run.world.torch = this.view.flashlight;
     this.run.world.setQuality(
       this.run.settings.quality,
       touch,
@@ -169,9 +185,12 @@ export class RunLifecycle {
         this.view.surfaceQuality ?? this.run.settings.quality,
       );
     });
-    const drops = ["health", "ammo", "double", "insta"].map((type) =>
-      createPickup(type),
-    );
+    const drops = [
+      ...(mission ? [] : Object.keys(DROPS)).map((type) =>
+        createPickup(this.run.world, type),
+      ),
+      createGrenade(),
+    ];
     for (const model of drops) {
       this.view.scene.add(model);
       setSurfaceQuality(
@@ -180,11 +199,11 @@ export class RunLifecycle {
       );
     }
     try {
-      await this.view.renderer.compileAsync(this.view.scene, this.view.camera);
+      await this.view.compile(this.view.scene, this.view.camera);
       // Upload every body's maps now: a new face mid-wave must not stall a frame.
       for (const texture of hordeTextures())
         this.view.renderer.initTexture(texture);
-      for (const texture of supplyTextures())
+      for (const texture of gearTextures())
         this.view.renderer.initTexture(texture);
     } finally {
       warmup.forEach((model) => {
@@ -198,7 +217,7 @@ export class RunLifecycle {
     }
     checkpoint();
     this.view.mapEnvironment = this.view.gpu
-      ? this.view.gpu.capture(this.view.scene)
+      ? this.view.gpu.capture(this.view.scene, this.run.world)
       : captureEnvironment(
           this.view.renderer,
           this.view.scene,
@@ -208,16 +227,16 @@ export class RunLifecycle {
     this.view.scene.environment = this.view.mapEnvironment.texture;
     this.view.viewScene.environment = this.view.environmentTarget.texture;
     this.view.viewScene.environmentIntensity = 0.68;
-    this.view.combatEffects = new CombatEffects(
-      this.view.scene,
-      touch,
-      this.view.camera,
-      !!this.view.gpu,
-    );
+    this.view.combatEffects = new CombatEffects({
+      view: this.view,
+      world: this.run.world,
+      sound: this.sound,
+      mobile: touch,
+    });
     this.view.contactShadows = new ContactShadows(this.view.scene);
-    this.view.hordeEyes = new HordeEyes(this.view.scene, touch);
     this.view.hordeGibs = new HordeGibs(this.view.scene, touch);
     this.sound.horde?.attach(this.run, this.view.camera);
+    this.sound.place?.attach(this.run, this.view.camera, bed);
     if (touch) {
       const anisotropy = Math.min(
         8,
@@ -265,6 +284,9 @@ export class RunLifecycle {
       crouchAmount: 0,
       sprinting: false,
       exhausted: false,
+      /** Steps taken, and how much walking shakes the body right now. */
+      stride: 0,
+      gait: 0,
       vy: 0,
       grounded: true,
       points: 650,
@@ -295,10 +317,10 @@ export class RunLifecycle {
     this.run.meleePending = false;
     this.run.meleeSwing = false;
     this.run.knifeImpactTime = 0;
+    this.run.throwTimer = 0;
+    this.run.throwPending = false;
     this.view.knife.visible = false;
-    this.view.knifeTrail.material.opacity = 0;
     this.run.recoil = 0;
-    this.run.stepTimer = 0;
     this.run.growlTimer = 3;
     this.run.powerups = { double: 0, insta: 0 };
     this.input.yaw = 0;
@@ -317,23 +339,27 @@ export class RunLifecycle {
     this.view.camera.position.copy(this.run.player.position);
     this.view.camera.rotation.set(0, 0, 0);
     this.commands.setGun();
-    await this.view.renderer.compileAsync(
+    await this.view.compile(
       this.view.combatEffects.root,
       this.view.camera,
       this.view.scene,
     );
     checkpoint();
     const tonics = this.view.viewModel?.tonicView;
-    if (tonics) {
-      tonics.root.visible = true;
-      for (const model of tonics.cache.values()) model.root.visible = true;
-    }
-    await this.view.renderer.compileAsync(
-      this.view.viewScene,
-      this.view.viewCamera,
-    );
+    tonics?.expose();
+    await this.view.compile(this.view.viewScene, this.view.viewCamera);
     checkpoint();
     tonics?.stop();
+    this.run.bodyCamera = new BodyCamera(
+      {
+        run: this.run,
+        view: this.view,
+        input: this.input,
+        sound: this.sound,
+      },
+      this.commands,
+    );
+    this.run.dread = new Dread(this);
     this.run.mapGameplay = createMapGameplay(
       {
         run: this.run,
@@ -360,6 +386,8 @@ export class RunLifecycle {
         collect: (...args) => this.commands.collect(...args),
         receiveWeapon: (...args) => this.commands.receiveWeapon(...args),
         updateHUD: (...args) => this.commands.updateHUD(...args),
+        setGun: (...args) => this.commands.setGun(...args),
+        updateNavigation: (...args) => this.commands.updateNavigation(...args),
         pause: (...args) => this.commands.pause(...args),
         resume: (...args) => this.commands.resume(...args),
         respawn: (...args) => this.commands.respawn(...args),
@@ -379,10 +407,11 @@ export class RunLifecycle {
     this.run.last = performance.now();
     this.view.nextShadowFrame = 0;
     this.warmupDistantModels();
-    if (!this.run.world.definition.mission) this.preloadArmory();
+    this.preloadArmory(mission);
+    this.streamBodies();
     this.commands.updateHUD();
     this.emit("state", "playing");
-    if (this.run.world.definition.mission) {
+    if (mission) {
       if (!touch) this.commands.lock();
       return;
     }
@@ -394,7 +423,9 @@ export class RunLifecycle {
     });
     this.emit("toast", {
       title: session
-        ? `La nuit commence à ${session.roster.size}`
+        ? session.late
+          ? "Vous rejoignez la nuit"
+          : `La nuit commence à ${session.roster.size}`
         : "La nuit commence",
       text: touch
         ? "Glisse à gauche pour bouger. Maintiens le tir et glisse pour viser."
@@ -403,6 +434,10 @@ export class RunLifecycle {
           : "Explorez les lieux. Appuyez sur N pour lancer la première vague.",
     });
     if (!touch) this.commands.lock();
+  }
+  async preparePlace(bed, touch) {
+    const place = (this.sound.place ||= new PlaceAudio(this.sound, touch));
+    await Promise.all([place.load(), place.prepareBed(bed)]);
   }
   /**
    * First-person arms and the starting weapon load behind the loader. A
@@ -417,39 +452,80 @@ export class RunLifecycle {
       });
       this.view.viewEffects = new ViewEffects(this.view.viewModel.root, touch);
     }
+    const { view } = this,
+      vm = view.viewModel;
+    // Behind the loader the whole scene is compiled at once.
+    vm.warm = null;
     try {
-      await Promise.all([
-        this.view.viewModel.prepare(),
-        this.view.viewModel.load("vigil"),
-      ]);
+      await Promise.all([vm.prepare(), vm.load("vigil")]);
     } catch (error) {
       console.warn("Armory unavailable, procedural weapons in use", error);
     }
+    // From here on a weapon only counts as there once it can be drawn at once.
+    vm.warm = (weapon) => warm(weapon, view, view.viewCamera, view.viewScene);
   }
-  /** The other weapons stream in one by one once the run has started. */
-  preloadArmory() {
-    const vm = this.view.viewModel;
+  /**
+   * Once the run has started: what its first gestures bring up, then the other
+   * weapons one by one.
+   */
+  async preloadArmory(mission) {
+    const { view } = this,
+      { world, warmupSession: session } = this.run,
+      vm = view.viewModel;
+    const over = () => session !== this.run.warmupSession;
+    const pause = (ms) =>
+      new Promise((done) => (this.armoryTimer = setTimeout(done, ms)));
     if (!vm) return;
+    await pause(1200);
+    // The loader leaves out what is hidden or outside the picture: its maps,
+    // and on WebGPU its shaders too. The knife, muzzle flash, marks, debris, a
+    // thrown grenade, the candles of the box.
+    await warm(vm.root, view, view.viewCamera, view.viewScene);
+    if (over()) return;
+    const machines = world.interactions.flatMap(({ root }) => root ?? []);
+    for (const o of [view.combatEffects.root, createGrenade(), ...machines]) {
+      if (over()) return;
+      await warm(o, view, view.camera, view.scene);
+    }
+    // A mission has neither box nor altar.
+    for (const id of mission ? [] : Object.keys(RIGS)) {
+      if (over()) return;
+      try {
+        await vm.load(id);
+        if (over()) return;
+        // The altar's finishes share shaders of their own.
+        await vm.load(id, 1);
+        if (over()) return;
+        // Under the lights of the world it needs others: over the box, and
+        // with shadows in the hands of a teammate.
+        const shown = [];
+        if (WEAPONS[id].boxBelow) shown.push(world.boxWeapon(id));
+        for (const camo of this.run.session ? [0, 1] : []) {
+          const carried = createWeaponSync(id, { camo });
+          carried.traverse((o) => (o.castShadow = o.receiveShadow = true));
+          shown.push(carried);
+        }
+        for (const model of shown)
+          await warm(model, view, view.camera, view.scene);
+      } catch (error) {
+        console.warn(`Weapon model unavailable: ${id}`, error);
+      }
+      await pause(250);
+    }
+  }
+  /** The rest of the cast joins the run; its maps upload one per frame. */
+  streamBodies() {
     const session = this.run.warmupSession;
-    const ids = Object.keys(RIGS).filter((id) => !vm.has(id));
-    const next = (i) => {
-      if (i >= ids.length || session !== this.run.warmupSession) return;
-      vm.load(ids[i])
-        .then((weapon) =>
-          this.view.renderer.compileAsync(
-            weapon,
-            this.view.viewCamera,
-            this.view.viewScene,
-          ),
-        )
-        .catch((error) =>
-          console.warn(`Weapon model unavailable: ${ids[i]}`, error),
-        )
-        .finally(() => {
-          this.armoryTimer = setTimeout(() => next(i + 1), 250);
-        });
-    };
-    this.armoryTimer = setTimeout(() => next(0), 1200);
+    streamHorde(
+      (texture) =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => {
+            if (session === this.run.warmupSession)
+              this.view.renderer.initTexture(texture);
+            resolve();
+          }),
+        ),
+    );
   }
   warmupDistantModels() {
     // One template per tick keeps each pause well under a frame budget.
@@ -469,8 +545,9 @@ export class RunLifecycle {
     this.commands.cancelTonic?.();
     this.run.assault = null;
     this.run.enemyTactics = null;
-    this.run.mapGameplay?.dispose();
-    this.run.mapGameplay = null;
+    this.run.mapGameplay = this.run.dread = null;
+    this.run.bodyCamera?.dispose();
+    this.run.bodyCamera = null;
     clearTimeout(this.warmupTimer);
     clearTimeout(this.armoryTimer);
     this.view.viewModel?.hide();
@@ -481,11 +558,10 @@ export class RunLifecycle {
     this.run.downed = false;
     this.view.contactShadows?.dispose();
     this.view.contactShadows = null;
-    this.view.hordeEyes?.dispose();
-    this.view.hordeEyes = null;
     this.view.hordeGibs?.dispose();
     this.view.hordeGibs = null;
     this.sound.horde?.detach();
+    this.sound.place?.detach();
     this.view.scene.environment = this.view.environmentTarget.texture;
     this.view.viewScene.environment = this.view.environmentTarget.texture;
     this.view.mapEnvironment?.dispose();

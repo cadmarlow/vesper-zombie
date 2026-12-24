@@ -79,7 +79,7 @@ export class SurvivalMode {
       }
       if (this.run.remaining === 0 && !this.run.enemies.some((e) => !e.dead)) {
         this.run.phase = "rest";
-        this.run.phaseTimer = 17;
+        this.run.phaseTimer = 22;
         const reward = 200 + this.run.wave * 35;
         this.restReward(reward);
         if (this.run.session)

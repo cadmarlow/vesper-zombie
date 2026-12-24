@@ -41,7 +41,7 @@ try {
     );
     await page.addStyleTag({
       content:
-        "body>*:not(canvas):not(script):not(link):not(style){visibility:hidden!important}canvas{visibility:visible!important}#minimap{visibility:hidden!important}",
+        "body>*:not(canvas):not(script):not(link):not(style){visibility:hidden!important}canvas{visibility:visible!important}",
     });
     await page.evaluate(() => {
       const g = window.__vesper;
@@ -49,7 +49,7 @@ try {
       g.phaseTimer = 1e6;
       g.player.invulnerable = 1e9;
       g.world.doors.forEach((door) => g.world.openDoor(door));
-      g.player.position.set(0, 1.7, 20);
+      g.player.position.set(0, 1.7, 28);
       g.updateNavigation(true);
       g.viewPass.enabled = false;
       g.camera.fov = 42;
@@ -67,7 +67,7 @@ try {
           e.deathTime = 0;
         }
         g.updateEnemies(0.001);
-        g.spawnEnemy(type, g.player.position.clone().set(0, 0, 12));
+        g.spawnEnemy(type, g.player.position.clone().set(0, 0, 20));
         const e = g.enemies.at(-1);
         e.model.position.y = 0;
         e.model.rotation.y = 0;
@@ -188,7 +188,7 @@ try {
       await page.evaluate(() => {
         const g = window.__vesper,
           e = g.enemies.at(-1);
-        e.model.position.set(0, 0, 18.7);
+        e.model.position.set(0, 0, 26.7);
         e.attack = 0;
         e.action = null;
       });
@@ -215,7 +215,7 @@ try {
       const headshot = await page.evaluate(() => {
         const g = window.__vesper,
           e = g.enemies.at(-1);
-        e.model.position.set(0, 0, 17.5);
+        e.model.position.set(0, 0, 25.5);
         e.model.updateMatrixWorld(true);
         g.camera.position.copy(g.player.position);
         const aim = e.model.userData.head.getWorldPosition(

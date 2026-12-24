@@ -90,12 +90,12 @@ export class DesktopControls {
     listen(window, "blur", () => {
       this.wheelGesture = null;
       this.input.keys.clear();
-      if (this.run.state === "playing") this.commands.pause();
+      if (this.run.state === "playing") this.commands.pause(false, true);
     });
     listen(document, "visibilitychange", () => {
       if (document.hidden) this.wheelGesture = null;
       if (document.hidden && this.run.state === "playing")
-        this.commands.pause();
+        this.commands.pause(false, true);
       if (!document.hidden) this.view.needsRender = true;
       this.commands.requestFrame();
     });

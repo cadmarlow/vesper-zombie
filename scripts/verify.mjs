@@ -36,7 +36,8 @@ await run([
 await run(["node_modules/vite/bin/vite.js", "build"]);
 
 const server = createStaticServer();
-const relay = createRelay({ port: 0, host: "127.0.0.1" });
+// Several pages load side by side on one machine: nobody starts without them.
+const relay = createRelay({ port: 0, host: "127.0.0.1", launchMs: 120000 });
 try {
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -66,6 +67,7 @@ try {
           "armory-check",
           "touch-native-check",
           "coop-check",
+          "coop-ward-check",
           "foundation-check",
           "stability-check",
           "crawler-check",

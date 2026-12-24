@@ -99,6 +99,7 @@ async function observe(page) {
       peer: !!g.session?.peer,
       slots: g.weapons.map((w) => ({
         id: w.id,
+        level: w.level || 0,
         ammo: w.ammo,
         reserve: w.reserve,
       })),
@@ -132,6 +133,7 @@ async function observe(page) {
       enemyCount: g.enemies.filter((e) => !e.dead).length,
       interactions: g.world.interactions.map((i, index) => ({
         index,
+        id: i.id,
         kind: i.kind,
         x: i.position.x,
         z: i.position.z,
@@ -141,6 +143,7 @@ async function observe(page) {
         offered: i.offered || null,
         text: g.interactionText(i),
       })),
+      near: g.world.interactions.indexOf(g.nearInteraction()),
       hud,
       fps: Math.round(g.fps),
       calls: g.renderer.info.render.calls,
@@ -183,6 +186,66 @@ async function waypoint(page, target) {
     },
     { target },
   );
+}
+// Where to run when they are too close: of the places the player reaches before
+// any of them, the one they reach last.
+async function refuge(page) {
+  return page.evaluate(() => {
+    const g = window.__vesper,
+      nav = window.__botNav,
+      me = g.player.position;
+    nav.rebuild();
+    nav.goal = null;
+    const steps = (p) => {
+      nav.update(p.x, p.z);
+      return nav.distance.slice();
+    };
+    const mine = steps(me),
+      theirs = new Int16Array(mine.length).fill(9999);
+    for (const e of g.enemies) {
+      if (e.dead) continue;
+      steps(e.model.position).forEach((n, i) => {
+        if (n >= 0 && n < theirs[i]) theirs[i] = n;
+      });
+    }
+    let best = null;
+    for (const cell of nav.nearby(me.x, me.z, 26)) {
+      // A sprint covers more ground than they do.
+      const lead = theirs[cell] - mine[cell] * 0.7;
+      if (mine[cell] < 6 || lead < 2 || (best && lead <= best.lead)) continue;
+      best = { ...nav.point(cell), lead };
+    }
+    return best;
+  });
+}
+// The place a player would take in front of a machine or a door: free ground
+// they can reach from where they stand, where that machine is the one to answer.
+async function approach(page, index) {
+  return page.evaluate((index) => {
+    const g = window.__vesper,
+      nav = window.__botNav,
+      wanted = g.world.interactions[index],
+      { x, z } = wanted.position;
+    nav.rebuild();
+    nav.update(g.player.position.x, g.player.position.z);
+    nav.goal = null;
+    const far = (i, p) => Math.hypot(i.position.x - p.x, i.position.z - p.z);
+    let best = null;
+    for (const cell of nav.nearby(x, z, 2.6)) {
+      const p = nav.point(cell),
+        steps = nav.distance[cell];
+      if (steps < 0) continue;
+      const rival = g.world.interactions.some(
+        (i) =>
+          i !== wanted &&
+          !(i.kind === "door" && i.open) &&
+          far(i, p) < far(wanted, p),
+      );
+      if (rival || (best && steps >= best.steps)) continue;
+      best = { x: p.x, z: p.z, steps };
+    }
+    return best;
+  }, index);
 }
 // ---------- inputs (real) ----------
 async function lock(page) {
@@ -233,6 +296,8 @@ class Bot {
     this.stuck = 0;
     this.lastPos = null;
     this.calledWave = 0;
+    this.postponed = 0;
+    this.flight = null;
   }
   async key(code, down) {
     if (down && !this.keys.has(code)) {
@@ -263,10 +328,31 @@ class Bot {
       await this.page.mouse.down();
     }
   }
+  /**
+   * The offer to walk to: of two machines of a kind, the one with the shortest
+   * way. One behind a closed door only counts when there is no other.
+   */
+  async choose(s, next) {
+    const offers = s.interactions.filter(
+      (it) =>
+        it.kind === next.kind &&
+        (!next.door || (it.id === "door:" + next.door && !it.open)),
+    );
+    const known = offers.find((it) => it.index === this.spot?.index);
+    if (known && this.spot.steps) return known;
+    this.spot = null;
+    for (const it of offers) {
+      const place = await approach(this.page, it.index);
+      if (!this.spot || place?.steps < (this.spot.steps ?? Infinity))
+        this.spot = { index: it.index, ...place };
+    }
+    return offers.find((it) => it.index === this.spot?.index);
+  }
   async step(s) {
     const page = this.page;
     if (s.wave > this.maxWave) {
       this.maxWave = s.wave;
+      this.postponed = 0;
       this.events.push(
         `wave ${s.wave} at ${Math.round(performance.now() / 1000)}s points=${s.points} hp=${Math.round(s.health)}`,
       );
@@ -331,6 +417,42 @@ class Bot {
     ) {
       await page.keyboard.press("KeyR");
       this.lastReload = Date.now();
+    }
+    // ---- run, then turn round and shoot ----
+    const within = (d, types) =>
+      alive.filter(
+        (e) =>
+          Math.hypot(e.x - s.pos[0], e.z - s.pos[2]) < d &&
+          (!types || types.includes(e.type)),
+      ).length;
+    if (
+      !this.flight &&
+      (within(3.4) > 1 ||
+        within(6, ["archon", "brute"]) ||
+        (within(2.8) && s.health < 80))
+    ) {
+      const to = await refuge(page);
+      if (to) this.flight = { to, until: Date.now() + 3500 };
+      if (to && s.ammo < 6 && s.reserve > 0) await page.keyboard.press("KeyR");
+    }
+    if (this.flight) {
+      const { to, until } = this.flight;
+      if (
+        Date.now() < until &&
+        Math.hypot(to.x - s.pos[0], to.z - s.pos[2]) > 1.2 &&
+        nearestD < 13
+      ) {
+        await this.fire(false, true);
+        await this.key("KeyS", false);
+        await this.key("KeyD", false);
+        const w = await waypoint(page, to);
+        const dyaw = wrap(yawTo(s.pos, w) - s.yaw);
+        await look(page, dyaw, -s.pitch * 0.5, s.sensitivity);
+        await this.key("KeyW", Math.abs(dyaw) < 0.8);
+        await this.key("Space", Math.abs(dyaw) < 0.8);
+        return;
+      }
+      this.flight = null;
     }
     // ---- combat ----
     if (!target && nearestAny && s.phase === "wave") {
@@ -397,23 +519,28 @@ class Bot {
         await page.keyboard.press("KeyR");
         this.lastReload = Date.now();
       }
+      // Running dry comes before any other purchase, whatever is in the hands:
+      // the cabinet fills both weapons.
+      const best = s.slots.findIndex((w) => w.id !== "vigil");
+      if (
+        (s.reserve < 24 || (best >= 0 && s.slots[best].reserve < 24)) &&
+        !this.plan.slice(0, 2).some((item) => item.kind === "ammo") &&
+        this.ammoBoughtAt !== s.wave
+      )
+        this.plan.unshift({ kind: "ammo" });
+      if (
+        best >= 0 &&
+        best !== s.slot &&
+        s.slots[best].ammo + s.slots[best].reserve > 40 &&
+        Date.now() - (this.lastSwitch || 0) > 1500
+      ) {
+        await page.keyboard.press(best === 0 ? "Digit1" : "Digit2");
+        this.lastSwitch = Date.now();
+      }
       const next = this.plan[0];
       if (next) {
-        const i = s.interactions.find(
-          (it) =>
-            it.kind === next.kind &&
-            (next.pick
-              ? next.pick(
-                  it,
-                  s.interactions.filter((d) => !d.open),
-                )
-              : true),
-        );
-        if (
-          next.kind === "door" &&
-          this.doorTarget &&
-          s.interactions[this.doorTarget].open
-        ) {
+        const i = await this.choose(s, next);
+        if (next.kind === "door" && s.interactions[this.doorTarget]?.open) {
           this.plan.shift();
           this.bought.push("door");
           this.events.push(`bought door #${this.doorTarget} (wave ${s.wave})`);
@@ -448,13 +575,21 @@ class Bot {
         const needsPower =
           ["upgrade", "health", "speed", "rate", "focus"].includes(next.kind) &&
           !s.power;
-        if (!needsPower && s.points >= i.cost) {
-          const front = {
-            x: i.x + (next.front?.[0] || 0),
-            z: i.z + (next.front?.[1] || 0),
-          };
+        if (
+          !needsPower &&
+          s.points >= i.cost &&
+          this.postponed < this.plan.length
+        ) {
+          // Behind a closed door for now: try the rest of the list first.
+          if (this.spot.steps === undefined) {
+            this.postponed++;
+            this.plan.push(this.plan.shift());
+            this.doorTarget = null;
+            return;
+          }
+          const front = this.spot.steps ? this.spot : i;
           const d = Math.hypot(front.x - s.pos[0], front.z - s.pos[2]);
-          if (d < 1.6) {
+          if (s.near === i.index && (d < 1 || this.spot.steps === 0)) {
             await this.key("KeyW", false);
             await this.key("Space", false);
             // face the machine and interact
@@ -547,49 +682,35 @@ async function startCoop(host, peer) {
   check("Peer pointer lock", await lock(peer));
 }
 
+// What somebody who knows the abbey buys, in this order.
 const PLAN = [
-  { kind: "door", front: [0, 2.2] },
-  { kind: "power", front: [2.2, 0] },
-  { kind: "box", front: [2.2, 0] },
-  { kind: "ammo", front: [-2.2, 0] },
-  { kind: "health", front: [2.2, 0] },
-  { kind: "upgrade", front: [-2.2, 0], level: 1 },
-  { kind: "speed", front: [-2.2, 0] },
-  { kind: "rate", front: [2.2, 0] },
-  { kind: "focus", front: [-2.2, 0] },
-  { kind: "ammo", front: [-2.2, 0] },
-  { kind: "upgrade", front: [-2.2, 0], level: 2 },
-  { kind: "ammo", front: [-2.2, 0] },
+  { kind: "box" },
+  { kind: "door", door: "portal" },
+  { kind: "door", door: "ossuary" },
+  { kind: "power" },
+  { kind: "health" },
+  { kind: "door", door: "cloister" },
+  { kind: "door", door: "sacristy" },
+  { kind: "upgrade", level: 1 },
+  { kind: "ammo" },
+  { kind: "door", door: "choir" },
+  { kind: "speed" },
+  { kind: "focus" },
+  { kind: "rate" },
+  { kind: "door", door: "scriptorium" },
+  { kind: "upgrade", level: 2 },
+  { kind: "ammo" },
 ];
 
 async function run(pages) {
-  const doorCount = await pages[0].evaluate(
-    () => window.__vesper.world.doors.length,
-  );
-  const expand = (plan) =>
-    plan.flatMap((step) =>
-      step.kind === "door"
-        ? Array.from({ length: doorCount }, (_, n) => ({
-            kind: "door",
-            front: [0, 0],
-            pick: (it, all) =>
-              it.open === false &&
-              all
-                .filter((d) => d.kind === "door")
-                .sort((a, b) => a.cost - b.cost)
-                .indexOf(it) === 0,
-          }))
-        : [step],
-    );
   const bots = pages.map(
     (p, i) =>
       new Bot(p, {
         coop: pages.length > 1,
-        plan: expand(
+        plan:
           i === 0
             ? PLAN
             : PLAN.filter((x) => x.kind !== "door" && x.kind !== "power"),
-        ),
       }),
   );
   for (const p of pages) await ensureBotNav(p);
@@ -668,8 +789,9 @@ if (MODE === "solo") {
   );
   check(
     "Weapon transfigured at least once",
-    (s.level || 0) >= 1,
-    `level ${s.level}, HUD ${s.hud.weapon}`,
+    // The bot may hold its other weapon by then.
+    s.slots.some((w) => w.level >= 1),
+    s.slots.map((w) => `${w.id} ${w.level}`).join(", "),
   );
   check(
     "HUD wave number matches the engine",

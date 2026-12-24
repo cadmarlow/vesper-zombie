@@ -1,6 +1,6 @@
 import { TonicSystem } from "./game/tonics.js";
 import { RunLifecycle } from "./game/lifecycle.js";
-import { FrameClock } from "./game/frame-clock.js";
+import { FrameClock, secondsSince } from "./game/frame-clock.js";
 import { resolutionForFrameTime } from "./game/adaptive-quality.js";
 import { mapDefinition } from "./maps/catalog.js";
 import { observeGame } from "./game/diagnostics.js";
@@ -98,8 +98,6 @@ export class Game {
     });
     this.combat = new CombatSystem(context, {
       updateHUD: (...args) => this.updateHUD(...args),
-      burst: (...args) => this.burst(...args),
-      tracer: (...args) => this.tracer(...args),
       drop: (...args) => this.drop(...args),
       announce: (...args) => this.announce(...args),
       hurt: (...args) => this.hurt(...args),
@@ -120,7 +118,6 @@ export class Game {
       useTonic: (...args) => this.tonics.start(...args),
       updateHUD: (...args) => this.updateHUD(...args),
       updateNavigation: (...args) => this.updateNavigation(...args),
-      burst: (...args) => this.burst(...args),
       setGun: (...args) => this.setGun(...args),
       announce: (...args) => this.announce(...args),
     });
@@ -158,11 +155,7 @@ export class Game {
         if (this.run.phase === "rest" && !this.run.session?.peer)
           this.run.phaseTimer = Math.min(this.run.phaseTimer, 0.2);
       },
-      toggleLight: () => {
-        if (this.run.mapGameplay?.toggleLight)
-          this.run.mapGameplay.toggleLight();
-        else this.view.flashlight.visible = !this.view.flashlight.visible;
-      },
+      toggleLight: () => this.run.bodyCamera?.toggle(),
       resumeWithGamepad: () => this.emit("gamepad-resume"),
     };
     this.controls = new DesktopControls(
@@ -192,14 +185,14 @@ export class Game {
   get touch() {
     return this.run.touch;
   }
-  splashLens(strength) {
-    if (!this.view.gpu) return false;
+  /** `bile`: what a spitter throws, instead of blood. */
+  splashLens(strength, bile = false) {
     this.view.lensSplash = {
       time: this.run.time,
       strength,
       seed: Math.random() * 31,
+      bile,
     };
-    return true;
   }
   get renderBackend() {
     return this.view.gpu ? "webgpu" : "webgl";
@@ -255,11 +248,12 @@ export class Game {
       if (version !== this.loadVersion || this.destroyed)
         throw new DOMException("Run cancelled", "AbortError");
     };
-    if (mapDefinition(map).mission && session) throw new Error("Solo mission");
+    mapDefinition(map);
     if (!Object.hasOwn(DIFFICULTIES, difficulty))
       throw new Error("Unknown difficulty: " + difficulty);
     this.run.state = "loading";
     this.emit("state", "loading");
+    this.view.retryGPU();
     this.loading = this.load(map, difficulty, touch, session, checkpoint).catch(
       (error) => {
         if (!this.view.gpu || error.name === "AbortError") throw error;
@@ -292,15 +286,24 @@ export class Game {
   cleanup(...args) {
     return this.lifecycle.cleanup(...args);
   }
-  pause(remote = false) {
+  /**
+   * `aside`: nobody asked for it, their window is behind another one. A guest
+   * then steps aside alone; the horde ignores them and the others play on.
+   */
+  pause(remote = false, aside = false) {
     if (this.run.state !== "playing") return;
-    if (!remote && this.run.session) {
-      if (this.run.session.peer)
-        this.run.session.toHost({ k: "pause", paused: true });
-      else this.run.session.broadcast({ k: "pause", paused: true });
+    const { session } = this.run;
+    if (!remote && session) {
+      this.run.aside = aside && session.peer;
+      if (this.run.aside) session.toHost({ k: "input", ...session.myState() });
+      else {
+        session.pausedBy = session.id;
+        if (session.peer) session.toHost({ k: "pause", paused: true });
+        else session.broadcast({ k: "pause", paused: true, by: session.id });
+      }
     }
     this.run.state = "paused";
-    this.run.mapGameplay?.setPaused(true);
+    this.sound.place?.setPaused(true);
     this.input.keys.clear();
     this.input.touchMove = { x: 0, y: 0 };
     this.input.touchSprint = false;
@@ -315,14 +318,16 @@ export class Game {
   }
   resume(remote = false, captureMouse = !this.input.gamepad.active) {
     if (this.run.state !== "paused") return;
-    if (!remote && this.run.session) {
-      if (this.run.session.peer)
-        this.run.session.toHost({ k: "pause", paused: false });
-      else this.run.session.broadcast({ k: "pause", paused: false });
+    const { session } = this.run;
+    // Whoever had only stepped aside comes back to a game that went on.
+    if (this.run.aside) this.run.aside = false;
+    else if (!remote && session) {
+      if (session.peer) session.toHost({ k: "pause", paused: false });
+      else session.broadcast({ k: "pause", paused: false });
     }
     this.run.state = "playing";
     this.run.last = performance.now();
-    this.run.mapGameplay?.setPaused(false);
+    this.sound.place?.setPaused(false);
     this.frameClock.reset();
     this.emit("state", "playing");
     this.sound.init();
@@ -360,16 +365,11 @@ export class Game {
       this.view.flash.intensity = 0;
       this.view.gun.userData.flash.visible = false;
     }
-    if (this.run.pendingDraw > 0) {
-      // A holstered weapon has left the view: raise the next one.
-      this.run.pendingDraw -= dt;
-      if (this.run.pendingDraw <= 0) {
-        this.run.pendingDraw = 0;
-        this.setGun({ draw: "quick" });
-      }
-    }
-    if (this.run.shellReload) this.combat.updateShellReload(dt);
-    else if (this.run.reloadTime > 0) {
+    this.combat.updateDraw(dt);
+    // The hand that loads may be throwing: the loading waits for it.
+    const loads = !this.combat.updateThrow(dt);
+    if (loads && this.run.shellReload) this.combat.updateShellReload(dt);
+    else if (loads && this.run.reloadTime > 0) {
       this.run.reloadTime = Math.max(0, this.run.reloadTime - dt);
       if (this.run.reloadTime === 0)
         reloadWeapon(this.run.weapons[this.run.slot]);
@@ -378,6 +378,7 @@ export class Game {
     this.updatePlayer(dt);
     this.run.mapGameplay?.update(dt);
     if (this.run.state !== "playing") return;
+    this.run.bodyCamera.update(dt);
     if (this.run.meleeSwing && this.run.meleeTimer <= MELEE_DURATION - 0.23) {
       this.run.meleeSwing = false;
       this.sound.knifeSwing();
@@ -406,6 +407,7 @@ export class Game {
     this.updateAmbience(dt);
   }
   updateAmbience(dt) {
+    this.run.dread.update(dt);
     this.run.growlTimer -= dt;
     // Recorded horde voices replace the synthetic growl once they are loaded.
     if (this.sound.horde?.ready) {
@@ -422,10 +424,14 @@ export class Game {
       );
       this.run.growlTimer = 1.3 + Math.random() * 2;
     }
+    this.run.world.calling = this.run.extraction
+      ? this.run.extractionTimer
+      : null;
     this.run.world.update(dt, this.run.time);
     this.run.hudTimer -= dt;
     if (this.run.hudTimer <= 0) {
       this.updateHUD();
+      this.interactions.foresee();
       this.run.hudTimer = 0.075;
     }
   }
@@ -479,28 +485,6 @@ export class Game {
       double: Math.max(0, Math.ceil(this.run.powerups.double - this.run.time)),
       insta: Math.max(0, Math.ceil(this.run.powerups.insta - this.run.time)),
       time: this.run.time,
-      yaw: this.input.yaw,
-      position: {
-        x: this.run.player.position.x,
-        z: this.run.player.position.z,
-      },
-      enemies: this.run.enemies.map((e) => ({
-        type: e.type,
-        dead: e.dead,
-        position: { x: e.model.position.x, z: e.model.position.z },
-      })),
-      obstacles: this.run.world.obstacles.map(({ x, z, w, d, active }) => ({
-        x,
-        z,
-        w,
-        d,
-        active,
-      })),
-      interactions: this.run.world.interactions.map((i) => ({
-        kind: i.kind,
-        position: { x: i.position.x, z: i.position.z },
-      })),
-      fps: this.view.fps,
       slots: this.run.weapons.map((w) => ({ ...w })),
       slot: this.run.slot,
       touch: this.run.touch,
@@ -515,7 +499,7 @@ export class Game {
       spread: this.run.spreadNow ?? null,
       fov: this.view.camera.fov,
       settings: {
-        crosshair: this.run.settings.crosshair,
+        reticle: this.run.settings.reticle,
         layout: this.run.settings.layout,
       },
     });
@@ -525,9 +509,13 @@ export class Game {
     this.tonics.cancel();
     this.run.saved = true;
     if (this.run.session?.host && !remote)
-      this.run.session.broadcast({ k: "end", victory: !!victory });
+      this.run.session.broadcast({
+        k: "end",
+        victory: !!victory,
+        wave: this.run.wave,
+      });
     this.run.state = "gameover";
-    this.run.mapGameplay?.setPaused(true);
+    this.sound.place?.setPaused(true);
     if (document.pointerLockElement) document.exitPointerLock();
     this.input.mouse.fire = this.input.mouse.aim = false;
     this.gamepadControls.reset();
@@ -589,19 +577,16 @@ export class Game {
       !this.frameClock.accept(now, this.run.settings.frameRate)
     )
       return;
-    const elapsed = (now - this.run.last) / 1000;
+    const elapsed = secondsSince(this.run.last, now);
     const delta = Math.min(elapsed, 0.05);
     this.run.last = now;
     const state = this.run.state;
     this.gamepadControls.update(delta);
     if (state !== this.run.state) return;
     this.sound.music({
-      map: this.run.world?.theme || this.run.map,
-      phase: this.run.phase,
-      wave: this.run.wave,
-      power: this.run.world?.power,
       state: this.run.state,
       hidden: document.hidden,
+      inRun: this.run.settings.musicInRun,
     });
     if (this.run.state === "playing") {
       this.view.fps = T.MathUtils.lerp(
@@ -611,12 +596,6 @@ export class Game {
       );
       this.update(delta);
       this.view.contactShadows?.update(this.run.enemies);
-      if (!this.run.world.definition.mission)
-        this.view.hordeEyes?.update(
-          this.run.enemies,
-          this.view.camera,
-          this.run.time,
-        );
       this.view.hordeGibs?.update(delta);
       if (
         (this.run.touch
@@ -676,6 +655,7 @@ export class Game {
         this.run.lastHurtEffect || 0,
         this.run.player && this.run.player.health < 35 ? 0.25 : 0,
       );
+      this.view.soilLens();
       this.view.renderer.autoClear = true;
       // Render the shadow map once, not again for the GTAO normal pass.
       // Phones update it at 30 Hz while simulation and presentation stay at 60.
@@ -763,9 +743,6 @@ export class Game {
   creditKill(...args) {
     return this.combat.creditKill(...args);
   }
-  projectBlood(...args) {
-    return this.combat.projectBlood(...args);
-  }
   melee(...args) {
     return this.combat.melee(...args);
   }
@@ -852,12 +829,6 @@ export class Game {
   }
   collect(...args) {
     return this.effects.collect(...args);
-  }
-  burst(...args) {
-    return this.effects.burst(...args);
-  }
-  tracer(...args) {
-    return this.effects.tracer(...args);
   }
   updateEffects(...args) {
     return this.effects.updateEffects(...args);

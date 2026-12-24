@@ -1,5 +1,5 @@
 import { ENEMIES } from "../content/enemies.js";
-import { CORPSE_TIME } from "../content/horde.js";
+import { CORPSE_TIME, hordeRandom } from "../content/horde.js";
 import { INTENT, TACTICS } from "../content/assaults.js";
 import { hordeEvent } from "../horde/voice.js";
 import { animateHordeDeath } from "../horde/animator.js";
@@ -127,9 +127,9 @@ export function animateDeath(enemy, dt) {
 const UP = new T.Vector3(0, 1, 0),
   soil = new T.Vector3();
 /**
- * Dirt thrown up while a body claws its way out of the ground: a cracked
- * patch of floor, clods and dust at three depths of the climb. Host and
- * peers call it from their own rise; a body already standing shows none.
+ * Dirt thrown up while a body claws its way out of the ground: a churned
+ * patch, clods and dust at three depths of the climb. Host and peers call it
+ * from their own rise; a body already standing shows none.
  */
 export function emergenceDirt(enemy, view) {
   const model = enemy.model;
@@ -141,27 +141,17 @@ export function emergenceDirt(enemy, view) {
     return;
   }
   const stage = depth > 0.95 ? 0 : depth > 0.55 ? 1 : depth > 0.12 ? 2 : 3;
-  let done = enemy.dirtStage ?? -1;
-  const scale = model.scale.y;
-  while (done < stage) {
-    done++;
-    soil.set(model.position.x, 0.05, model.position.z);
-    if (done === 0) {
-      fx.impact(soil.setY(0), UP, 1.05 * scale);
-      soil.setY(0.05);
-      fx.burst(soil, 0x3a2f25, 18, 0.55 * scale);
-      fx.puff(soil);
-      fx.puff(soil);
-    } else if (done === 1) fx.burst(soil, 0x453829, 12, 0.45 * scale);
-    else if (done === 2) {
-      fx.burst(soil, 0x3a2f25, 8, 0.32 * scale);
-      fx.puff(soil);
-    }
-  }
-  enemy.dirtStage = done;
+  for (let next = (enemy.dirtStage ?? -1) + 1; next <= stage; next++)
+    if (next < 3)
+      fx.soil(
+        soil.set(model.position.x, 0, model.position.z),
+        next,
+        model.scale.y,
+      );
+  enemy.dirtStage = Math.max(enemy.dirtStage ?? -1, stage);
 }
 
-/** Blood spreading under a fallen body: two overlapping pools. */
+/** Blood leaving a fallen body: two pools that spread and meet. */
 export function corpseBlood(enemy, view) {
   const blood = view?.combatEffects?.blood;
   const model = enemy.model;
@@ -172,14 +162,18 @@ export function corpseBlood(enemy, view) {
   if (!chest) return;
   chest.getWorldPosition(soil);
   soil.y = 0;
-  blood.stain(soil, UP, (count ? 1.05 : 0.65) * model.scale.y);
+  blood.pool(soil, (count ? 1.25 : 0.8) * model.scale.y);
   enemy.pools = count + 1;
 }
 
+/** The body camera only holds the wraith for a moment at a time. */
 export function updateEnemyVisibility(enemy, time, distance) {
-  if (ENEMIES[enemy.type].behavior === "wraith")
-    enemy.model.visible =
-      Math.sin(time * 5 + enemy.seed) > 0.05 || distance < 4;
+  if (ENEMIES[enemy.type].behavior !== "wraith") return;
+  const beat = (time + enemy.seed) * 1.15,
+    turn = Math.floor(beat);
+  enemy.model.visible =
+    distance < 4 ||
+    beat - turn > 0.14 + 0.5 * hordeRandom(enemy.id, 700 + (turn % 97));
 }
 
 /** Positional warning, presented at the same intent clock on host and peers. */

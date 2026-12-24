@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parsers } from "prettier/plugins/babel";
+import { undeclared } from "./undeclared.mjs";
 
 const files = [];
 function walkFiles(directory) {
@@ -43,6 +44,8 @@ for (const file of files) {
     failures.push(`${file}: ${error.message}`);
     continue;
   }
+  for (const [name, line] of undeclared(ast.program))
+    failures.push(`${file}:${line}: ${name} is not declared`);
   const references = new Set();
   for (const statement of ast.program.body.filter(
     (n) => n.type !== "ImportDeclaration",
@@ -112,5 +115,5 @@ if (failures.length) {
   process.exitCode = 1;
 } else
   console.log(
-    `Architecture: ${files.length} modules, valid syntax, no unused imports or import cycles.`,
+    `Architecture: ${files.length} modules, valid syntax, no undeclared names, unused imports or import cycles.`,
   );

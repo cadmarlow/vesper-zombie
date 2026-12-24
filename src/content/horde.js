@@ -52,47 +52,55 @@ export const HORDE_CAST = {
   archon: ["archon-soldier"],
 };
 
+/** Every body, in the order the waves bring them. */
+export const HORDE_BODIES = [...new Set(Object.values(HORDE_CAST).flat())];
+
 export const hordePackUrl = (id, mobile) =>
   `/models/horde/${id}${mobile ? "-mobile" : ""}.glb`;
 
 // Clip pools. Locomotion clips carry their natural speed (m/s at scale 1);
-// the animator keeps playback within a natural range of that speed.
+// the animator picks among those that suit the speed of a body and keeps
+// playback within a natural range of it. Every clip also exists in a mirror
+// (its name plus "_m", made at load): half of the bodies play that one, and
+// blows are mirrored to strike with the other arm.
 const WALKS = [
   "walk_shamble",
-  "walk_shamble_m",
   "walk_slouch",
-  "walk_slouch_m",
   "walk_drag",
-  "walk_drag_m",
   "walk_drunk",
   "walk_hurt",
   "walk_limp",
   "walk_reach",
   "walk_mummy",
   "walk_shamble_reach",
+  "walk_stalk",
+  "walk_twist",
   "walk_fast",
   "walk_fast_reach",
   "walk_brisk",
 ];
-const SWIPES = [
-  "attack_claw",
-  "attack_claw_m",
-  "attack_grab",
-  "attack_claw",
-  "attack_claw_m",
-  "attack_scratch",
-  "attack_scratch_m",
-];
+const SWIPES = ["attack_claw", "attack_claw", "attack_scratch", "attack_grab"];
 const COMMON = {
   idle: ["idle_sway", "idle_hunched", "idle_drift"],
-  hit: ["hit_chest", "hit_head"],
-  stagger: ["stagger_a", "stagger_b"],
-  death: ["death_back", "death_collapse", "death_collapse", "death_blast"],
+  // Nobody home yet: how a body waits before anything has woken it.
+  asleep: ["idle_slump", "idle_wrung", "idle_bowed", "idle_rock"],
+  // death_blast answers heavy rounds and blasts, death_tumble catches a body
+  // in full flight; any other shot draws from the rest.
+  death: [
+    "death_back",
+    "death_side",
+    "death_knees",
+    "death_face",
+    "death_collapse",
+    "death_heap",
+    "death_tumble",
+    "death_blast",
+  ],
   emerge: ["getup_prone", "getup_side", "getup_back"],
   crawl: {
     idle: "crawl_idle",
     move: "crawl",
-    attack: ["attack_crawl", "attack_crawl_m"],
+    attack: ["attack_crawl"],
     death: "death_crawl",
     fall: "fall_to_crawl",
   },
@@ -102,14 +110,8 @@ export const HORDE_MOTION = {
   runner: {
     ...COMMON,
     idle: ["idle_hunched"],
-    move: ["run_crazed", "run_crazed_m", "run_reach", "run_jog", "run_sprint"],
-    attack: [
-      "attack_claw",
-      "attack_claw_m",
-      "attack_grab",
-      "attack_claw",
-      "attack_claw_m",
-    ],
+    move: ["run_crazed", "run_reach", "run_broken", "run_jog", "run_sprint"],
+    attack: ["attack_claw", "attack_claw", "attack_scratch", "attack_grab"],
   },
   brute: {
     ...COMMON,
@@ -117,12 +119,12 @@ export const HORDE_MOTION = {
     move: [
       "walk_mummy",
       "walk_drag",
-      "walk_drag_m",
+      "walk_heavy",
       "walk_shamble",
       "run_gorilla",
     ],
-    attack: ["attack_slam", "attack_slam", "attack_claw", "attack_claw_m"],
-    death: ["death_back", "death_collapse", "death_blast"],
+    attack: ["attack_slam", "attack_slam", "attack_claw"],
+    death: ["death_knees", "death_back", "death_face", "death_blast"],
   },
   spitter: {
     ...COMMON,
@@ -130,30 +132,26 @@ export const HORDE_MOTION = {
       "walk_hurt",
       "walk_drunk",
       "walk_shamble",
-      "walk_shamble_m",
       "walk_limp",
+      "walk_stalk",
+      "walk_twist",
       "walk_brisk",
       "walk_fast",
     ],
-    attack: [
-      "attack_claw",
-      "attack_claw_m",
-      "attack_scratch",
-      "attack_scratch_m",
-    ],
+    attack: ["attack_claw", "attack_scratch"],
   },
   wraith: {
     ...COMMON,
     idle: ["idle_hunched"],
-    move: ["run_reach", "run_crazed", "walk_shamble_reach"],
-    attack: ["attack_claw", "attack_claw_m", "attack_grab"],
+    move: ["run_reach", "run_crazed", "run_broken", "walk_shamble_reach"],
+    attack: ["attack_claw", "attack_claw", "attack_grab"],
   },
   archon: {
     ...COMMON,
     idle: ["idle_hunched"],
-    move: ["walk_mummy", "walk_drag", "run_gorilla"],
+    move: ["walk_mummy", "walk_drag", "walk_heavy", "run_gorilla"],
     attack: ["attack_slam", "attack_slam", "attack_claw"],
-    death: ["death_back", "death_collapse"],
+    death: ["death_knees", "death_back"],
     emerge: ["getup_side"],
   },
 };

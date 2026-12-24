@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FrameClock } from "../src/game/frame-clock.js";
+import { FrameClock, secondsSince } from "../src/game/frame-clock.js";
 
 test("30 and 60 FPS caps preserve cadence on common high-refresh displays", () => {
   for (const refresh of [60, 90, 120, 144, 165, 240]) {
@@ -27,4 +27,9 @@ test("slow frames and a resumed run do not generate catch-up bursts", () => {
   assert.equal(clock.accept(4021, 60), false);
   assert.equal(clock.accept(4022, 30), true);
   assert.equal(clock.accept(4039, 30), false);
+});
+
+test("a first frame stamped before the run began does not turn time back", () => {
+  assert.equal(secondsSince(9000, 4700), 0);
+  assert.equal(secondsSince(9000, 9016), 0.016);
 });

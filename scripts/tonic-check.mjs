@@ -1,5 +1,5 @@
 import { chromium, webkit } from "@playwright/test";
-import { chromiumOptions } from "./browser.mjs";
+import { chromiumOptions, engines } from "./browser.mjs";
 import { openGameAudit } from "./game-audit.mjs";
 import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ let browser;
 try {
   for (const profile of process.env.TONIC_PROFILE
     ? [process.env.TONIC_PROFILE]
-    : ["desktop", "mobile", "webkit"]) {
+    : engines(["desktop", "mobile", "webkit"])) {
     browser = await (profile === "webkit" ? webkit : chromium).launch({
       headless: true,
       ...(profile === "webkit"
@@ -35,7 +35,7 @@ try {
     });
     page.on("pageerror", (e) => report.errors.push(e.stack));
     page.on("console", (m) => {
-      if (m.type() === "error" || /Supply model unavailable/.test(m.text()))
+      if (m.type() === "error" || /Tonic unavailable/.test(m.text()))
         report.errors.push(m.text());
     });
     await openGameAudit(page, "abbey");
@@ -118,7 +118,7 @@ try {
               grip[side] = actual.distanceTo(target);
             }
             const neck = vm.root.worldToLocal(
-              model.root.localToWorld(new V(0, 0.235, 0)),
+              model.root.localToWorld(new V(0, 0.163, 0)),
             );
             return {
               t,
@@ -128,7 +128,10 @@ try {
               bottle: view.root.visible,
               weapon: vm.weapon?.visible,
               cap: model.cap?.visible,
-              fill: model.liquid?.scale.y,
+              left: view.draught.volume,
+              labels: Object.keys(view.labels).filter(
+                (kind) => view.labels[kind].visible,
+              ),
               capGrip: model.cap
                 ?.getWorldPosition(new V())
                 .distanceTo(vm.root.localToWorld(view.right.knuckle.clone())),
@@ -166,8 +169,15 @@ try {
                 result.neck[0] + 0.075,
                 result.neck[1] + 0.13,
                 result.neck[2] + 0.105,
-              ) < 0.003,
-            result.neck,
+              ) < 0.02 &&
+              result.labels.join() === kind,
+            result,
+          );
+        if (t === 2.2)
+          check(
+            `${profile}/${kind}: two swallows empty the bottle`,
+            result.left < 60,
+            result.left,
           );
         if (t === 2.8)
           check(
@@ -201,6 +211,8 @@ try {
           .set(0, 0, 1)
           .applyQuaternion(machine.root.quaternion);
         g.player.position.copy(machine.position).addScaledVector(front, 1.9);
+        // Walk along the machine: the nave has pews in front of it.
+        g.yaw = Math.atan2(-front.x, -front.z) + Math.PI / 2;
         g.player.perks = [];
         const before = {
           points: g.player.points,

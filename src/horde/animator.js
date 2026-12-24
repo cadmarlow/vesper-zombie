@@ -1,4 +1,3 @@
-import * as T from "three";
 import { ENEMIES } from "../content/enemies.js";
 import {
   CRAWL_FALL,
@@ -6,21 +5,62 @@ import {
   HORDE_MOTION,
   hordeRandom,
 } from "../content/horde.js";
-import { hordeClip, hordeClipFor, hordeClipInfo } from "./library.js";
+import { hordeClip, hordeClipInfo, REFERENCE_HIP } from "./library.js";
 import { ARM_LEFT, ARM_RIGHT } from "./dismember.js";
 import { hordeEvent } from "./voice.js";
+import {
+  J,
+  LOWER,
+  UPPER,
+  blend,
+  createRig,
+  mul,
+  newPose,
+  normalize,
+  placeJoint,
+  recall,
+  remember,
+  sample,
+  shiftRoot,
+  spin,
+  steady,
+  swing,
+  twist,
+  writeBones,
+  writePose,
+} from "./pose.js";
+import {
+  aheadOf,
+  carryFeet,
+  contactAt,
+  createFeet,
+  freeFeet,
+  planFeet,
+  reachDown,
+  readLegs,
+  solveLegs,
+} from "./feet.js";
+import {
+  createReflexes,
+  footfall,
+  strike,
+  updateReflexes,
+} from "./reflexes.js";
 
-// Motion-capture driven zombie animation. One AnimationMixer per body:
-//  - locomotion: an idle loop and a gait loop, cross-faded by the measured
-//    speed; the gait playback rate follows the navigation speed so planted
-//    feet do not skate;
-//  - overlay: one full-body one-shot (emergence, attack, stagger) driven by
-//    explicit time, so the attack contact frame lands exactly on the
-//    authoritative contact time shared with guests;
-//  - additive flinches for hits, then a procedural layer (look at the target,
-//    jaw, spitting, recoil twist);
-//  - crawlers (lower legs blown off) fall onto their hands and swap every
-//    loop, attack and death for the ground set.
+// Motion-capture driven zombie animation:
+//  - a waiting loop and a gait, mixed by the ground speed. The gait advances
+//    with the distance travelled, so a planted foot runs back in the clip
+//    exactly as fast as the body goes forward (see feet.js);
+//  - an overlay: one whole-body action (get-up, blow, climb) driven by
+//    explicit time, so a blow lands on the contact time shared with guests.
+//    A body that keeps walking strikes from the waist up;
+//  - reflexes: personal posture, loose joints, spasms, impacts (reflexes.js),
+//    and a head that holds its prey while everything under it lurches;
+//  - what is seen trails the navigation like a mass on a spring: it takes
+//    time to set off, to turn and to stop, and a heavy round throws it off
+//    balance until its feet have caught it again.
+// Crawlers (lower legs blown off) fall onto their hands and swap every loop,
+// attack and death for the ground set.
 // Every random choice derives from the network id: host and guests agree.
 
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -29,17 +69,16 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 const damp = (a, b, rate, dt) => b + (a - b) * Math.exp(-rate * dt);
-const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const UP = new T.Vector3(0, 1, 0);
-const tmpQ = new T.Quaternion(),
-  tmpQ2 = new T.Quaternion(),
-  parentQ = new T.Quaternion();
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 function pick(list, id, salt) {
   const available = list.filter((name) => hordeClip(name));
   if (!available.length) return null;
   return available[Math.floor(hordeRandom(id, salt) * available.length)];
 }
+/** Half of the bodies play a clip in its mirror. */
+const either = (name, id, salt) =>
+  name && hordeRandom(id, salt) < 0.5 ? `${name}_m` : name;
 
 /** A gait whose natural speed suits the expected navigation speed. */
 function pickGait(pool, expected, scale, id) {
@@ -50,28 +89,36 @@ function pickGait(pool, expected, scale, id) {
       return { name, ratio: expected / natural };
     });
   if (!rows.length) return null;
-  const good = rows.filter((r) => r.ratio >= 0.72 && r.ratio <= 1.7);
-  const list = good.length
-    ? good
-    : [
-        rows.sort(
-          (a, b) => Math.abs(Math.log(a.ratio)) - Math.abs(Math.log(b.ratio)),
-        )[0],
-      ];
-  return list[Math.floor(hordeRandom(id, 21) * list.length)].name;
+  // The closest ones: a gait far from its own speed looks hurried or drowsy.
+  let list = [];
+  for (const [least, most] of [
+    [0.84, 1.28],
+    [0.76, 1.46],
+    [0.72, 1.7],
+  ])
+    if (list.length < 2)
+      list = rows.filter((r) => r.ratio >= least && r.ratio <= most);
+  if (!list.length)
+    list = [
+      rows.sort(
+        (a, b) => Math.abs(Math.log(a.ratio)) - Math.abs(Math.log(b.ratio)),
+      )[0],
+    ];
+  return either(
+    list[Math.floor(hordeRandom(id, 21) * list.length)].name,
+    id,
+    22,
+  );
 }
 
-function action(mixer, pack, name, { loop = true } = {}) {
-  const clip = hordeClipFor(pack, name);
+/** A looping clip and where it stands, in turns. */
+function loop(name, phase = 0) {
+  const clip = name && hordeClip(name);
   if (!clip) return null;
-  const a = mixer.clipAction(clip);
-  a.setLoop(loop ? T.LoopRepeat : T.LoopOnce, loop ? Infinity : 1);
-  a.clampWhenFinished = !loop;
-  a.enabled = true;
-  a.setEffectiveWeight(0);
-  a.play();
-  return a;
+  return { name, clip, info: hordeClipInfo(name), phase, getClip: () => clip };
 }
+
+const scratch = newPose();
 
 export function createHordeAnimator(
   model,
@@ -79,75 +126,107 @@ export function createHordeAnimator(
 ) {
   const data = model.userData;
   const horde = data.horde;
-  const mixer = new T.AnimationMixer(model);
-  horde.mixer = mixer;
   const pools =
     HORDE_MOTION[type] || HORDE_MOTION[data.look] || HORDE_MOTION.walker;
-  const scale = model.scale.y;
   const expected = expectedSpeed ?? ENEMIES[type].speed;
-  const idleName = pick(pools.idle, id, 31);
-  const moveName = pickGait(pools.move, expected, scale, id);
+  const rig = createRig(model, model.userData.horde);
+  const look = ENEMIES[type].look || type;
+  const heavy = look === "brute" || type === "archon";
+  const reflexes = createReflexes(id);
   const anim = {
     id,
     type,
     pools,
-    mixer,
+    heavy,
+    fast: look === "runner" || type === "wraith",
     pack: horde.pack,
-    idle: action(mixer, horde.pack, idleName),
-    move: action(mixer, horde.pack, moveName),
-    moveInfo: hordeClipInfo(moveName) || { speed: 1 },
+    rig,
+    ratio: horde.pack.hipHeight / REFERENCE_HIP,
+    pose: newPose(),
+    /** The clips of the last frame, before the reflexes. */
+    last: newPose(),
+    // The difference left by the last change of motion, fading out.
+    rest: { pose: newPose(), time: 1, length: 1 },
+    shown: false,
+    reflexes,
+    feet: horde.pack.soles?.every(Boolean) ? createFeet(rig) : null,
+    idle: loop(either(pick(pools.idle, id, 31), id, 32), hordeRandom(id, 33)),
+    asleep: loop(
+      either(pick(pools.asleep, id, 37), id, 39),
+      hordeRandom(id, 38),
+    ),
+    move: loop(
+      pickGait(pools.move, expected, model.scale.y, id),
+      hordeRandom(id, 34),
+    ),
     moveWeight: 0,
-    rate: 1,
-    rateJitter: 0.94 + hordeRandom(id, 32) * 0.12,
+    walking: false,
+    // Nobody home until it moves, strikes or bleeds.
+    roused: false,
+    // What is seen of the body: it follows the navigation with some inertia.
+    body: {
+      x: model.position.x,
+      y: 0,
+      z: model.position.z,
+      yaw: model.rotation.y,
+      vx: 0,
+      vz: 0,
+      turn: 0,
+      ax: 0,
+      az: 0,
+      scale: model.scale.y,
+      slow: reflexes.self.slow * (heavy ? 1.35 : 1),
+      pull: heavy ? 4.6 : 5.6,
+      /** Off balance after a blow: from 1 back to 0. */
+      reel: 0,
+    },
     overlay: null,
-    flinch: null,
     hitSerial: undefined,
-    recoil: 0,
-    recoilSide: 1,
-    lookYaw: 0,
-    // The clips have no jaw track. Start from the bind pose on every frame
-    // so the procedural opening angle does not accumulate between updates.
-    jawRest: horde.bones.jaw?.quaternion.clone(),
+    /** Share of the reflexes: none in a corpse, all of them on its feet. */
+    alive: emerging ? 0 : 1,
+    lookX: 0,
+    lookY: 0,
+    /** How far the torso is held back from the camera. */
+    held: [0, 0],
+    drop: 0,
+    want: 0,
     jaw: 0,
     jawTarget: 0,
     jawNext: 0,
     lastClock: null,
     accum: 0,
   };
-  // Desynchronize the crowd.
-  if (anim.idle)
-    anim.idle.time = hordeRandom(id, 33) * anim.idle.getClip().duration;
-  if (anim.move)
-    anim.move.time = hordeRandom(id, 34) * anim.move.getClip().duration;
-  if (anim.idle) anim.idle.setEffectiveWeight(1);
+  // Crowds never breathe in step.
   horde.anim = anim;
   if (emerging) {
+    anim.roused = true;
     startOverlay(anim, "emerge", pick(pools.emerge, id, 35), 0, EMERGE_TIME);
     hordeEvent(model, "emerge");
   }
   return anim;
 }
 
+/** Let what is on screen melt into whatever comes next. */
+function change(anim, seconds) {
+  if (!anim.shown) return;
+  anim.rest.time = 0;
+  anim.rest.length = seconds;
+  anim.rest.fresh = true;
+}
+
 function startOverlay(anim, kind, name, start, duration, extra = {}) {
-  if (!name) return;
-  const clip = hordeClipFor(anim.pack, name);
+  const clip = name && hordeClip(name);
   if (!clip) return;
-  const previous = anim.overlay;
-  if (previous && previous.action.getClip() !== clip) previous.fading = true;
-  const a = anim.mixer.clipAction(clip);
-  a.setLoop(T.LoopOnce, 1);
-  a.clampWhenFinished = true;
-  a.enabled = true;
-  a.timeScale = 0;
-  a.play();
+  if (anim.overlay) change(anim, 0.22);
   anim.overlay = {
     kind,
     name,
-    action: a,
+    clip,
+    time: 0,
     info: hordeClipInfo(name) || {},
     start,
     duration,
-    previous: previous && previous.action.getClip() !== clip ? previous : null,
+    weight: 0,
     ...extra,
   };
 }
@@ -155,22 +234,11 @@ function startOverlay(anim, kind, name, start, duration, extra = {}) {
 /** Legs lost: collapse onto the stumps, then crawl. */
 function startCrawling(model, anim, clock) {
   const crawl = anim.pools.crawl || HORDE_MOTION.walker.crawl;
-  anim.crawling = true;
-  // The standing loops fade out under the fall; the ground loops take over.
-  anim.retired = [
-    ...(anim.retired || []),
-    ...[anim.idle, anim.move]
-      .filter(Boolean)
-      .map((a) => ({ action: a, weight: a.getEffectiveWeight() })),
-  ];
-  anim.idle = action(anim.mixer, anim.pack, crawl.idle);
-  anim.move = action(anim.mixer, anim.pack, crawl.move);
-  anim.moveInfo = hordeClipInfo(crawl.move) || { speed: 0.3 };
+  anim.crawling = anim.roused = true;
+  change(anim, 0.3);
+  anim.idle = loop(crawl.idle);
+  anim.move = loop(crawl.move, hordeRandom(anim.id, 36));
   anim.moveWeight = 0;
-  anim.rate = 1;
-  if (anim.move)
-    anim.move.time = hordeRandom(anim.id, 36) * anim.move.getClip().duration;
-  if (anim.feet) for (const foot of anim.feet) foot.locked = false;
   startOverlay(anim, "fall", crawl.fall, clock, CRAWL_FALL);
   hordeEvent(model, "dismember");
 }
@@ -184,6 +252,9 @@ export function warpAttack(phase, gameContact, info, duration) {
     ((phase - gameContact) / (1 - gameContact)) * (duration - clipContact)
   );
 }
+
+// ---------------------------------------------------------------------------
+// Frame
 
 /**
  * Per-frame update, same signature as the procedural animateZombie().
@@ -219,138 +290,142 @@ export function animateHorde(
   // This get-up starts from a fully visible, motionless body. Sample the
   // whole capture once, keeping the live bones available to gun hit tests.
   if (motion.patient !== undefined) {
-    if (!anim.overlay) startOverlay(anim, "patient", "getup_back", clock, 1);
-    const action = anim.overlay?.action;
-    if (action) {
-      anim.idle?.setEffectiveWeight(0);
-      anim.move?.setEffectiveWeight(0);
-      action.setEffectiveWeight(1);
-      action.time = motion.patient * action.getClip().duration;
-      anim.mixer.update(0);
-      model.updateMatrixWorld(true);
-      if (motion.patient === 1) {
-        anim.overlay.fading = true;
-        anim.overlay.weight = 1;
-      }
-    }
+    layPatient(model, anim, motion, clock);
     return;
   }
-  // Distant bodies animate at a reduced rate; accumulated time is kept.
+  if (anim.overlay?.kind === "patient") {
+    // On its feet: the rise melts into whatever it does next.
+    anim.overlay = null;
+    anim.roused = true;
+    change(anim, 0.45);
+    settleBody(anim.body, model);
+  }
+  // From afar the clips speak for themselves, at a reduced rate, as soon as
+  // the nerves have settled; accumulated time is kept.
   anim.accum += dt;
-  const interval = data.detail === "far" ? 1 / 20 : 0;
-  if (anim.accum < interval) return;
+  const plain = data.detail === "far" && anim.alive < 0.04;
+  if (anim.accum < (plain ? 1 / 20 : 0)) return;
   dt = anim.accum;
   anim.accum = 0;
 
-  const scale = model.scale.y;
-  const vx = motion.velocityX || 0,
-    vz = motion.velocityZ || 0;
-  const speed = Math.hypot(vx, vz);
+  anim.viewer = motion.viewer;
+  react(model, anim, motion, clock);
+  const spit = act(model, anim, motion, clock);
+  followNavigation(model, anim, motion, dt);
+  const legs = compose(model, anim, motion, clock, dt);
+  if (plain) {
+    if (anim.feet) freeFeet(anim.feet, dt);
+    show(anim);
+    return;
+  }
+  perform(model, anim, motion, clock, dt, { legs, spit });
+}
 
+/** Lying among the dead, or on its way up (`motion.patient`: 0 to 1). */
+function layPatient(model, anim, motion, clock) {
+  if (!anim.overlay)
+    startOverlay(anim, "patient", motion.getup || "getup_back", clock, 1);
+  const o = anim.overlay;
+  if (!o) return;
+  o.time = motion.patient * o.clip.duration;
+  o.weight = 1;
+  layPose(model, anim, o.clip, o.time);
+}
+/** How far the jaw of the dead hangs open. */
+const SLACK = 0.26;
+function layPose(model, anim, clip, time) {
+  normalize(sample(anim.pose, clip, time, false, anim.ratio));
+  anim.jaw = Math.min(SLACK, model.userData.jawLimit ?? 0.5);
+  gape(anim.pose, anim.jaw);
+  anim.last.set(anim.pose);
+  anim.alive = 0;
+  show(anim);
+  model.updateMatrixWorld(true);
+}
+/** The clips as they are, straight onto the bones. */
+function show(anim) {
+  writePose(anim.rig.bones, anim.pose);
+  anim.rig.local.set(anim.pose);
+  anim.shown = true;
+}
+
+/** Wounds of the frame: lost limbs, a change of pace, rounds that hit. */
+function react(model, anim, motion, clock) {
+  const data = model.userData;
   if (data.legsLost && !anim.crawling) startCrawling(model, anim, clock);
   // The final stragglers switch to a run, rather than speeding up a shamble.
   const hurrying = !!motion.hurrying && !ENEMIES[anim.type].boss;
   if (!anim.crawling && hurrying !== !!anim.hurrying) {
     anim.hurrying = hurrying;
-    const pool = hurrying
-      ? (ENEMIES[anim.type].look || anim.type) === "brute"
+    const pool = !hurrying
+      ? anim.pools.move
+      : anim.heavy
         ? ["run_gorilla"]
-        : HORDE_MOTION.runner.move
-      : anim.pools.move;
-    const name = pickGait(pool, motion.expectedSpeed ?? speed, scale, anim.id);
-    if (name && anim.move?.getClip() !== hordeClipFor(anim.pack, name)) {
-      // Existing retired loops also handle the walk/run crossfade.
-      anim.retired ||= [];
-      if (anim.move)
-        anim.retired.push({
-          action: anim.move,
-          weight: anim.move.getEffectiveWeight(),
-        });
-      const next = action(anim.mixer, anim.pack, name);
-      anim.retired = anim.retired.filter((r) => r.action !== next);
-      anim.move = next;
-      anim.moveInfo = hordeClipInfo(name) || { speed: 1 };
-      anim.rate = 1;
-      if (anim.feet) for (const foot of anim.feet) foot.locked = false;
+        : HORDE_MOTION.runner.move;
+    const name = pickGait(
+      pool,
+      motion.expectedSpeed ?? 1,
+      model.scale.y,
+      anim.id,
+    );
+    if (name && name !== anim.move?.name) {
+      anim.move = loop(name);
+      if (anim.walking) firstStep(anim);
+      change(anim, 0.35);
     }
   }
-  // An arm torn off rocks the body back on its heels.
+  const hit = data.hitReaction;
   const cuts = data.cuts || 0;
   if (cuts !== (anim.cuts ?? 0)) {
     const torn = cuts & ~(anim.cuts ?? 0) & (ARM_LEFT | ARM_RIGHT);
     anim.cuts = cuts;
-    if (
-      torn &&
-      !anim.crawling &&
-      (!anim.overlay || anim.overlay.kind === "stagger")
-    ) {
-      const name = pick(anim.pools.stagger, anim.id, 70 + cuts);
-      const info = hordeClipInfo(name);
-      startOverlay(anim, "stagger", name, clock, (info?.duration || 1) * 0.8);
-    }
+    // An arm torn off drags its shoulder along.
+    if (torn && !anim.crawling)
+      shove(anim, {
+        push: hit?.push,
+        arm: torn & ARM_LEFT ? "L" : "R",
+        side: torn & ARM_LEFT ? 0.7 : -0.7,
+        strength: 0.8,
+        heavy: true,
+      });
   }
+  if (!hit || hit.serial === anim.hitSerial) return;
+  const first = anim.hitSerial === undefined;
+  anim.hitSerial = hit.serial;
+  anim.roused = true;
+  if (first && hit.serial > 1) return;
+  shove(anim, hit);
+  hordeEvent(model, "pain");
+}
 
-  // ---- hit reactions --------------------------------------------------------
-  const hit = data.hitReaction;
-  if (hit && hit.serial !== anim.hitSerial) {
-    const first = anim.hitSerial === undefined;
-    anim.hitSerial = hit.serial;
-    if (!first) {
-      const strength = clamp(hit.strength ?? 0.6, 0.2, 1);
-      const name = hit.head ? "hit_head+" : "hit_chest+";
-      const clip = hordeClipFor(anim.pack, name);
-      if (clip) {
-        const a = anim.mixer.clipAction(clip);
-        a.setLoop(T.LoopOnce, 1);
-        a.clampWhenFinished = false;
-        a.reset();
-        a.timeScale = 1.1 + hordeRandom(anim.id, hit.serial) * 0.3;
-        a.setEffectiveWeight(0.55 + strength * 0.6);
-        a.play();
-        anim.flinch = a;
-      }
-      anim.recoil = Math.min(1, anim.recoil + strength);
-      hordeEvent(model, "pain");
-      anim.recoilSide = (hit.side ?? 1) < 0 ? -1 : 1;
-      anim.recoilHead = !!hit.head;
-      // A round in an arm throws it back from the shoulder.
-      if (hit.arm === "L" || hit.arm === "R") {
-        anim.armKick ||= { L: 0, R: 0 };
-        anim.armKick[hit.arm] = Math.min(1.2, anim.armKick[hit.arm] + strength);
-      }
-      // Heavy blows break the stride.
-      if (
-        hit.heavy &&
-        !anim.crawling &&
-        (!anim.overlay || anim.overlay.kind === "stagger" || anim.overlay.done)
-      ) {
-        const name2 = pick(anim.pools.stagger, anim.id, 40 + hit.serial);
-        const info = hordeClipInfo(name2);
-        startOverlay(
-          anim,
-          "stagger",
-          name2,
-          clock,
-          (info?.duration || 1) * 0.85,
-        );
-      }
-    }
-  }
-  anim.recoil = damp(anim.recoil, 0, 7, dt);
-  if (anim.armKick) {
-    anim.armKick.L = damp(anim.armKick.L, 0, 8, dt);
-    anim.armKick.R = damp(anim.armKick.R, 0, 8, dt);
-  }
+/** Speed (m/s) that a round gives to the body it hits: light, then heavy. */
+const SHOVE = [0.6, 3];
+/** A blow jerks what it hits and throws the whole body off its line. */
+function shove(anim, hit) {
+  strike(anim.reflexes, hit);
+  const { body } = anim;
+  const force =
+    (SHOVE[hit.heavy ? 1 : 0] * clamp(hit.strength ?? 0.6, 0.35, 1)) /
+    (anim.heavy ? 1.7 : 1);
+  const c = Math.cos(body.yaw),
+    s = Math.sin(body.yaw),
+    ahead = -(hit.push ?? 1) * force,
+    aside = clamp(hit.side || 0, -1, 1) * force;
+  body.vx += ahead * s + aside * c;
+  body.vz += ahead * c - aside * s;
+  if (hit.heavy) body.reel = 1;
+  // Far away too, long enough to be seen.
+  anim.alive = Math.max(anim.alive, 0.3);
+}
 
-  // ---- actions (attack / spit) -------------------------------------------------
+/** The blow, the climb or the spit asked by the game; returns the spit phase. */
+function act(model, anim, motion, clock) {
+  const cuts = model.userData.cuts || 0;
   const kind = motion.action || "none";
   if (kind === "melee" && Number.isFinite(motion.actionPhase)) {
+    anim.roused = true;
     const sequence = motion.actionSequence ?? 0;
-    if (
-      !anim.overlay ||
-      anim.overlay.kind !== "melee" ||
-      anim.overlay.sequence !== sequence
-    ) {
+    if (anim.overlay?.kind !== "melee" || anim.overlay.sequence !== sequence) {
       const pool = anim.crawling
         ? anim.pools.crawl?.attack || HORDE_MOTION.walker.crawl.attack
         : anim.pools.attack;
@@ -358,579 +433,751 @@ export function animateHorde(
       let name = leap
         ? "attack_leap"
         : pool[Math.floor(hordeRandom(anim.id, 50 + sequence) * pool.length)];
-      // Mirror variants follow the authoritative swing side.
-      if (leap) {
-        // Both claws out: no mirrored variant.
-      } else if ((motion.actionSide ?? 1) > 0 && hordeClip(`${name}_m`))
-        name = `${name}_m`;
-      else if ((motion.actionSide ?? 1) < 0 && name.endsWith("_m"))
-        name = name.slice(0, -2);
-      // A torn arm leaves the other to claw (base clips strike right).
-      const cuts = data.cuts || 0;
-      if (cuts & ARM_RIGHT && !(cuts & ARM_LEFT) && hordeClip(`${name}_m`))
-        name = `${name}_m`;
-      else if (cuts & ARM_LEFT && !(cuts & ARM_RIGHT) && name.endsWith("_m"))
-        name = name.slice(0, -2);
+      // Blows are captured with the right arm. The game says which one swings,
+      // unless that arm is gone.
+      const lost = [ARM_RIGHT, ARM_LEFT].map((arm) => !!(cuts & arm));
+      const left = lost[0] === lost[1] ? (motion.actionSide ?? 1) > 0 : lost[0];
+      if (left && !leap) name = `${name}_m`;
       startOverlay(anim, "melee", name, clock, motion.actionDuration || 1, {
         sequence,
       });
       hordeEvent(model, "attack");
     }
-    const contact = motion.actionContact || 0.38;
-    if (anim.overlay?.kind !== "melee") {
-      // Unknown clip: keep walking rather than freeze.
-    } else {
-      if (
-        anim.overlay &&
-        !anim.overlay.swung &&
-        motion.actionPhase >= contact - 0.08
-      ) {
-        anim.overlay.swung = true;
+    const o = anim.overlay;
+    if (o?.kind === "melee") {
+      const contact = motion.actionContact || 0.38;
+      if (!o.swung && motion.actionPhase >= contact - 0.08) {
+        o.swung = true;
         hordeEvent(model, "swing");
       }
-      anim.overlay.phase = motion.actionPhase;
+      o.phase = motion.actionPhase;
+      o.contact = contact;
     }
-  } else if (anim.overlay?.kind === "melee" && !anim.overlay.fading) {
-    anim.overlay.fading = true;
-  }
+  } else if (anim.overlay?.kind === "melee") endOverlay(anim, 0.3);
   // Climbing over a low obstacle: the clip follows the crossing progress.
   const vault = Number.isFinite(motion.vault) ? motion.vault : -1;
   if (vault >= 0 && !anim.crawling) {
-    if (anim.overlay?.kind !== "vault" || anim.overlay.fading)
+    anim.roused = true;
+    if (anim.overlay?.kind !== "vault")
       startOverlay(anim, "vault", "vault_over", clock, 1);
-    if (anim.overlay?.kind === "vault") {
+    const o = anim.overlay;
+    if (o?.kind === "vault") {
       // Heavy feet back on the floor.
-      if (vault >= 0.82 && !anim.overlay.landed) {
-        anim.overlay.landed = true;
+      if (vault >= 0.82 && !o.landed) {
+        o.landed = true;
         hordeEvent(model, "land");
       }
-      anim.overlay.phase = vault;
+      o.phase = vault;
     }
-  } else if (anim.overlay?.kind === "vault" && !anim.overlay.fading)
-    anim.overlay.fading = true;
+  } else if (anim.overlay?.kind === "vault") endOverlay(anim, 0.3);
   const spit = kind === "spit" ? (motion.actionPhase ?? 0) : -1;
+  if (spit >= 0) anim.roused = true;
   if (spit >= 0.45 && !anim.spat) {
     anim.spat = true;
     hordeEvent(model, "spit");
   } else if (spit < 0) anim.spat = false;
+  return spit;
+}
 
-  // ---- overlay weight and time ---------------------------------------------------
-  let overlayWeight = 0;
+function endOverlay(anim, seconds) {
+  if (anim.overlay.weight > 0.02) change(anim, seconds);
+  anim.overlay = null;
+}
+
+// ---------------------------------------------------------------------------
+// The body behind the navigation
+
+function settleBody(body, model) {
+  body.x = model.position.x;
+  body.z = model.position.z;
+  body.yaw = model.rotation.y;
+  body.vx = body.vz = body.turn = body.ax = body.az = 0;
+}
+
+/** Too far from the game's own position to be only late: it was moved. */
+const strayed = (body, { position }) =>
+  Math.hypot(position.x - body.x, position.z - body.z) > 0.9 * body.scale;
+/** It goes on there in the middle of the same step. */
+function carryBody({ body, feet }, { position }) {
+  const x = position.x - body.x,
+    z = position.z - body.z;
+  body.x += x;
+  body.z += z;
+  if (feet) carryFeet(feet, x, z);
+}
+
+/**
+ * The game sets off, stops and turns at once; the body that is seen has a
+ * mass. It catches up within half a second and never strays far.
+ */
+function followNavigation(model, anim, motion, dt) {
+  const { body } = anim;
+  const { x, y, z } = model.position;
+  const gx = motion.velocityX || 0,
+    gz = motion.velocityZ || 0;
+  if (Math.hypot(gx, gz) > 0.25 && motion.isGrounded !== false)
+    anim.roused = true;
+  body.y = y;
+  body.scale = model.scale.y;
+  const carried =
+    motion.isGrounded === false ||
+    model.userData.detail === "far" ||
+    anim.overlay?.kind === "vault" ||
+    anim.overlay?.name === "attack_leap";
+  if (dt <= 0) return;
+  if (strayed(body, model)) carryBody(anim, model);
+  body.reel = Math.max(0, body.reel - dt / 0.75);
+  const k = carried ? 26 : body.pull * (1 - 0.45 * smooth(0, 0.6, body.reel)),
+    // A sleeper keeps facing its wall, whatever the game looks at.
+    aim = anim.roused || !anim.shown ? model.rotation.y : body.yaw,
+    turn = anim.roused ? (carried ? 26 : anim.heavy ? 7 : 10) : 10;
+  const steps = Math.ceil(dt * 90),
+    h = dt / steps;
+  let ax = 0,
+    az = 0;
+  for (let i = 1; i <= steps; i++) {
+    // Where the navigation was at this point of the frame.
+    const late = dt - i * h;
+    ax = k * k * (x - gx * late - body.x) + 2 * k * (gx - body.vx);
+    az = k * k * (z - gz * late - body.z) + 2 * k * (gz - body.vz);
+    body.vx += ax * h;
+    body.vz += az * h;
+    body.x += body.vx * h;
+    body.z += body.vz * h;
+    const spin = turn * turn * wrap(aim - body.yaw) - 2 * turn * body.turn;
+    body.turn += spin * h;
+    body.yaw += body.turn * h;
+  }
+  body.ax = damp(body.ax, ax, 30, dt);
+  body.az = damp(body.az, az, 30, dt);
+}
+
+// ---------------------------------------------------------------------------
+// Clips
+
+/** The foot already on its way goes first, or else the one left behind. */
+function firstStep(anim) {
+  const { move, feet, body, id } = anim;
+  const spans = move?.info.feet;
+  if (!spans || !feet) return;
+  const [left, right] = feet.map((f) => aheadOf(f, body));
+  let first = feet.findIndex((f) => !f.down);
+  const under = first < 0 ? 0 : feet[first].swing;
+  if (first < 0) first = left <= right ? 0 : 1;
+  const list = spans[first],
+    i = Math.floor(hordeRandom(id, 39) * list.length);
+  const leave = list[i][1] % 1,
+    land = list[(i + 1) % list.length][0];
+  const swung = (part) =>
+    (leave + ((land - leave + 1) % 1 || 1) * clamp(part, 0, 0.9)) % 1;
+  move.phase = swung(Math.max(under, FROM_REST));
+  change(anim, 0.25);
+}
+// From a stand both feet are side by side: the middle of a stride.
+const FROM_REST = 0.45;
+
+/** The foot of a gait that touches the floor next (-1: both are down). */
+function nextFoot(move) {
+  const spans = move?.info.feet;
+  if (!spans) return -1;
+  const [left, right] = spans.map((list) => contactAt(list, move.phase));
+  return Math.max(left, right) < 0 ? -1 : left > right ? 0 : 1;
+}
+
+/** Mix the clips of the frame into anim.pose; tells what drives the legs. */
+function compose(model, anim, motion, clock, dt) {
+  const { body, pose, ratio, move } = anim;
+  const scale = body.scale;
+  const speed = Math.hypot(body.vx, body.vz);
   const o = anim.overlay;
+
+  // --- overlay ---
+  let weight = 0;
   if (o) {
-    const duration = o.action.getClip().duration;
-    let progress;
+    const { duration } = o.clip;
+    let done;
     if (o.kind === "vault") {
-      progress = clamp(o.phase ?? 0, 0, 1);
-      o.action.time = progress * duration;
+      done = clamp(o.phase ?? 0, 0, 1);
+      o.time = done * duration;
     } else if (o.kind === "melee") {
-      progress = o.phase ?? 0;
-      o.action.time = warpAttack(
-        progress,
-        motion.actionContact || 0.38,
-        o.info,
-        duration,
-      );
+      done = o.phase ?? 0;
+      o.time = warpAttack(done, o.contact, o.info, duration);
     } else {
-      progress = clamp((clock - o.start) / o.duration, 0, 1);
-      const from =
-        o.kind === "emerge" ? (o.info.emergeFrom ?? 0.45) * duration : 0;
+      done = clamp((clock - o.start) / o.duration, 0, 1);
+      const from = o.kind === "emerge" ? (o.info.emergeFrom ?? 0.45) : 0;
       // A body losing its legs drops at once, then settles on its hands.
-      const eased = o.kind === "fall" ? 1 - (1 - progress) ** 2 : progress;
-      o.action.time = from + eased * (duration - from);
+      const eased = o.kind === "fall" ? 1 - (1 - done) ** 2 : done;
+      o.time = (from + eased * (1 - from)) * duration;
     }
-    const fadeIn = o.kind === "emerge" ? 1 : smooth(0, 0.08, progress);
-    const fadeOut =
-      o.kind === "emerge"
-        ? 1 - smooth(0.82, 1, progress)
-        : 1 - smooth(0.78, 1, progress);
-    o.weight = o.fading ? damp(o.weight ?? 1, 0, 14, dt) : fadeIn * fadeOut;
-    if (progress >= 1 && !o.fading) o.fading = true;
-    overlayWeight = clamp(o.weight, 0, 1);
-    o.action.setEffectiveWeight(overlayWeight);
-    if (o.previous) {
-      o.previous.weight = damp(o.previous.weight ?? 1, 0, 16, dt);
-      o.previous.action.setEffectiveWeight(
-        o.previous.weight * (1 - overlayWeight),
-      );
-      if (o.previous.weight < 0.01) {
-        o.previous.action.stop();
-        o.previous = null;
-      }
-    }
-    if (o.fading && overlayWeight < 0.01) {
-      o.action.stop();
-      anim.overlay = null;
-      overlayWeight = 0;
-    }
-  }
-  const previousWeight = o?.previous
-    ? (o.previous.weight ?? 0) * (1 - overlayWeight)
-    : 0;
-  // Previous locomotion loops fade under a fall or a walk/run transition.
-  let retiredWeight = 0;
-  if (anim.retired) {
-    for (const r of anim.retired) {
-      r.weight = damp(r.weight, 0, 9, dt);
-      const w = r.weight * (1 - overlayWeight);
-      r.action.setEffectiveWeight(w);
-      retiredWeight += w;
-    }
-    if (anim.retired.every((r) => r.weight < 0.01)) {
-      for (const r of anim.retired) r.action.stop();
-      anim.retired = null;
-    }
+    weight =
+      (o.kind === "emerge" ? 1 : smooth(0, 0.09, done)) *
+      (1 - smooth(o.kind === "emerge" ? 0.82 : 0.78, 1, done));
+    o.weight = weight;
+    if (done >= 1) anim.overlay = null;
   }
 
-  // ---- locomotion ---------------------------------------------------------------
-  const natural = Math.max(0.2, (anim.moveInfo.speed || 0.8) * scale);
-  const ratio = speed / natural;
-  anim.moveWeight = damp(anim.moveWeight, smooth(0.06, 0.32, ratio), 7, dt);
-  if (ratio > 0.05)
-    anim.rate = damp(
-      anim.rate,
-      clamp(ratio, 0.55, anim.crawling ? 2.4 : 1.9),
-      6,
-      dt,
-    );
-  const share = clamp(1 - overlayWeight - previousWeight - retiredWeight, 0, 1);
-  if (anim.move) {
-    anim.move.timeScale = anim.rate * anim.rateJitter;
-    anim.move.setEffectiveWeight(anim.moveWeight * share);
+  // --- locomotion ---
+  const natural = Math.max(0.2, (move?.info.speed || 0.8) * scale);
+  const gx = motion.velocityX || 0,
+    gz = motion.velocityZ || 0,
+    asked = Math.hypot(gx, gz);
+  // Only the way it wants to go counts: rocking back after a stop is no walk.
+  // Nor is a slow push from the side or the front: the feet just shuffle.
+  let pace = 0;
+  if (asked > 0.05) {
+    const ahead = (gx * Math.sin(body.yaw) + gz * Math.cos(body.yaw)) / asked;
+    pace =
+      (Math.max(0, (body.vx * gx + body.vz * gz) / asked) / natural) *
+      Math.max(smooth(0.2, 0.7, ahead), smooth(0.55, 0.9, asked));
   }
-  if (anim.idle) anim.idle.setEffectiveWeight((1 - anim.moveWeight) * share);
-
-  const moveBefore = anim.move ? anim.move.time : 0;
-  anim.mixer.update(dt);
-  // Footfalls of the gait loop, heard when the stride carries weight.
-  if (anim.move && anim.moveWeight * share > 0.45) {
-    const duration = anim.move.getClip().duration;
-    const a = moveBefore / duration,
-      b = anim.move.time / duration;
-    for (const step of anim.moveInfo.steps || []) {
-      const crossed = b >= a ? step > a && step <= b : step > a || step <= b;
-      if (crossed)
+  const walking = !!move && pace > (anim.walking ? 0.09 : 0.16);
+  if (walking && !anim.walking && anim.moveWeight < 0.35 && !anim.crawling)
+    firstStep(anim);
+  // A stop takes one last step: the foot in the air comes down first.
+  if (walking) anim.lastStep = -1;
+  else if (anim.walking) anim.lastStep = nextFoot(move);
+  // Whoever has just lost its legs takes none.
+  if (
+    anim.lastStep >= 0 &&
+    (!move?.info.feet ||
+      anim.feet?.[anim.lastStep].down ||
+      contactAt(move.info.feet[anim.lastStep], move.phase) < 0)
+  )
+    anim.lastStep = -1;
+  anim.walking = walking;
+  const stepping = walking || anim.lastStep >= 0;
+  anim.moveWeight = damp(
+    anim.moveWeight,
+    walking ? smooth(0.05, 0.3, pace) : stepping ? 0.7 : 0,
+    walking ? 9 : 5,
+    dt,
+  );
+  // Slower than the capture: shorter steps rather than slow motion.
+  const suited = anim.crawling
+    ? 1
+    : clamp(pace ** 0.4, 0.68, 1.16) * anim.reflexes.self.stride;
+  const reach = (anim.reach = damp(anim.reach ?? suited, suited, 10, dt));
+  const cadence = clamp(
+    Math.max(pace / reach, anim.lastStep >= 0 ? 0.8 : 0),
+    0,
+    2.6,
+  );
+  if (move) {
+    const before = move.phase;
+    if (stepping)
+      move.phase = (before + (cadence * dt) / move.info.duration) % 1;
+    // Footfalls of the gait, heard when the stride carries weight.
+    if (anim.moveWeight * (1 - weight) > 0.45)
+      for (const step of move.info.steps) {
+        const crossed =
+          move.phase >= before
+            ? step > before && step <= move.phase
+            : step > before || step <= move.phase;
+        if (!crossed) continue;
         hordeEvent(model, "step", {
           running: speed > 2.2,
           crawling: !!anim.crawling,
         });
-    }
+        footfall(anim.reflexes, 0, clamp(0.35 + speed * 0.3, 0, 1.5));
+      }
+  }
+  const idle = anim.roused ? anim.idle : anim.asleep;
+  if (idle !== anim.waiting) {
+    if (anim.waiting && anim.moveWeight < 0.5) change(anim, 0.4);
+    anim.waiting = idle;
+  }
+  if (idle) {
+    idle.phase = (idle.phase + dt / idle.info.duration) % 1;
+    sample(pose, idle.clip, idle.phase * idle.info.duration, true, ratio);
+  }
+  if (move && anim.moveWeight > 0.001) {
+    sample(scratch, move.clip, move.phase * move.info.duration, true, ratio);
+    blend(pose, scratch, idle ? anim.moveWeight : 1);
+  }
+  // Blows thrown on the move leave the legs to the gait.
+  let own = weight;
+  if (o && weight > 0) {
+    sample(scratch, o.clip, o.time, false, ratio);
+    if (o.kind === "melee" && o.name !== "attack_leap" && !anim.crawling) {
+      own = weight * (1 - anim.moveWeight);
+      blend(pose, scratch, weight, UPPER);
+      blend(pose, scratch, own, LOWER);
+    } else blend(pose, scratch, weight);
+  }
+  normalize(pose);
+
+  // --- what is left of the previous motion ---
+  const { rest } = anim;
+  if (rest.fresh) {
+    remember(rest.pose, anim.last, pose);
+    rest.fresh = false;
+  }
+  if (rest.time < rest.length) {
+    recall(pose, rest.pose, 1 - smooth(0, rest.length, rest.time));
+    rest.time += dt;
+  }
+  anim.last.set(pose);
+  return { own, reach, cadence, stepping };
+}
+
+// ---------------------------------------------------------------------------
+// The performance: hips, trunk, gaze, arms and legs, joint by joint
+
+const aimed = new Float32Array(3),
+  faced = new Float32Array(3);
+
+function perform(model, anim, motion, clock, dt, { legs, spit }) {
+  const { rig, pose, body, reflexes, overlay: o } = anim;
+  const { q, p } = rig;
+  const data = model.userData;
+  const { self } = reflexes;
+  const kind = o?.kind;
+  const scale = body.scale;
+  const c = Math.cos(body.yaw),
+    s = Math.sin(body.yaw);
+  const speed = Math.hypot(body.vx, body.vz);
+  const far = data.detail === "far";
+  const carried =
+    far ||
+    !anim.feet ||
+    anim.crawling ||
+    motion.isGrounded === false ||
+    kind === "emerge" ||
+    kind === "vault" ||
+    kind === "fall" ||
+    o?.name === "attack_leap";
+
+  // --- nerves and loose parts ---
+  anim.alive = damp(
+    anim.alive,
+    far || kind === "emerge" || kind === "fall" ? 0 : 1,
+    far ? 2.5 : 4,
+    dt,
+  );
+  const strange = anim.alive;
+  updateReflexes(
+    reflexes,
+    {
+      ax: carried ? 0 : body.ax * c - body.az * s,
+      az: carried ? 0 : body.ax * s + body.az * c,
+      turn: carried ? 0 : body.turn,
+      clock,
+      speed,
+      weight: strange * (kind === "melee" ? 1 - o.weight * 0.6 : 1),
+      crawling: !!anim.crawling,
+      asleep: !anim.roused,
+      fast: anim.fast,
+    },
+    dt,
+  );
+
+  const extra = reflexes.twist;
+  extra[J.chest * 3 + 1] += anim.lead || 0;
+  if (spit >= 0) {
+    const load = loading(spit),
+      release = releasing(spit);
+    extra[J.spine1 * 3] += -0.16 * load + 0.2 * release;
+    extra[J.chest * 3] += -0.24 * load + 0.3 * release;
+    extra[J.neck * 3] += -0.25 * load + 0.35 * release;
+    extra[J.head * 3] += -0.2 * load + 0.3 * release;
   }
 
-  // ---- procedural layer -----------------------------------------------------------
-  const b = horde.bones;
-  if (data.detail === "far") return;
-  model.updateMatrixWorld(true);
-  const overlayKind = anim.overlay?.kind;
-  const grounded =
-    data.detail !== "far" &&
-    motion.isGrounded !== false &&
-    overlayKind !== "emerge" &&
-    anim.overlay?.name !== "attack_leap" &&
-    anim.overlay?.kind !== "vault" &&
-    !anim.crawling;
-  if (motion.viewer) keepOutOfView(model, motion.viewer);
-  if (grounded) {
-    groundSoles(model, anim, dt);
-    lockFeet(model, anim, dt, speed);
-    bendToes(model);
-  } else {
-    anim.lift = 0;
-    if (anim.feet) for (const foot of anim.feet) foot.locked = false;
-  }
-  const lookAllowed =
-    overlayKind !== "emerge" &&
-    overlayKind !== "stagger" &&
-    overlayKind !== "fall";
-  const wanted = lookAllowed
-    ? clamp(
-        angle((motion.targetYaw ?? model.rotation.y) - model.rotation.y),
-        -1.1,
-        1.1,
-      )
-    : 0;
-  anim.lookYaw = damp(anim.lookYaw, wanted, 4.5, dt);
-  const recoil = anim.recoil;
-  const twist = recoil * anim.recoilSide * 0.35;
-  rotateWorld(model, b.chest, anim.lookYaw * 0.22 + twist * 0.5, 0);
-  rotateWorld(
-    model,
-    b.neck,
-    anim.lookYaw * 0.33,
-    recoil * (anim.recoilHead ? -0.25 : -0.08),
+  // --- where the feet go ---
+  let stepping = -1;
+  if (!carried) {
+    readLegs(
+      anim.feet,
+      rig,
+      pose,
+      scale,
+      1 + (legs.reach - 1) * anim.moveWeight,
+    );
+    const { move } = anim;
+    const gait =
+      legs.stepping && anim.moveWeight > 0.12 && legs.own < 0.5
+        ? {
+            spans: move.info.feet,
+            phase: move.phase,
+            share: anim.moveWeight,
+            last: anim.lastStep >= 0,
+            stance:
+              (move.info.stance * move.info.duration) /
+              Math.max(0.25, legs.cadence),
+          }
+        : null;
+    const before = [anim.feet[0].step, anim.feet[1].step];
+    // A blow struck from a standstill has steps of its own.
+    const lunge = kind === "melee" &&
+      legs.own > 0.35 &&
+      o.info.feet && {
+        spans: o.info.feet,
+        phase: o.time / o.clip.duration,
+        share: legs.own,
+        stance: 0.3,
+      };
+    stepping = planFeet(
+      anim.feet,
+      body,
+      lunge || (gait?.spans ? gait : null),
+      dt,
+    );
+    // A step taken on the spot is heard too.
+    before.forEach((was, k) => {
+      if (was && !anim.feet[k].step && anim.feet[k].down) {
+        hordeEvent(model, "step", { running: false, crawling: false });
+        footfall(reflexes, k, 0.5);
+      }
+    });
+  } else if (anim.feet) freeFeet(anim.feet, dt);
+
+  // --- hips ---
+  const place = {
+    x: model.position.x,
+    z: model.position.z,
+    yaw: model.rotation.y,
+  };
+  const own = wrap(body.yaw - place.yaw);
+  placeJoint(rig, pose, J.pelvis);
+  if (!carried && legs.reach !== 1)
+    p[2] *= 1 + (legs.reach - 1) * anim.moveWeight;
+  // One foot leaves the floor: the weight moves over the other.
+  anim.shift = damp(
+    anim.shift || 0,
+    stepping < 0 ? 0 : stepping === 0 ? -1 : 1,
+    9,
+    dt,
   );
-  rotateWorld(
-    model,
-    b.head,
-    anim.lookYaw * 0.4 + twist * 0.3,
-    recoil * (anim.recoilHead ? -0.45 : -0.1),
-  );
-  if (anim.armKick)
-    for (const side of ["L", "R"]) {
-      const kick = anim.armKick[side];
-      if (kick > 0.02)
-        rotateWorld(
-          model,
-          b[`arm${side}`],
-          (side === "L" ? 0.35 : -0.35) * kick,
-          -0.75 * kick,
-        );
-    }
-  // Spit: rear back with the mouth open, then lunge the head forward.
-  if (spit >= 0) {
-    const load = Math.sin(Math.PI * clamp(spit / 0.55, 0, 1));
-    const release = smooth(0.5, 0.58, spit) * (1 - smooth(0.62, 0.9, spit));
-    rotateWorld(model, b.chest, 0, -0.35 * load + 0.45 * release);
-    rotateWorld(model, b.neck, 0, -0.25 * load + 0.35 * release);
-    rotateWorld(model, b.head, 0, -0.2 * load + 0.3 * release);
-    anim.jawTarget = Math.max(anim.jawTarget, 0.35 * load + 0.55 * release);
+  const leanX = reflexes.leanX,
+    leanZ = reflexes.leanZ + anim.shift * 0.05;
+  p[0] += anim.shift * 0.045;
+  p[1] -= (reflexes.sink + Math.abs(anim.shift) * 0.012) / scale;
+  if (!anim.crawling) {
+    // Lean from the ankles, not from the waist.
+    p[0] -= p[1] * leanZ;
+    p[2] += p[1] * leanX;
+    twist(q, 0, leanX, 0, leanZ);
   }
-  if (motion.ward && lookAllowed && !anim.crawling) {
-    // Uneven neck tension and a rapid double twitch resolve into a stare.
-    const phase = (clock * 1.27 + anim.id * 1.81) % 4.65;
-    const twitch = Math.sin(phase * 27) * Math.exp(-phase * 8);
-    const lunge = motion.actionLeap
+  turnPoint(p, 0, own);
+  twist(q, 0, 0, own, 0);
+  if (!carried) {
+    const dx = (body.x - place.x) / scale,
+      dz = (body.z - place.z) / scale;
+    p[0] += dx * Math.cos(place.yaw) - dz * Math.sin(place.yaw);
+    p[2] += dx * Math.sin(place.yaw) + dz * Math.cos(place.yaw);
+  }
+
+  // --- trunk ---
+  placeJoint(rig, pose, J.spine);
+  bend(anim, J.spine1, own);
+  bend(anim, J.chest, own);
+  // Clinging to the prey, or thrown at it: bent over it, whatever its height.
+  const lunge =
+    motion.ward && motion.actionLeap
       ? Math.sin(Math.PI * smooth(0.09, 0.8, motion.actionPhase))
       : 0;
-    rotateWorld(
-      model,
-      b.neck,
-      twitch * 0.41,
-      0.085 * Math.sin(3.2 * clock + anim.id) - 0.23 * lunge,
+  anim.grip = damp(
+    anim.grip || 0,
+    motion.ward && motion.gripping ? 1 : 0,
+    19,
+    dt,
+  );
+  const reach =
+    motion.viewer && !anim.crawling ? Math.max(anim.grip, lunge) : 0;
+  if (reach > 0.01) {
+    const over = clamp(1.48 - motion.viewer.y, 0, 0.53),
+      sway = clock * 7.2 + anim.id,
+      roll = Math.sin(sway) * 0.05;
+    steady(rig, J.spine1, 0.63 + over * 0.65, 0, roll, reach);
+    placeJoint(rig, pose, J.chest);
+    steady(
+      rig,
+      J.chest,
+      0.76 + over * 0.72,
+      0.16 * Math.sin(sway),
+      roll,
+      reach,
     );
-    rotateWorld(
-      model,
-      b.head,
-      -0.12 * Math.sin(clock * 1.7 + anim.id),
-      -0.13 + twitch * 0.18,
-    );
-    anim.grip = damp(anim.grip || 0, motion.gripping ? 1 : 0, 19, dt);
-    const reach = Math.max(anim.grip, lunge);
-    if (motion.viewer) wardPose(model, b, clock, motion.viewer, reach);
-    anim.jawTarget = Math.max(anim.jawTarget, 0.18 + 0.44 * reach);
   }
-  // Jaw: moans between long pauses, gaping during attacks.
+  const thighs = [J.thighL, J.thighR];
+  for (const j of thighs) placeJoint(rig, pose, j);
+  holdBack(anim, model, motion.viewer, dt);
+  if (!carried) {
+    // Down at the pace of a knee that gives, up again in its own time. A foot
+    // that stays out of reach leaves the floor.
+    const need = Math.min(reachDown(anim.feet, rig, body, place), 0.06);
+    anim.drop =
+      need > anim.drop
+        ? Math.min(need, anim.drop + 0.6 * dt)
+        : damp(anim.drop, need, 7, dt);
+  } else anim.drop = damp(anim.drop, 0, 7, dt);
+  for (const j of [J.pelvis, J.spine, J.spine1, J.chest, ...thighs])
+    p[j * 3 + 1] -= anim.drop;
+
+  // --- eyes on the prey ---
+  bend(anim, J.neck, own);
+  gaze(anim, model, motion, { own, place, kind, strange, spit }, dt);
+
+  // --- arms ---
+  poseArms(anim, model, motion, { own, kind, clock, reach }, dt);
+
+  // --- legs ---
+  if (carried)
+    for (const side of ["L", "R"])
+      for (const key of ["thigh", "calf", "foot", "toe"])
+        placeJoint(rig, pose, J[key + side]);
+  else solveLegs(anim.feet, rig, body, place);
+
+  speak(anim, data, clock, spit, dt);
+  writeBones(rig);
+  anim.shown = true;
+}
+
+/** Turn a joint's position about the vertical through the body. */
+function turnPoint(p, i, yaw) {
+  const x = p[i],
+    z = p[i + 2];
+  p[i] = x * Math.cos(yaw) + z * Math.sin(yaw);
+  p[i + 2] = z * Math.cos(yaw) - x * Math.sin(yaw);
+}
+
+/** Place a joint and add its reflexes, given in the body's own axes. */
+function bend(anim, j, own) {
+  const { rig, pose, reflexes } = anim;
+  placeJoint(rig, pose, j);
+  const t = reflexes.twist,
+    x = t[j * 3],
+    z = t[j * 3 + 2];
+  const c = Math.cos(own),
+    s = Math.sin(own);
+  twist(rig.q, j * 4, x * c + z * s, t[j * 3 + 1], z * c - x * s);
+}
+
+const seen = { x: 0, y: 0, z: 0, distance: Infinity };
+/** The camera in the space of the model. */
+function locate(model, viewer) {
+  const dx = viewer.x - model.position.x,
+    dz = viewer.z - model.position.z,
+    c = Math.cos(model.rotation.y),
+    s = Math.sin(model.rotation.y);
+  const scale = model.scale.y;
+  seen.x = (dx * c - dz * s) / scale;
+  seen.y = (viewer.y - model.position.y) / scale;
+  seen.z = (dx * s + dz * c) / scale;
+  seen.distance = Math.hypot(dx, dz);
+  return seen;
+}
+
+/**
+ * Lunges and hunched swings must not push a torso through the local camera:
+ * the body leans back, as far as its balance allows, while the arms still
+ * sweep across the screen. One that walks past the camera pays no attention.
+ */
+function holdBack(anim, model, viewer, dt) {
+  const { p } = anim.rig,
+    { held } = anim;
+  let x = 0,
+    z = 0;
+  const eye = viewer && locate(model, viewer);
+  if (eye && eye.distance < 2.4) {
+    const flat = Math.hypot(eye.x, eye.z) || 1;
+    const along = (p[J.chest * 3] * eye.x + p[J.chest * 3 + 2] * eye.z) / flat;
+    const excess = along - (eye.distance - 0.62) / model.scale.y;
+    const most = 0.4 * smooth(0.1, 0.5, eye.distance);
+    x = (eye.x / flat) * clamp(excess, 0, most);
+    z = (eye.z / flat) * clamp(excess, 0, most);
+  }
+  held[0] = damp(held[0], x, 14, dt);
+  held[1] = damp(held[1], z, 14, dt);
+  for (const j of [J.pelvis, J.spine, J.spine1, J.chest, J.thighL, J.thighR]) {
+    p[j * 3] -= held[0];
+    p[j * 3 + 2] -= held[1];
+  }
+}
+
+/** The face of a joint's bind pose, wherever it now looks. */
+function facing(rig, j) {
+  const b = rig.bind,
+    i = j * 4;
+  back[0] = -b[i];
+  back[1] = -b[i + 1];
+  back[2] = -b[i + 2];
+  back[3] = b[i + 3];
+  spin(aimed, 0, back, 0, 0, 0, 1);
+  spin(faced, 0, rig.q, i, aimed[0], aimed[1], aimed[2]);
+  return faced;
+}
+const back = new Float32Array(4);
+
+/**
+ * The trunk lurches, the head does not: it stays on its prey, first the
+ * skull, then the neck, and the chest comes round last.
+ */
+function gaze(anim, model, motion, { own, place, kind, strange, spit }, dt) {
+  const { rig, reflexes, overlay } = anim;
+  const { self, away } = reflexes;
+  bend(anim, J.head, own);
+  const face = facing(rig, J.head);
+  const yaw = Math.atan2(face[0], face[2]),
+    pitch = -Math.asin(clamp(face[1], -1, 1));
+  let wantYaw = wrap((motion.targetYaw ?? place.yaw) - place.yaw),
+    wantPitch = 0.08,
+    near = 0;
+  if (motion.viewer) {
+    const eye = locate(model, motion.viewer);
+    const head = J.head * 3;
+    const x = eye.x - rig.p[head],
+      z = eye.z - rig.p[head + 2],
+      d = Math.hypot(x, z),
+      to = Math.atan2(x, z);
+    // Another player may be the prey: only stare at this one if it is them.
+    if (Math.abs(wrap(to - wantYaw)) < 0.5) {
+      wantYaw = to;
+      wantPitch = Math.atan2(rig.p[head + 1] + 0.07 - eye.y, Math.max(d, 0.35));
+      near = 1 - smooth(2, 9, d);
+    }
+  }
+  const allowed = anim.roused && kind !== "emerge" && kind !== "fall";
+  let hold = allowed ? strange * (1 - away) * (1 - reflexes.shock) : 0;
+  hold *= self.stare + (1 - self.stare) * near;
+  if (kind === "melee") hold *= 1 - overlay.weight * 0.45;
+  if (spit >= 0) hold *= 0.3;
+  const lost = away > 0.1 || reflexes.shock > 0.3;
+  anim.hold = damp(anim.hold || 0, hold, lost ? 22 : 6, dt);
+  const reachable = own + clamp(wrap(wantYaw - own), -1.35, 1.35);
+  anim.lookY = damp(anim.lookY, wrap(reachable - yaw), 10, dt);
+  anim.lookX = damp(anim.lookX, clamp(wantPitch - pitch, -1, 0.8), 10, dt);
+  // The chest follows late, and only so far.
+  anim.lead = damp(
+    anim.lead || 0,
+    clamp(wrap(wantYaw - own), -0.9, 0.9) * 0.3 * hold,
+    3,
+    dt,
+  );
+  const y = anim.lookY * anim.hold,
+    x = anim.lookX * anim.hold;
+  if (Math.abs(x) + Math.abs(y) < 1e-4) return;
+  const across = Math.cos(yaw),
+    deep = -Math.sin(yaw);
+  twist(rig.q, J.neck * 4, x * 0.4 * across, y * 0.42, x * 0.4 * deep);
+  bend(anim, J.head, own);
+  twist(rig.q, J.head * 4, x * 0.6 * across, y * 0.58, x * 0.6 * deep);
+}
+
+/** Bring a limb round towards a direction in the body's own axes. */
+function direct(anim, j, child, own, x, y, z, share) {
+  const { rig } = anim;
+  const { offset, q } = rig,
+    k = child * 3;
+  const n = 1 / Math.hypot(offset[k], offset[k + 1], offset[k + 2]),
+    m = 1 / Math.hypot(x, y, z);
+  spin(aimed, 0, q, j * 4, offset[k] * n, offset[k + 1] * n, offset[k + 2] * n);
+  const c = Math.cos(own),
+    s = Math.sin(own);
+  swing(
+    q,
+    j * 4,
+    aimed[0],
+    aimed[1],
+    aimed[2],
+    (x * c + z * s) * m,
+    y * m,
+    (z * c - x * s) * m,
+    share,
+  );
+}
+
+/** How much the arms want the prey: hands come up as it gets close. */
+function hunger(anim, model, motion, kind, dt) {
+  let want = 0;
+  if (motion.viewer && anim.roused && !anim.crawling && !kind) {
+    const eye = locate(model, motion.viewer);
+    if (eye.z > 0 && Math.abs(eye.x) < eye.z * 1.2)
+      want = 1 - smooth(1.6, 3.9, eye.distance);
+  }
+  anim.want = damp(anim.want, want, want > anim.want ? 4.5 : 3, dt);
+  return anim.want;
+}
+
+/** Shoulders to fingertips of both arms. */
+function poseArms(anim, model, motion, { own, kind, clock, reach }, dt) {
+  const { rig, reflexes, id } = anim;
+  const { self } = reflexes;
+  const want = hunger(anim, model, motion, kind, dt);
+  const cuts = model.userData.cuts || 0;
+  const lean = Math.sin(clock * 7.2 + id) * 0.05;
+  for (const side of ["L", "R"]) {
+    const sign = side === "L" ? 1 : -1;
+    const arm = J[`arm${side}`],
+      elbow = J[`forearm${side}`],
+      hand = J[`hand${side}`];
+    const lost = cuts & (side === "L" ? ARM_LEFT : ARM_RIGHT);
+    const share = lost
+      ? 0
+      : want * (side === self.lead ? 0.85 : 0.85 * self.other);
+    // Each hand gropes on its own time.
+    const grasp = Math.sin(clock * (2.1 + self.other) + id * 1.7 + sign * 1.3);
+    bend(anim, J[`clavicle${side}`], own);
+    bend(anim, arm, own);
+    if (share > 0.01)
+      direct(anim, arm, elbow, own, sign * 0.3, -0.42 + 0.12 * grasp, 1, share);
+    if (reach > 0.01)
+      direct(anim, arm, elbow, 0, sign * 0.6, -0.16 + sign * lean, 1, reach);
+    bend(anim, elbow, own);
+    if (share > 0.01)
+      direct(
+        anim,
+        elbow,
+        hand,
+        own,
+        -sign * 0.16,
+        0.12 + 0.16 * grasp,
+        1,
+        share,
+      );
+    // Both hands seize the shoulders of the prey.
+    if (reach > 0.01)
+      direct(anim, elbow, hand, 0, -sign * 0.45, 0.45 + lean, 1, reach);
+    bend(anim, hand, own);
+    if (share > 0.01)
+      twist(rig.q, hand * 4, (0.25 - 0.3 * grasp) * share, 0, 0);
+  }
+}
+
+/** Moans between long pauses, a gaping mouth in the blows. */
+function speak(anim, data, clock, spit, dt) {
+  const { rig, pose, overlay: o, reflexes } = anim;
   if (clock >= anim.jawNext) {
     const r = hordeRandom(anim.id, Math.floor(clock * 3));
     anim.jawTarget = r < 0.45 ? 0.08 + r * 0.5 : 0.02;
     anim.jawNext = clock + 0.35 + r * 1.2;
   }
-  if (overlayKind === "melee") {
-    const p = anim.overlay.phase ?? 0;
-    anim.jawTarget = Math.max(
-      anim.jawTarget,
-      0.42 * (1 - smooth(0.55, 0.9, p)),
-    );
-  }
-  anim.jaw = damp(anim.jaw, anim.jawTarget, 10, dt);
-  if (b.jaw) {
-    b.jaw.quaternion
-      .copy(anim.jawRest)
-      .multiply(
-        tmpQ.setFromAxisAngle(
-          JAW_AXIS,
-          clamp(anim.jaw, 0, data.jawLimit ?? 0.5),
-        ),
-      );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Blending two strides (idle into a run, a swing over a gait) can push a heel
-// or the ball of a foot through the floor: the pelvis rises by the deepest
-// one and settles back once the feet are clear. Toe tips that still dip are
-// bent up at the toe joint, as a real foot rolls over its toes.
-
-const sole = new T.Vector3(),
-  lift = new T.Vector3(),
-  qLift = new T.Quaternion(),
-  sLift = new T.Vector3(),
-  tipNow = new T.Vector3(),
-  tipWanted = new T.Vector3(),
-  ballAt = new T.Vector3(),
-  qToe = new T.Quaternion(),
-  qFlat = new T.Quaternion();
-
-// ---------------------------------------------------------------------------
-// Lunges and hunched swings must not push a torso through the local camera:
-// the whole body is held back so the chest stays out of the near field while
-// the arms still sweep across the screen.
-
-const chestAt = new T.Vector3(),
-  toViewer = new T.Vector3(),
-  holdBack = new T.Vector3(),
-  qHold = new T.Quaternion(),
-  sHold = new T.Vector3();
-
-function keepOutOfView(model, viewer) {
-  const horde = model.userData.horde;
-  const pelvis = horde.bones.pelvis,
-    chest = horde.bones.chest;
-  if (!pelvis || !chest) return;
-  toViewer.set(viewer.x - model.position.x, 0, viewer.z - model.position.z);
-  const distance = toViewer.length();
-  if (distance > 2.4 || distance < 1e-3) return;
-  toViewer.divideScalar(distance);
-  chest.getWorldPosition(chestAt);
-  const along =
-    (chestAt.x - model.position.x) * toViewer.x +
-    (chestAt.z - model.position.z) * toViewer.z;
-  const excess = along - (distance - 0.62);
-  if (excess <= 0) return;
-  holdBack.copy(toViewer).multiplyScalar(-excess);
-  pelvis.parent.getWorldQuaternion(qHold).invert();
-  pelvis.parent.getWorldScale(sHold);
-  holdBack.applyQuaternion(qHold).divideScalar(sHold.x);
-  pelvis.position.add(holdBack);
-  pelvis.updateMatrixWorld(true);
-}
-
-/** Minimal turn of a bone (world rotation about `pivot`) moving `point` up by `rise`. */
-function raisePoint(bone, pivot, point, rise, maxAngle) {
-  tipNow.subVectors(point, pivot);
-  const length = tipNow.length();
-  const flat = Math.hypot(tipNow.x, tipNow.z);
-  if (length < 1e-5 || flat < 1e-5) return;
-  const y = Math.min(length * 0.98, tipNow.y + rise);
-  const reach = Math.sqrt(Math.max(0, length * length - y * y)) / flat;
-  tipWanted.set(tipNow.x * reach, y, tipNow.z * reach);
-  qToe.setFromUnitVectors(tipNow.normalize(), tipWanted.normalize());
-  const angle = 2 * Math.acos(Math.min(1, Math.abs(qToe.w)));
-  if (angle > maxAngle) qToe.slerp(qLift.identity(), 1 - maxAngle / angle);
-  // World turn -> local: bone' = parent^-1 * turn * parent * bone.
-  bone.parent.getWorldQuaternion(qLift);
-  qToe.premultiply(qFlat.copy(qLift).invert()).multiply(qLift);
-  bone.quaternion.premultiply(qToe);
-  bone.updateMatrixWorld(true);
-}
-
-function groundSoles(model, anim, dt) {
-  const horde = model.userData.horde;
-  const soles = horde.pack.soles;
-  const pelvis = horde.bones.pelvis;
-  if (!soles || !pelvis) return;
-  const ground = model.position.y,
-    scale = model.scale.y;
-  // Heel strikes: the foot pivots on the ankle instead of sinking its heel.
-  for (let i = 0; i < soles.length; i++) {
-    const s = soles[i],
-      foot = horde.bones[i === 0 ? "footL" : "footR"];
-    if (!s || !foot) continue;
-    sole.copy(s.heel).applyMatrix4(foot.matrixWorld);
-    const depth = ground + 0.004 * scale - sole.y;
-    if (depth <= 0) continue;
-    foot.getWorldPosition(ballAt);
-    raisePoint(foot, ballAt, sole, depth, 0.6);
-  }
-  // Whatever still sinks (a low ankle from blended strides) lifts the pelvis.
-  let low = Infinity;
-  for (let i = 0; i < soles.length; i++) {
-    const s = soles[i],
-      side = i === 0 ? "L" : "R";
-    const foot = horde.bones[`foot${side}`],
-      toe = horde.bones[`toe${side}`];
-    if (!s || !foot || !toe) continue;
-    low = Math.min(low, sole.copy(s.heel).applyMatrix4(foot.matrixWorld).y);
-    toe.getWorldPosition(ballAt);
-    low = Math.min(low, ballAt.y - s.ball * scale);
-  }
-  if (!Number.isFinite(low)) return;
-  const depth = Math.max(0, ground - low);
-  anim.lift =
-    depth > (anim.lift || 0) ? depth : damp(anim.lift || 0, depth, 10, dt);
-  if (anim.lift < 5e-4) return;
-  // World up into the pelvis parent's space.
-  pelvis.parent.getWorldQuaternion(qLift).invert();
-  pelvis.parent.getWorldScale(sLift);
-  lift.set(0, anim.lift / sLift.y, 0).applyQuaternion(qLift);
-  pelvis.position.add(lift);
-  pelvis.updateMatrixWorld(true);
-}
-
-function bendToes(model) {
-  const horde = model.userData.horde;
-  const soles = horde.pack.soles;
-  if (!soles) return;
-  const ground = model.position.y;
-  for (let i = 0; i < soles.length; i++) {
-    const s = soles[i],
-      toe = horde.bones[i === 0 ? "toeL" : "toeR"];
-    if (!s || !toe) continue;
-    sole.copy(s.tip).applyMatrix4(toe.matrixWorld);
-    const depth = ground - sole.y;
-    if (depth <= 0.002) continue;
-    toe.getWorldPosition(ballAt);
-    raisePoint(toe, ballAt, sole, depth, 1.1);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Runtime foot locking. While a foot is in stance (its toe on the floor and
-// barely moving in the animation), its ankle is pinned where the contact
-// began and a two-bone IK bends the leg to reach it. Speed matching keeps
-// corrections small; turns and rate limits no longer make feet skate.
-
-const hip = new T.Vector3(),
-  knee = new T.Vector3(),
-  ankle = new T.Vector3(),
-  toe = new T.Vector3(),
-  goal = new T.Vector3(),
-  dir = new T.Vector3(),
-  pole = new T.Vector3(),
-  newKnee = new T.Vector3(),
-  newAnkle = new T.Vector3(),
-  va = new T.Vector3(),
-  vb = new T.Vector3(),
-  qThigh = new T.Quaternion(),
-  qCalf = new T.Quaternion(),
-  qFoot = new T.Quaternion(),
-  qTurn = new T.Quaternion(),
-  qParent = new T.Quaternion();
-
-function lockFeet(model, anim, dt, bodySpeed) {
-  const legs = model.userData.legs;
-  if (!legs) return;
-  const scale = model.scale.y;
-  const ground = model.position.y;
-  anim.feet ||= legs.map(() => ({
-    locked: false,
-    anchor: new T.Vector3(),
-    offset: new T.Vector3(),
-    last: new T.Vector3(),
-    hasLast: false,
-    stance: false,
-  }));
-  for (let i = 0; i < legs.length; i++) {
-    const leg = legs[i],
-      foot = anim.feet[i];
-    leg.foot.getWorldPosition(ankle);
-    leg.toe.getWorldPosition(toe);
-    const toeHeight = (toe.y - ground) / scale;
-    const ankleHeight = (ankle.y - ground) / scale;
-    // Animated speed of the ball of the foot on the floor plane (m/s).
-    const slide =
-      foot.hasLast && dt > 0
-        ? Math.hypot(toe.x - foot.last.x, toe.z - foot.last.z) / dt
-        : 0;
-    foot.last.copy(toe);
-    foot.hasLast = true;
-    const enter = toeHeight < 0.04 && ankleHeight < 0.17;
-    const leave = toeHeight > 0.07 || ankleHeight > 0.22;
-    if (!foot.stance && enter) {
-      foot.stance = true;
-      foot.released = false;
-    } else if (foot.stance && leave) {
-      foot.stance = false;
-      foot.locked = false;
-    }
-    // Lock once the animated foot has landed (nearly still): a foot dragged
-    // on purpose keeps its drag.
-    if (
-      foot.stance &&
-      !foot.locked &&
-      !foot.released &&
-      slide < Math.max(0.3, bodySpeed * 0.5)
-    ) {
-      foot.locked = true;
-      // Continue from the current correction: no pop at touchdown.
-      foot.anchor.set(toe.x + foot.offset.x, 0, toe.z + foot.offset.z);
-    }
-    if (foot.locked) {
-      foot.offset.set(foot.anchor.x - toe.x, 0, foot.anchor.z - toe.z);
-      // A turn or a stop far from the anchor: let the step happen.
-      if (foot.offset.length() > 0.22 * scale) {
-        foot.locked = false;
-        foot.released = true;
-      }
-    }
-    if (!foot.locked) foot.offset.multiplyScalar(Math.exp(-14 * dt));
-    if (foot.offset.lengthSq() < 1e-6) continue;
-    // The ball of the foot stays put; the animated heel roll is kept by
-    // moving the ankle with the same horizontal offset.
-    goal.copy(ankle).add(foot.offset);
-    // Out of reach (a stretched leg at toe-off): the lock gives way rather
-    // than leaving the foot short of its anchor.
-    if (solveLeg(leg, goal) > 0.004 * scale && foot.locked) {
-      foot.locked = false;
-      foot.released = true;
-    }
-  }
-}
-
-/**
- * Analytic two-bone IK in world space; the foot keeps its world rotation.
- * Returns how far the target lies beyond the leg's reach (0 when reached).
- */
-export function solveLeg(leg, target) {
-  const thigh = leg.root,
-    calf = leg.shin,
-    foot = leg.foot;
-  thigh.getWorldPosition(hip);
-  calf.getWorldPosition(knee);
-  foot.getWorldPosition(ankle);
-  foot.getWorldQuaternion(qFoot);
-  const a = knee.distanceTo(hip),
-    b = ankle.distanceTo(knee);
-  dir.subVectors(target, hip);
-  const wanted = dir.length();
-  const d = clamp(wanted, Math.abs(a - b) + 1e-4, a + b - 1e-4);
-  dir.normalize();
-  pole.subVectors(knee, hip);
-  pole.addScaledVector(dir, -pole.dot(dir));
-  if (pole.lengthSq() < 1e-8) pole.set(0, 0, 1);
-  pole.normalize();
-  const along = (a * a - b * b + d * d) / (2 * d);
-  const height = Math.sqrt(Math.max(0, a * a - along * along));
-  newKnee.copy(hip).addScaledVector(dir, along).addScaledVector(pole, height);
-  newAnkle.copy(hip).addScaledVector(dir, d);
-  // Thigh: turn hip->knee onto hip->newKnee (world), then back to local.
-  qTurn.setFromUnitVectors(
-    va.subVectors(knee, hip).normalize(),
-    vb.subVectors(newKnee, hip).normalize(),
+  let open = anim.jawTarget;
+  if (!anim.moveWeight) open = Math.max(open, anim.waiting?.info.jaw || 0);
+  if (o?.kind === "melee")
+    open = Math.max(open, 0.42 * (1 - smooth(0.55, 0.9, o.phase ?? 0)));
+  if (spit >= 0)
+    open = Math.max(open, 0.35 * loading(spit) + 0.55 * releasing(spit));
+  open = Math.max(open, 0.16 * anim.want + 0.44 * (anim.grip || 0));
+  anim.jaw = damp(anim.jaw, open, 10, dt);
+  const angle = clamp(
+    anim.jaw + (reflexes.jaw + reflexes.self.mouth) * anim.alive,
+    0,
+    data.jawLimit ?? 0.5,
   );
-  thigh.getWorldQuaternion(qThigh);
-  qThigh.premultiply(qTurn);
-  thigh.parent.getWorldQuaternion(qParent);
-  thigh.quaternion.copy(qParent).invert().multiply(qThigh);
-  thigh.updateMatrixWorld(true);
-  // Calf: turn the (moved) knee->ankle onto newKnee->newAnkle.
-  calf.getWorldPosition(knee);
-  foot.getWorldPosition(ankle);
-  qTurn.setFromUnitVectors(
-    va.subVectors(ankle, knee).normalize(),
-    vb.subVectors(newAnkle, knee).normalize(),
-  );
-  calf.getWorldQuaternion(qCalf);
-  qCalf.premultiply(qTurn);
-  calf.quaternion.copy(qThigh).invert().multiply(qCalf);
-  calf.updateMatrixWorld(true);
-  // Foot: restore the animated world orientation.
-  foot.quaternion.copy(qCalf).invert().multiply(qFoot);
-  foot.updateMatrixWorld(true);
-  return Math.abs(wanted - d);
+  placeJoint(rig, pose, J.jaw);
+  gape(rig.q, angle);
 }
-
-const JAW_AXIS = new T.Vector3(0, 0, 1);
-const axisX = new T.Vector3();
-
-/**
- * Rotate a bone by `yaw` about world up and `pitch` about the character's
- * lateral axis, whatever its local axes (Biped bones are not Y-up).
- */
-function rotateWorld(model, bone, yaw, pitch) {
-  if (!bone || (Math.abs(yaw) < 1e-4 && Math.abs(pitch) < 1e-4)) return;
-  bone.parent.getWorldQuaternion(parentQ);
-  // World rotation: yaw about up, pitch about the model's lateral axis
-  // (positive pitch bends forward).
-  axisX.set(1, 0, 0).applyQuaternion(model.quaternion);
-  tmpQ.setFromAxisAngle(UP, yaw);
-  tmpQ2.setFromAxisAngle(axisX, pitch);
-  tmpQ.multiply(tmpQ2);
-  // local' = parent^-1 * R * parent * local
-  tmpQ2.copy(parentQ).invert().multiply(tmpQ).multiply(parentQ);
-  bone.quaternion.premultiply(tmpQ2);
-  bone.updateMatrixWorld(true);
+const hinge = new Float32Array(4);
+/** The clips have no jaw track: open it from the bind pose, about its hinge. */
+function gape(q, angle) {
+  hinge[2] = Math.sin(angle / 2);
+  hinge[3] = Math.cos(angle / 2);
+  mul(q, J.jaw * 4, q, J.jaw * 4, hinge, 0);
 }
+// Spitting: rear back with the mouth open, then throw the head forward.
+const loading = (spit) => Math.sin(Math.PI * clamp(spit / 0.55, 0, 1));
+const releasing = (spit) =>
+  smooth(0.5, 0.58, spit) * (1 - smooth(0.62, 0.9, spit));
 
 // ---------------------------------------------------------------------------
 // Deaths
@@ -940,159 +1187,125 @@ export function startHordeDeath(enemy) {
   const data = model.userData;
   const anim = data.horde?.anim;
   if (!anim) return;
-  if (enemy.prone) {
-    // A fatal shot on the floor must never blend into a standing fall.
-    anim.death = { done: true, time: 0, duration: 0 };
-    hordeEvent(model, "death");
+  const getup = enemy.prone && anim.overlay;
+  if (enemy.prone && (!getup || getup.time < getup.clip.duration * 0.42)) {
+    // Shot before it was up: it drops back where it lay, and must never
+    // blend into a standing fall.
+    anim.death = { time: 0, duration: 0.34, sink: getup, from: getup?.time };
+    hordeEvent(model, "death", { fallDelay: 0.2 });
     return;
   }
-  const pools = anim.pools;
-  // Headshots drop straight down; heavy frontal blows throw the body back;
-  // otherwise the pool decides (falling backward only when hit from the front).
   const hit = data.hitReaction || {};
-  const backward = (hit.push ?? 1) > 0;
-  let name;
-  if (anim.crawling) name = pools.crawl?.death || "death_crawl";
-  else if (data.headDestroyed) name = "death_collapse";
-  else if (hit.heavy && backward && hordeClip("death_blast"))
-    name = "death_blast";
-  else {
-    const candidates = pools.death.filter(
-      (n) => n !== "death_blast" && (backward || n !== "death_back"),
-    );
-    name = pick(candidates.length ? candidates : pools.death, anim.id, 60);
-  }
-  if (!hordeClip(name)) name = pick(pools.death, anim.id, 61);
-  const clip = name && hordeClipFor(anim.pack, name);
-  anim.death = { name, time: 0, duration: clip?.duration || 2 };
-  hordeEvent(model, "death", {
-    fallDelay: anim.crawling
-      ? 0.45
-      : name === "death_collapse"
-        ? 1.05
-        : name === "death_blast"
-          ? 0.35
-          : 0.6,
-  });
-  if (!clip) return;
-  const a = anim.mixer.clipAction(clip);
-  a.setLoop(T.LoopOnce, 1);
-  a.clampWhenFinished = true;
-  a.reset();
-  a.timeScale = 1;
-  a.setEffectiveWeight(1);
-  a.play();
-  // Everything else fades out quickly under the fall.
-  for (const other of [
-    anim.idle,
-    anim.move,
-    anim.overlay?.action,
-    anim.overlay?.previous?.action,
-    anim.flinch,
-    ...(anim.retired || []).map((r) => r.action),
-  ])
-    if (other && other !== a) other.fadeOut(0.12);
-  anim.retired = null;
-  a.fadeIn(0.12);
+  const name = chooseFall(anim, data, hit);
+  const clip = hordeClip(name),
+    info = hordeClipInfo(name) || {};
+  const { body } = anim;
+  if (strayed(body, model)) carryBody(anim, model);
+  // The fall starts at a walk of its own: add what this body had beyond that.
+  const pace = (info.pace || 0) * body.scale;
+  anim.death = {
+    name,
+    clip,
+    time: 0,
+    duration: clip?.duration || 2,
+    x: body.x - model.position.x,
+    z: body.z - model.position.z,
+    vx: body.vx - pace * Math.sin(body.yaw),
+    vz: body.vz - pace * Math.cos(body.yaw),
+  };
   anim.overlay = null;
+  anim.rest.fresh = true;
+  hordeEvent(model, "death", { fallDelay: info.thud ?? 0.45 });
+}
+
+/** Falls that need a shot from the front. */
+const THROWN = ["death_back", "death_side"];
+/** Headshots: every string cut at once. */
+const LIMP = ["death_collapse", "death_heap"];
+/** Drawn by what happens to the body, never by chance. */
+const SPECIAL = ["death_blast", "death_tumble"];
+
+/** How this body goes down: what hit it, how fast it went, who is in the way. */
+function chooseFall(anim, data, hit) {
+  const { pools, body, id } = anim;
+  if (anim.crawling) return pools.crawl?.death || "death_crawl";
+  const front = (hit.push ?? 1) > 0;
+  const room = roomAhead(body, anim.viewer) - 0.45;
+  const fits = (name) =>
+    hordeClip(name) &&
+    (front || !THROWN.includes(name)) &&
+    hordeClipInfo(name).ahead * body.scale < room;
+  const has = (name) => pools.death.includes(name) && fits(name);
+  if (data.headDestroyed) return either(pick(LIMP, id, 60), id, 62);
+  if (hit.heavy && front && has("death_blast"))
+    return either("death_blast", id, 62);
+  if (Math.hypot(body.vx, body.vz) > 2.2 && has("death_tumble"))
+    return either("death_tumble", id, 62);
+  const list = pools.death.filter((n) => !SPECIAL.includes(n) && fits(n));
+  const name = pick(list.length ? list : LIMP, id, 60);
+  // Spun round by the shoulder that was hit; the clip is hit on its left.
+  if (name === "death_side") return hit.side > 0 ? `${name}_m` : name;
+  return either(name, id, 62);
+}
+
+/** Free floor in front of a body before it would fall onto the camera. */
+function roomAhead(body, viewer) {
+  if (!viewer) return Infinity;
+  const dx = viewer.x - body.x,
+    dz = viewer.z - body.z,
+    s = Math.sin(body.yaw),
+    c = Math.cos(body.yaw);
+  const ahead = dx * s + dz * c,
+    aside = Math.abs(dx * c - dz * s);
+  return ahead > 0 && aside < 0.8 ? ahead : Infinity;
 }
 
 /** Advance a death; returns false once the body lies still. */
 export function animateHordeDeath(enemy, dt) {
-  const horde = enemy.model.userData.horde;
-  const anim = horde?.anim;
+  const { model } = enemy;
+  const anim = model.userData.horde?.anim;
   if (!anim) return false;
   if (!anim.death) startHordeDeath(enemy);
-  const death = anim.death;
+  const { death } = anim;
   if (death.done) return false;
   death.time += dt;
-  anim.mixer.update(dt);
+  if (death.sink) {
+    const t = Math.min(1, death.time / death.duration);
+    layPose(model, anim, death.sink.clip, death.from * (1 - t * t));
+  } else if (death.clip) fall(model, anim, death, dt);
   if (death.time > death.duration + 0.2) death.done = true;
   return true;
 }
 
-// Retarget the grab to the actual camera. Bind rotations differ between the
-// two Biped skeletons. Solve in world space, then return to the parent's frame.
-const orientation = new T.Quaternion(),
-  local = new T.Quaternion(),
-  pivot = new T.Vector3(),
-  endpoint = new T.Vector3(),
-  reachDir = new T.Vector3(),
-  frame = new T.Matrix4(),
-  rotation = new T.Euler();
-function wardPose(model, b, time, viewer, reach) {
-  const horde = model.userData.horde;
-  const rest = (horde.wardRest ??= new Map());
-  function aim(bone, pitch, yaw, roll, weight) {
-    if (!bone) return;
-    let bind = rest.get(bone);
-    if (!bind) {
-      const i = horde.skeleton.bones.indexOf(bone);
-      if (i < 0) return;
-      frame.copy(horde.skeleton.boneInverses[i]).invert();
-      bind = new T.Quaternion().setFromRotationMatrix(
-        frame.extractRotation(frame),
-      );
-      rest.set(bone, bind);
-    }
-    orientation
-      .setFromEuler(rotation.set(pitch, yaw, roll, "YXZ"))
-      .premultiply(model.quaternion)
-      .multiply(bind);
-    bone.parent.getWorldQuaternion(local).invert();
-    bone.quaternion.slerp(local.multiply(orientation), weight);
-    bone.updateMatrixWorld(true);
-  }
-  const t = time * 7.2 + horde.seed,
-    lean = Math.sin(t) * 0.05;
-  const crouch = clamp(1.48 - viewer.y, 0, 0.53);
-  if (reach > 0.01) {
-    aim(b.spine, 0.45 + crouch * 0.48, 0, lean, reach);
-    aim(b.spine1, 0.63 + crouch * 0.65, 0, lean, reach);
-    aim(b.chest, 0.76 + crouch * 0.72, 0.16 * Math.sin(t), lean, reach);
-    aim(b.neck, 0.73 + crouch, 0.03, lean, reach);
-    // Direct each upper arm outwards and the forearm back towards the shoulder
-    // it seizes. The hands retain the captured wrist and finger poses.
-    for (const side of ["L", "R"]) {
-      const sign = side === "L" ? 1 : -1;
-      const arm = b["arm" + side],
-        elbow = b["forearm" + side],
-        hand = b["hand" + side];
-      if (!arm || !elbow || !hand) continue;
-      function direct(parent, child, x, y, z) {
-        parent.getWorldPosition(pivot);
-        child.getWorldPosition(endpoint);
-        endpoint.sub(pivot).normalize();
-        reachDir.set(x, y, z).applyQuaternion(model.quaternion).normalize();
-        orientation.setFromUnitVectors(endpoint, reachDir);
-        parent.parent.getWorldQuaternion(local);
-        orientation
-          .premultiply(tmpQ.copy(local).invert())
-          .multiply(local)
-          .multiply(parent.quaternion);
-        parent.quaternion.slerp(orientation, reach);
-        parent.updateMatrixWorld(true);
-      }
-      direct(arm, elbow, sign * 0.6, -0.16 + sign * lean, 1);
-      direct(elbow, hand, -sign * 0.45, 0.45 + lean, 1);
-    }
-  }
-  if (!b.head) return;
-  b.head.getWorldPosition(pivot);
-  const d = Math.hypot(viewer.x - pivot.x, viewer.z - pivot.z);
-  const look = clamp(
-    Math.atan2(pivot.y + 0.08 - viewer.y, Math.max(d, 0.38)),
-    -0.5,
-    0.51,
+function fall(model, anim, death, dt) {
+  const { pose, rest, rig } = anim;
+  normalize(sample(pose, death.clip, death.time, false, anim.ratio));
+  anim.jaw = damp(
+    anim.jaw,
+    Math.min(SLACK, model.userData.jawLimit ?? 0.5),
+    6,
+    dt,
   );
-  const lock = 1 - smooth(1.4, 6, d);
-  const twitch =
-    Math.sin(t * 5.2) * Math.pow(Math.max(0, Math.sin(t * 0.43)), 12);
-  aim(
-    b.head,
-    look - 0.08 + 0.05 * Math.sin(t * 1.8),
-    0.05 * Math.cos(t) + 0.08 * twitch,
-    0.16 * Math.sin(t * 0.34) + 0.18 * twitch,
-    Math.max(reach, 0.48 + 0.48 * lock),
+  gape(pose, anim.jaw);
+  if (rest.fresh) {
+    remember(rest.pose, rig.local, pose);
+    rest.fresh = false;
+  }
+  // The last stride shows through the start of the fall.
+  const share = 1 - smooth(0, 0.34, death.time);
+  if (share > 0) recall(pose, rest.pose, share);
+  const keep = Math.exp(-7 * dt);
+  death.x += (death.vx * (1 - keep)) / 7;
+  death.z += (death.vz * (1 - keep)) / 7;
+  death.vx *= keep;
+  death.vz *= keep;
+  const c = Math.cos(model.rotation.y),
+    s = Math.sin(model.rotation.y);
+  shiftRoot(
+    rig,
+    pose,
+    (death.x * c - death.z * s) / model.scale.y,
+    (death.x * s + death.z * c) / model.scale.y,
   );
+  show(anim);
 }

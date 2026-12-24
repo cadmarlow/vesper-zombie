@@ -6,7 +6,7 @@ const libraries = new Map();
 let active = null;
 const qualityMaps = new WeakMap();
 const imageCache = new Map();
-async function loadTexture(url, color = false) {
+export async function loadTexture(url, color = false) {
   if (!imageCache.has(url)) {
     imageCache.set(
       url,
@@ -73,13 +73,6 @@ export async function prepareSurfaces(mobile = false, map = "abbey") {
     );
   }
   active = await libraries.get(key);
-  if (map === "ward") {
-    const face = await loadTexture("/textures/creatures/ward-face.webp", true);
-    if (face) {
-      face.flipY = false;
-      active.set("infectedFace", [face]);
-    }
-  }
   if (map === "abbey") {
     const glass = await loadTexture(
       `/textures/architecture/vesper-glass-${size}.webp`,

@@ -174,9 +174,12 @@ export function limbRims(geometry, skeleton, key) {
     const radius =
       s.points.reduce((sum, q) => sum + q.distanceTo(centre), 0) /
       s.points.length;
+    const inverse = skeleton.boneInverses[s.parent];
     return {
-      local: centre.applyMatrix4(skeleton.boneInverses[s.parent]),
+      local: centre.applyMatrix4(inverse),
       radius,
+      points: s.points.map((q) => q.applyMatrix4(inverse)),
+      down: new T.Vector3(0, -1, 0).transformDirection(inverse),
     };
   });
   byKey.set(key, rims);

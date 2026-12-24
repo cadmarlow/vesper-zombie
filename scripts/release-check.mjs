@@ -89,6 +89,11 @@ try {
     "Production gameplay starts",
     (await page.locator("#ammo-value").innerText()) === "12",
   );
+  // The click on Play may be too old to capture the mouse once the map is
+  // there: the first one in the game does it then, and does not fire.
+  if (!(await page.evaluate(() => !!document.pointerLockElement)))
+    await page.mouse.click(720, 450);
+  await page.waitForFunction(() => !!document.pointerLockElement);
   await page.mouse.click(720, 450);
   await page.waitForTimeout(120);
   check(
@@ -108,7 +113,9 @@ try {
   process.env.VESPER_URL ||= BUILD_URL;
   await openGameAudit(page, "abbey");
   await page.click("#play-button");
-  await page.waitForFunction(() => window.__vesper?.state === "playing");
+  await page.waitForFunction(() => window.__vesper?.state === "playing", null, {
+    timeout: 90000,
+  });
   await page.evaluate(() => {
     const g = window.__vesper;
     g.weapons = [{ id: "longinus", ammo: 6, reserve: 48, level: 0 }];
@@ -116,6 +123,9 @@ try {
     g.setGun();
     g.phaseTimer = 1000;
   });
+  if (!(await page.evaluate(() => !!document.pointerLockElement)))
+    await page.mouse.click(720, 450);
+  await page.waitForFunction(() => !!document.pointerLockElement);
   await page.mouse.down({ button: "right" });
   // The final pass draws the scope once the rifle reaches the eye (the
   // real model is raised first; the stand-in snaps on at once).

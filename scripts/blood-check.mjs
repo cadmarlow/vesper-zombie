@@ -1,4 +1,4 @@
-import { chromiumOptions } from "./browser.mjs";
+import { chromiumOptions, engines } from "./browser.mjs";
 import { chromium, webkit } from "@playwright/test";
 import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -12,7 +12,7 @@ const profiles = process.env.VESPER_BLOOD_PROFILE
   ? [process.env.VESPER_BLOOD_PROFILE]
   : process.argv.includes("--quick")
     ? ["desktop"]
-    : ["desktop", "mobile", "webkit-mobile"];
+    : engines(["desktop", "mobile", "webkit-mobile"]);
 const check = (name, ok) => {
   assert(ok, name);
   report.checks.push(name);
@@ -98,7 +98,7 @@ try {
           g.state = "paused";
           g.phaseTimer = 1e6;
           g.player.invulnerable = 1e6;
-          g.player.position.set(0, 1.7, 20);
+          g.player.position.set(0, 1.7, 28);
           g.camera.position.copy(g.player.position);
           g.world.doors.forEach((d) => g.world.openDoor(d));
           g.world.setPower();
@@ -202,8 +202,9 @@ try {
           stump: !!target.model.getObjectByName("neck-wound"),
           bursts: g.combatEffects.blood.bursts,
           headBursts: g.combatEffects.blood.headBursts,
-          stains: g.combatEffects.blood.stainCursor,
-          particles: g.combatEffects.blood.drops.count,
+          stains: g.combatEffects.blood.stains,
+          particles: g.combatEffects.drops.slots.filter((s) => s.age < s.life)
+            .length,
           kills: g.player.kills,
           headshots: g.player.headshots,
           points: g.player.points,
@@ -329,36 +330,43 @@ try {
       const projection = await page.evaluate(() => {
         const g = window.__vesper,
           blood = g.combatEffects.blood;
-        const wall = g.world.obstacles.find(
-          (o) => o.active !== false && o.bloodSurface && o.d > 20 && o.x > 0,
-        );
+        // The longest wall of the east half: its west face is indoors.
+        const wall = g.world.obstacles
+          .filter((o) => o.active !== false && o.wall && o.w < 1 && o.x > 0)
+          .sort((a, b) => b.d - a.d)[0];
         const position = g.player.position
           .clone()
-          .set(wall.x - wall.w / 2 - 0.7, 1.5, 18);
-        const before = blood.stainCursor;
-        g.projectBlood(position, position.clone().set(1, 0, 0), true);
-        blood.update(0.016);
+          .set(wall.x - wall.w / 2 - 0.7, 1.5, wall.z);
+        const before = blood.stains;
+        blood.project(position, position.clone().set(1, 0, 0), true);
+        g.combatEffects.update(0.016);
         g.camera.position
           .copy(position)
           .add(position.clone().set(-1.8, 0.1, 0));
         g.camera.lookAt(position.clone().add(position.clone().set(0.7, 0, 0)));
         g.camera.updateMatrixWorld(true);
-        return blood.stainCursor === before + 1;
+        return blood.stains > before;
       });
       check(`${profile}: nearby wall receives a blood decal`, projection);
       await capture("wall-splatter");
       check(
-        `${profile}: invisible boundary cannot receive a floating decal`,
+        `${profile}: open air cannot receive a floating decal`,
         await page.evaluate(() => {
           const g = window.__vesper,
             b = g.combatEffects.blood;
-          const before = b.stainCursor;
-          g.projectBlood(
-            g.player.position.clone().set(0, 1.5, 28),
-            g.player.position.clone().set(0, 0, 1),
+          // Straight up: nothing but the sky over the yard. What falls back
+          // may only mark the ground.
+          const { marks } = g.combatEffects,
+            before = marks.serial;
+          b.project(
+            g.player.position.clone().set(0, 1.5, 30),
+            g.player.position.clone().set(0, 1, 0),
             true,
           );
-          return b.stainCursor === before;
+          const added = marks.serial - before;
+          return (
+            !added || marks.kept.slice(-added).every((m) => m.point.y < 0.5)
+          );
         }),
       );
       if (!process.argv.includes("--quick")) {
@@ -381,6 +389,18 @@ try {
         }
       }
       stage = "pooled effects";
+      // Weapons and bodies go on arriving after the start of a run: wait for
+      // two seconds without any.
+      await page.evaluate(async () => {
+        const { renderer } = window.__vesper,
+          read = () => JSON.stringify(renderer.info.memory);
+        for (let last = read(), still = 0; still < 20;) {
+          await new Promise((done) => setTimeout(done, 100));
+          const now = read();
+          still = now === last ? still + 1 : 0;
+          last = now;
+        }
+      });
       const baseline = await page.evaluate(() => {
         window.__bloodAudit.setup();
         window.__bloodAudit.shot(true, true);
@@ -400,10 +420,10 @@ try {
         window.__bloodAudit.advance(1.5);
         return {
           before,
-          max: b.particles.length,
-          actual: b.drops.count,
-          splats: b.splats.count,
-          maxSplats: b.stains.length,
+          max: g.combatEffects.drops.slots.length,
+          actual: g.combatEffects.drops.mesh.count,
+          splats: g.combatEffects.marks.used,
+          maxSplats: g.combatEffects.marks.most,
         };
       });
       await page.waitForTimeout(100);
@@ -420,12 +440,19 @@ try {
       );
       const expired = await page.evaluate(() => {
         window.__bloodAudit.advance(30);
-        const b = window.__vesper.combatEffects.blood;
+        const fx = window.__vesper.combatEffects;
         return (
-          b.drops.count === 0 && b.spray.count === 0 && b.splats.count === 0
+          fx.drops.mesh.count === 0 &&
+          fx.blood.spray.mesh.count === 0 &&
+          fx.smoke.mesh.count === 0 &&
+          fx.marks.kept.reduce((sum, mark) => sum + mark.count, 0) <=
+            fx.marks.most
         );
       });
-      check(`${profile}: particles and stains expire completely`, expired);
+      check(
+        `${profile}: particles expire, marks stay within their budget`,
+        expired,
+      );
       if (!safari && !process.argv.includes("--quick")) {
         stage = "horde stress";
         await page.evaluate(() => {
@@ -478,8 +505,8 @@ try {
             p95: frames[114],
             ratio: g.renderSize.ratio,
             enemies: g.enemies.length,
-            particles: g.combatEffects.blood.drops.count,
-            maxParticles: g.combatEffects.blood.particles.length,
+            particles: g.combatEffects.drops.mesh.count,
+            maxParticles: g.combatEffects.drops.slots.length,
           };
         });
         report.performance.push({ profile, map: "abbey", ...performance });
@@ -492,22 +519,17 @@ try {
       stage = "disposal";
       const disposal = await page.evaluate(() => {
         const g = window.__vesper,
-          root = g.combatEffects.blood.root;
-        let geometries = 0,
-          materials = 0,
-          textures = 0;
+          { root } = g.combatEffects,
+          parts = new Set(),
+          gone = new Set();
         root.traverse((o) => {
-          o.geometry?.addEventListener("dispose", () => geometries++);
-          o.material?.addEventListener("dispose", () => materials++);
-          o.material?.map?.addEventListener("dispose", () => textures++);
+          for (const part of [o.geometry, o.material].filter(Boolean)) {
+            parts.add(part);
+            part.addEventListener("dispose", () => gone.add(part));
+          }
         });
         g.menu();
-        return (
-          geometries === 3 &&
-          materials === 3 &&
-          textures === 2 &&
-          !g.combatEffects
-        );
+        return parts.size > 8 && gone.size === parts.size && !g.combatEffects;
       });
       check(`${profile}: menu releases all blood GPU resources`, disposal);
     } finally {

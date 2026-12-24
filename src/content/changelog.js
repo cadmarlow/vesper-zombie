@@ -3,6 +3,51 @@
 // are also published in version.json so an open game can announce them.
 export const RELEASES = [
   {
+    version: "6.3.0",
+    date: "2026-12-24",
+    title: "Personne ne reste derrière",
+    tagline: "À quatre dans l’hôpital. Et plus personne n’est mis dehors.",
+    art: "/art/ward.webp",
+    highlights: [
+      "Survival se joue aussi en coopération, de 2 à 4, au Pavillon 13",
+      "Une connexion coupée ou une page rechargée ne fait plus perdre sa place",
+    ],
+    sections: [
+      {
+        title: "Survival à plusieurs",
+        items: [
+          "Les circuits, le badge et l’alarme comptent pour toute l’équipe. La sortie ne s’ouvre que lorsque tous les survivants debout sont devant.",
+          "Un coéquipier à terre peut être réanimé. S’il est éliminé, il revient au prochain objectif atteint.",
+          "Chacun trouve ses propres soins et munitions dans les armoires.",
+        ],
+      },
+      {
+        title: "Rester ensemble",
+        items: [
+          "Votre place vous attend pendant dix minutes. Le jeu se reconnecte seul, et une page rechargée propose de rentrer dans la partie avec votre équipement.",
+          "Un ami peut entrer avec le code du salon, même si la partie a déjà commencé.",
+          "Quand l’hôte s’en va, un autre joueur mène la partie et elle continue.",
+          "Un invité qui change de fenêtre ne met plus toute l’équipe en pause.",
+        ],
+      },
+      {
+        title: "Une nuit plus dense",
+        items: [
+          "L’Abbaye et le Pavillon 13 ont un nouveau décor. À l’Abbaye, les morts sortent de terre ou se relèvent du pavé.",
+          "Nouveau Reliquaire, nouvelles machines, et une balise d’extraction qui répond à partir de la vague 10.",
+        ],
+      },
+      {
+        title: "Sur téléphone",
+        items: [
+          "Le salon tient sur un écran en paysage : le code, l’équipe et le lancement restent visibles.",
+          "Les commandes répondent dès la première seconde, même après un long chargement.",
+          "Maintenir la visée pendant un coup de couteau ne l’annule plus.",
+        ],
+      },
+    ],
+  },
+  {
     version: "6.2.0",
     date: "2026-12-23",
     title: "NÉCROSE",

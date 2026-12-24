@@ -15,9 +15,16 @@ import { deathDuration } from "./enemy-presentation.js";
 import { maimAfterHit } from "./crawlers.js";
 import { aimHeld } from "./input.js";
 
-import { glowSprite, mat } from "../assets.js";
 import { WEAPONS, ENEMIES } from "../config.js";
-import { clamp, magazine, damageMultiplier, moveSlide } from "../logic.js";
+import { THROW } from "../content/rules.js";
+import { createGrenade, throwSound, worldPlace } from "../effects/grenade.js";
+import {
+  canStand,
+  clamp,
+  magazine,
+  damageMultiplier,
+  moveSlide,
+} from "../logic.js";
 const vec = new T.Vector3(),
   dir = new T.Vector3(),
   point = new T.Vector3(),
@@ -29,10 +36,10 @@ const MELEE_DURATION = 0.78;
 export class CombatSystem {
   constructor(
     { run, view, input, sound, emit },
-    { updateHUD, burst, tracer, drop, announce, hurt },
+    { updateHUD, drop, announce, hurt },
   ) {
     Object.assign(this, { run, view, input, sound, emit });
-    this.commands = { updateHUD, burst, tracer, drop, announce, hurt };
+    this.commands = { updateHUD, drop, announce, hurt };
   }
   /**
    * Show the weapon of the current slot. draw: "quick" after a switch,
@@ -42,6 +49,8 @@ export class CombatSystem {
     const current = this.run.weapons[this.run.slot];
     const vm = this.view.viewModel;
     const camo = current.level || 0;
+    // What is in the hands leaves them before a weapon just received comes up.
+    if (draw === "first" && this.lowerGun(true)) return;
     this.run.reloadTime = 0;
     vm?.stop();
     if (vm && RIGS[current.id]) {
@@ -61,7 +70,15 @@ export class CombatSystem {
         this.emit("weapon", current);
         return;
       }
-      // Loading: the procedural model stands in, then the real one is drawn.
+      if (vm.weapon && vm.expects(current.id)) {
+        // Still on its way: the hands stay low and the gun silent until then.
+        vm.load(current.id, camo).catch(() => {});
+        this.run.pendingDraw = 0.05;
+        this.run.shotTimer = Math.max(this.run.shotTimer, 0.35);
+        return;
+      }
+      // Its files failed: the procedural model stands in while they are asked
+      // for again.
       vm.load(current.id, camo)
         .then(() => {
           const now = this.run.weapons?.[this.run.slot];
@@ -107,6 +124,35 @@ export class CombatSystem {
     this.run.reloadTime = 0;
     this.emit("weapon", this.run.weapons[this.run.slot]);
   }
+  /**
+   * The rules have changed weapons. The view lowers the one in hand, then
+   * updateDraw raises the next. False when the hands hold nothing to lower.
+   */
+  lowerGun(first = false) {
+    const { run } = this,
+      vm = this.view.viewModel,
+      next = run.weapons[run.slot];
+    if (!vm?.weapon) return false;
+    run.reloadTime = 0;
+    run.shellReload = null;
+    run.shotTimer = 0.52;
+    // A bottle has lowered it already.
+    if (vm.drinking) run.pendingDraw = 0.01;
+    else {
+      run.pendingDraw = 0.17;
+      vm.holster(0.17, first);
+    }
+    // One never seen before is made ready while the hands go down.
+    if (RIGS[next.id]) vm.load(next.id, next.level || 0).catch(() => {});
+    return true;
+  }
+  /** A lowered weapon has left the view: the free hands raise the next one. */
+  updateDraw(dt) {
+    const { run } = this;
+    if (!(run.pendingDraw > 0) || this.view.viewModel?.drinking) return;
+    run.pendingDraw = Math.max(0, run.pendingDraw - dt);
+    if (run.pendingDraw === 0) this.setGun({ draw: "quick" });
+  }
   switchWeapon(slot) {
     if (this.run.tonic) return;
     if (
@@ -116,14 +162,7 @@ export class CombatSystem {
     )
       return;
     this.run.slot = slot;
-    // The rules switch at once; the view lowers one weapon and raises the other.
-    const vm = this.view.viewModel;
-    const next = this.run.weapons[slot];
-    if (vm?.weapon && RIGS[next.id] && vm.has(next.id, next.level || 0)) {
-      this.run.shotTimer = 0.52;
-      this.run.pendingDraw = 0.17;
-      vm.holster(0.17);
-    } else {
+    if (!this.lowerGun()) {
       this.setGun({ draw: "quick" });
       this.run.shotTimer = 0.4;
     }
@@ -137,6 +176,7 @@ export class CombatSystem {
       this.run.downed ||
       this.run.meleeTimer > 0 ||
       this.run.reloadTime > 0 ||
+      this.run.pendingDraw > 0 ||
       this.run.weapons[this.run.slot].ammo >=
         magazine(this.run.weapons[this.run.slot]) ||
       this.run.weapons[this.run.slot].reserve <= 0
@@ -403,10 +443,18 @@ export class CombatSystem {
     this.kickRecoil(d, aimed, steady);
     this.sound.shot(d, { level: w.level || 0, aimed: !!this.run.aiming });
     this.run.flashTimer = 0.05;
-    this.view.flash.intensity = 12;
     this.view.flash.position
       .copy(this.run.player.position)
       .add(this.view.camera.getWorldDirection(dir).multiplyScalar(0.7));
+    if (d.energy)
+      // An arc is cold: nothing of the fire of a cartridge.
+      this.view.combatEffects.shine(this.view.flash.position, {
+        color: [0.25, 1, 0.88],
+        power: 14,
+        reach: 9,
+        life: 0.12,
+      });
+    else this.view.flash.intensity = 12;
     const armory = this.view.gun.userData.armory;
     if (armory) {
       const vm = this.view.viewModel;
@@ -415,7 +463,12 @@ export class CombatSystem {
       if (!d.energy && !armory.rig.ejectOnCycle) this.ejectCasing();
       const muzzle = vm.socket("muzzle", new T.Vector3());
       if (muzzle) this.view.viewEffects?.shot(muzzle);
-      this.view.combatEffects.puff(this.muzzleWorld(new T.Vector3(), 0.9));
+      if (!d.energy)
+        this.view.combatEffects.puff(
+          this.muzzleWorld(new T.Vector3(), 0.9),
+          this.view.camera.getWorldDirection(dir),
+          d.rate,
+        );
     } else {
       this.view.gun.userData.flash.visible = true;
       this.view.gun.userData.cycle = 1;
@@ -437,6 +490,8 @@ export class CombatSystem {
               this.view.camera.quaternion,
             ),
           ),
+        this.view.camera.getWorldDirection(dir),
+        d.rate,
       );
     }
     const p = this.run.player;
@@ -449,6 +504,7 @@ export class CombatSystem {
         : (d.hipSpread ?? d.spread) * (1 + bloom + moving)) *
       (p.perks.includes("focus") ? 0.55 : 1);
     p.bloom = Math.min(3, bloom + (d.bloom ?? 0.3));
+    const effects = this.view.combatEffects;
     let shotHit = false;
     for (const e of this.run.enemies)
       if (!e.dead) updateEnemyHitVolumes(e.model);
@@ -476,10 +532,13 @@ export class CombatSystem {
         if (e.dead) continue;
         // Nearest volume of this body; where the head and the torso overlap
         // (neck, hunched shoulders) a ray that reaches the head counts as a
-        // headshot.
+        // headshot. An arm hanging against the trunk lies inside its broad
+        // volume: a ray that reaches it hits the arm the player sees.
         let near = Infinity,
           nearest = null,
-          headDistance = Infinity;
+          headDistance = Infinity,
+          armDistance = Infinity,
+          arm = null;
         for (const part of e.model.userData.hitVolumes) {
           const hit = ray.intersectSphere(part.sphere, point);
           if (!hit) continue;
@@ -489,8 +548,16 @@ export class CombatSystem {
             nearest = part;
           }
           if (part.head) headDistance = dist;
+          if (part.part?.arm && dist < armDistance) {
+            armDistance = dist;
+            arm = part;
+          }
         }
         const headFirst = headDistance < near + 0.22;
+        if (armDistance < near + 0.3) {
+          near = armDistance;
+          nearest = arm;
+        }
         const dist = headFirst ? headDistance : near;
         if (dist < distance)
           crossed.push({
@@ -541,35 +608,38 @@ export class CombatSystem {
             kill: h.e.dead,
             pierced: struck.length - 1,
           });
-          this.sound.hit(h.head);
+          if (this.run.settings.reticle) this.sound.hit(h.head);
           if (d.splash) {
-            this.commands.burst(at, 0x67ffdf, 16, 0.8);
+            effects.plasma(at, direction.clone().negate());
             for (const e of this.run.enemies)
               if (
                 e !== h.e &&
                 !e.dead &&
                 e.model.position.distanceTo(at) < d.splash.radius
-              )
+              ) {
+                effects.discharge.leap(
+                  at,
+                  e.model.position.clone().setY(at.y * 0.7 + 0.3),
+                );
                 this.damageEnemy(e, damage * d.splash.multiplier, false);
+              }
           }
         }
       }
-      if (!stopped && distance < 90) {
-        this.commands.burst(end, d.energy ? 0x61ffdf : 0xdbb58b, 4, 0.3);
-        this.view.combatEffects.impact(
-          end,
-          impact.normal,
-          d.energy ? 0.4 : 0.16 + Math.random() * 0.08,
-        );
-        if (pellet === 0) this.view.combatEffects.puff(end);
-      }
-      if (pellet === 0 || d.energy)
-        this.commands.tracer(
-          this.muzzleWorld(new T.Vector3()),
-          end,
-          d.energy ? 0x6dffe7 : 0xffd4a0,
-          d.energy ? 0.065 : 0.024,
-        );
+      // Rounds are too fast to be seen: only what they break tells their way.
+      const muzzle = d.energy && (() => this.muzzleWorld(new T.Vector3()));
+      if (stopped) {
+        if (muzzle) effects.discharge.strike(muzzle, end);
+      } else
+        effects.strike(origin, direction, {
+          muzzle,
+          power: d.pellets > 1 ? 0.55 : 1,
+          // The level knows the shape of everything but its machines.
+          shield: impact.obstacle?.machine && {
+            t: distance,
+            normal: impact.normal,
+          },
+        });
     }
     if (shotHit) this.run.player.hits++;
     this.commands.updateHUD();
@@ -619,8 +689,7 @@ export class CombatSystem {
       const direction =
         hit?.direction ||
         position.clone().sub(this.view.camera.position).normalize();
-      this.view.combatEffects.blood.hit(position, direction, false);
-      this.projectBlood(position, direction, false);
+      this.view.combatEffects.blood.hit(position, direction);
       this.run.session.sendHit(enemy, damage, head, hit);
       return;
     }
@@ -635,14 +704,16 @@ export class CombatSystem {
         enemyImpactPosition(enemy.model, head, new T.Vector3());
       const direction =
         hit?.direction ||
-        position.clone().sub(this.view.camera.position).normalize();
+        position
+          .clone()
+          .sub(hit?.origin || this.view.camera.position)
+          .normalize();
       if (headKill) {
         destroyZombieHead(enemy.model, position);
         hordeEvent(enemy.model, "headshot", { position });
         this.goreNear(position, 1);
       } else hordeEvent(enemy.model, "flesh", { position });
       this.view.combatEffects.blood.hit(position, direction, headKill);
-      this.projectBlood(position, direction, headKill);
       // Impacts sit where the creature stands relative to the view.
       const rx = Math.cos(this.input.yaw),
         rz = -Math.sin(this.input.yaw);
@@ -789,46 +860,6 @@ export class CombatSystem {
       this.emit("score", { points, head, type });
     return points;
   }
-  projectBlood(position, direction, headKill) {
-    const origin = position.clone().addScaledVector(direction, 0.06),
-      range = headKill ? 4 : 2.2,
-      hit = {};
-    let distance = this.obstacleDistance(origin, direction, range, hit),
-      size = headKill ? 0.85 : 0.42;
-    if (direction.y < -0.001) {
-      const floor = -origin.y / direction.y;
-      if (floor >= 0 && floor < distance) {
-        distance = floor;
-        hit.normal = new T.Vector3(0, 1, 0);
-        hit.obstacle = null;
-      }
-    }
-    if (!hit.normal || distance >= range) return;
-    const point = origin.addScaledVector(direction, distance),
-      o = hit.obstacle;
-    if (o) {
-      // Navigation boundaries and the broad colliders around machinery do
-      // not necessarily coincide with a rendered surface.
-      if (!o.bloodSurface) return;
-      const { minY, maxY } = o.bloodSurface;
-      if (Math.abs(hit.normal.y) > 0.5 && Math.abs(point.y - maxY) > 0.025)
-        return;
-      // Keep the full quad on the struck face, never hanging over a narrow
-      // pillar, tabletop or crate edge. World collision boxes supply the face.
-      const edgeX = o.w / 2 - Math.abs(point.x - o.x),
-        edgeZ = o.d / 2 - Math.abs(point.z - o.z),
-        edgeY = Math.min(point.y - minY, maxY - point.y),
-        edge =
-          hit.normal.y > 0.5
-            ? Math.min(edgeX, edgeZ)
-            : Math.abs(hit.normal.x) > 0.5
-              ? Math.min(edgeZ, edgeY)
-              : Math.min(edgeX, edgeY);
-      size = Math.min(size, Math.max(0, edge * 1.35));
-    }
-    if (size > 0.08)
-      this.view.combatEffects.blood.stain(point, hit.normal, size);
-  }
   /** Look the weapon over (T); shooting, aiming or reloading cancels it. */
   inspectWeapon() {
     if (this.run.tonic) return;
@@ -840,6 +871,7 @@ export class CombatSystem {
       this.run.downed ||
       this.run.reloadTime > 0 ||
       this.run.meleeTimer > 0 ||
+      this.run.throwTimer > 0 ||
       aimHeld(this.input)
     )
       return;
@@ -854,12 +886,17 @@ export class CombatSystem {
       this.run.downed
     )
       return;
+    // The hand that throws draws the knife: the grenade leaves it now.
+    if (this.run.throwPending) this.releaseGrenade();
+    this.run.throwTimer = 0;
     this.run.meleeTimer = MELEE_DURATION;
     this.run.meleePending = true;
     this.run.meleeSwing = true;
+    // The hand that was loading draws the knife: the loading is lost.
     this.run.reloadTime = 0;
+    this.run.shellReload = null;
+    this.view.viewModel?.stop();
     this.input.mouse.aim = false;
-    this.view.knife.visible = true;
     this.sound.melee();
     this.commands.updateHUD();
   }
@@ -899,79 +936,121 @@ export class CombatSystem {
       this.damageEnemy(target, 145 + this.run.wave * 7, false);
       this.sound.knifeImpact();
       this.run.knifeImpactTime = 0.09;
+      this.view.viewModel?.strike(true);
       this.emit("hit", { head: false });
     } else {
       this.view.camera.getWorldDirection(dir);
       const wall = this.obstacleDistance(this.view.camera.position, dir, 1.7);
       if (wall < 1.7) {
-        this.commands.burst(
-          this.view.camera.position.clone().addScaledVector(dir, wall - 0.025),
-          0xf3c18a,
-          8,
-          0.22,
-        );
+        this.view.combatEffects.strike(this.view.camera.position, dir, {
+          reach: 1.9,
+          power: 0.4,
+          blade: true,
+        });
         this.sound.knifeImpact(true);
         this.run.knifeImpactTime = 0.07;
+        this.view.viewModel?.strike(false);
       }
     }
   }
   grenade() {
-    if (this.run.tonic) return;
+    const { run } = this;
     if (
-      this.run.meleeTimer > 0 ||
-      this.run.player.grenades <= 0 ||
-      this.run.state !== "playing" ||
-      this.run.downed
+      run.tonic ||
+      run.meleeTimer > 0 ||
+      run.throwTimer > 0 ||
+      run.player.grenades <= 0 ||
+      run.state !== "playing" ||
+      run.downed
     )
       return;
-    this.run.player.grenades--;
-    const velocity = this.view.camera
+    run.player.grenades--;
+    run.throwTimer = THROW.duration;
+    run.throwPending = true;
+    const vm = this.view.viewModel;
+    if (vm?.busy === "inspect") vm.stop();
+    throwSound(this.sound, THROW);
+    this.commands.updateHUD();
+  }
+  /**
+   * The hand that throws. True while it is away from the weapon: neither a
+   * magazine, a shell nor a pump moves without it.
+   */
+  updateThrow(dt) {
+    const { run } = this;
+    if (!(run.throwTimer > 0)) return false;
+    run.throwTimer = Math.max(0, run.throwTimer - dt);
+    if (run.throwPending && THROW.duration - run.throwTimer >= THROW.release)
+      this.releaseGrenade();
+    if (this.view.viewModel?.cycling) run.shotTimer += dt;
+    return true;
+  }
+  /** The grenade leaves the hand, from the place where the player sees it. */
+  releaseGrenade() {
+    const { run, view } = this,
+      { camera } = view;
+    run.throwPending = false;
+    const velocity = camera
       .getWorldDirection(new T.Vector3())
       .multiplyScalar(12);
     velocity.y += 4;
-    if (this.run.session?.peer)
-      this.run.session.toHost({
+    const position = camera.position.clone(),
+      quaternion = camera.quaternion.clone();
+    let near = view.viewModel?.letGo() ?? null;
+    if (near) {
+      worldPlace(near, view, position, quaternion);
+      // Against a wall the hand is seen through it: not the grenade.
+      if (!canStand(position.x, position.z, run.world.obstacles, 0.05)) {
+        position.copy(camera.position);
+        near.visible = false;
+        near = null;
+      }
+    }
+    let thrown;
+    if (run.session?.peer) {
+      run.session.toHost({
         k: "grenade",
-        x: this.view.camera.position.x,
-        y: this.view.camera.position.y,
-        z: this.view.camera.position.z,
+        x: position.x,
+        y: position.y,
+        z: position.z,
         vx: velocity.x,
         vy: velocity.y,
         vz: velocity.z,
       });
-    else this.throwGrenade(this.view.camera.position, velocity, null);
-    this.sound.melee();
-    this.commands.updateHUD();
+      thrown = run.session.replica.launch(position, velocity, quaternion);
+    } else thrown = this.throwGrenade(position, velocity, null, quaternion);
+    thrown.near = near;
   }
-  throwGrenade(position, velocity, owner = null) {
-    const model = new T.Mesh(
-      new T.SphereGeometry(0.09, 8, 6),
-      mat(0x4c6257, 0.65, 0.7),
-    );
+  throwGrenade(position, velocity, owner = null, quaternion = null) {
+    const model = createGrenade();
     model.position.copy(position);
+    if (quaternion) model.quaternion.copy(quaternion);
     this.view.scene.add(model);
-    this.run.projectiles.push({
+    const thrown = {
       id: this.run.nextProjectileId++,
       mesh: model,
       velocity: velocity.clone(),
       life: 1.65,
       type: "grenade",
       owner,
-    });
+    };
+    this.run.projectiles.push(thrown);
+    return thrown;
   }
   explosionEffects(position, remote = false) {
-    this.sound.explosion();
-    this.commands.burst(position, 0xffa45a, 48, 1.6);
-    const s = glowSprite(0xffbc76, 10);
-    s.position.copy(position);
-    this.view.scene.add(s);
-    this.run.effects.push({ mesh: s, life: 0.45, max: 0.45, type: "flash" });
-    if (this.run.player.position.distanceTo(position) < 8)
-      this.run.recoil = 0.16;
-    if (remote) {
-      const d = this.run.player.position.distanceTo(position);
-      if (d < 3.2) this.commands.hurt(40 * (1 - d / 3.2));
+    const { run } = this,
+      d = run.player.position.distanceTo(position),
+      near = clamp(1 - d / 15, 0, 1) ** 1.4;
+    this.sound.explosion(position, near);
+    this.view.combatEffects.blast(position);
+    if (d < 8) run.recoil = 0.16;
+    // The blast reaches the wearer, then the electronics on the chest.
+    if (near > 0.04 && run.bodyCamera) {
+      run.bodyCamera.startle(near * 2.4);
+      run.bodyCamera.impact = Math.max(run.bodyCamera.impact, near * 0.9);
+      if (run.dread) run.dread.loss = Math.max(run.dread.loss, near * 0.95);
     }
+    if (remote && d < 3.2) this.commands.hurt(40 * (1 - d / 3.2));
   }
   explode(position, owner = null) {
     this.explosionEffects(position);
@@ -1017,11 +1096,10 @@ export class CombatSystem {
   }
   updateKnife() {
     const progress = MELEE_DURATION - this.run.meleeTimer;
-    // The first-person arms carry their own knife (see ViewModel.meleeSwing).
+    // The first-person arms carry their own knife (src/armory/offhand.js).
     const armory = !!this.view.gun?.userData.armory;
     this.view.knife.visible = this.run.meleeTimer > 0 && !armory;
-    this.view.knifeTrail.visible = this.run.meleeTimer > 0;
-    if (!this.view.knifeTrail.visible) return;
+    if (!this.view.knife.visible) return;
     const frames = [
       [0, 0.34, -0.8, -0.5, 0.25, -0.5, -0.9],
       [0.16, 0.17, -0.23, -0.8, -0.15, -0.2, -0.7],
@@ -1047,11 +1125,5 @@ export class CombatSystem {
       pose[2],
     );
     this.view.knife.rotation.set(pose[3], pose[4], pose[5] * mobileScale);
-    this.view.knifeTrail.scale.setScalar(mobileScale);
-    this.view.knifeTrail.rotation.z = 0.3 + (progress - 0.25) * 9;
-    this.view.knifeTrail.material.opacity =
-      progress > 0.26 && progress < 0.39
-        ? Math.sin(((progress - 0.26) / 0.13) * Math.PI) * 0.16
-        : 0;
   }
 }

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { WebSocket } from "ws";
 import { createRelay } from "../server/index.js";
+import { validSnapshot } from "../server/protocol.js";
 import { Net } from "../src/net.js";
 
 const PLAYERS = 1000,
@@ -92,7 +93,7 @@ try {
   const started = performance.now();
   for (let frame = 0; frame < FRAMES; frame++) {
     for (const [host, ...peers] of rooms) {
-      host.relay("all", {
+      const snapshot = {
         t: "state",
         n: Math.floor(performance.now()),
         wave: 10,
@@ -116,6 +117,11 @@ try {
           0,
           0,
           211,
+          0,
+          0,
+          0,
+          0,
+          0,
         ]),
         p: [host, ...peers].map((client) => [
           client.id,
@@ -134,7 +140,10 @@ try {
         ]),
         k: [],
         j: [],
-      });
+      };
+      // The relay drops what it does not recognise, without a word.
+      if (!frame) assert(validSnapshot(snapshot), "Outdated snapshot format");
+      host.relay("all", snapshot);
       for (const peer of peers)
         peer.relay("host", { t: "ev", k: "input", ...pose });
     }

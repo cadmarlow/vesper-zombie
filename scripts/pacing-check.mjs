@@ -57,10 +57,10 @@ try {
         g.wave = 1;
         g.phase = "wave";
         g.remaining = 1;
-        g.player.position.set(0, 1.7, 20);
+        g.player.position.set(0, 1.7, 30);
         g.updateNavigation();
-        for (const x of [-2, 2, 5]) {
-          g.spawnEnemy("walker", g.player.position.clone().set(x, 0, 14));
+        for (const x of [-0.8, 0.6, 2]) {
+          g.spawnEnemy("walker", g.player.position.clone().set(x, 0, 24));
           const e = g.enemies.at(-1);
           e.model.position.y = 0;
           e.speedFactor = 0.52;
@@ -172,18 +172,23 @@ try {
     }, prompt);
     report.layouts.push({ profile, ...layout });
     check(
-      `${profile}: prompt and notice are compact in the upper right`,
-      [layout.prompt, layout.notice].every(
-        (r) =>
-          r.x > layout.width / 2 &&
-          r.right <= layout.width &&
-          r.bottom <= layout.height * 0.5 &&
-          r.width <= 310,
-      ),
+      `${profile}: the notice stays compact in the upper right`,
+      layout.notice.x > layout.width / 2 &&
+        layout.notice.right <= layout.width &&
+        layout.notice.bottom <= layout.height * 0.5 &&
+        layout.notice.width <= 320,
     );
     check(
-      `${profile}: the notice flows below the prompt without overlap`,
-      layout.notice.y >= layout.prompt.bottom,
+      `${profile}: the prompt leaves the centre of the picture clear`,
+      layout.prompt.y > layout.height * 0.55 ||
+        layout.prompt.x > layout.width / 2,
+    );
+    check(
+      `${profile}: the notice and the prompt never overlap`,
+      layout.notice.y >= layout.prompt.bottom ||
+        layout.notice.bottom <= layout.prompt.y ||
+        layout.notice.x >= layout.prompt.right ||
+        layout.notice.right <= layout.prompt.x,
     );
     await page.screenshot({ path: `${out}/${profile}-feedback.png` });
     await page.waitForTimeout(2750);

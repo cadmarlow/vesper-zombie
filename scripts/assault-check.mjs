@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, webkit } from "@playwright/test";
-import { chromiumOptions } from "./browser.mjs";
+import { chromiumOptions, engines } from "./browser.mjs";
 import { openGameAudit } from "./game-audit.mjs";
 import { createStaticServer } from "./serve.mjs";
 
@@ -37,7 +37,7 @@ const check = (name, ok) => {
 };
 let browser;
 try {
-  for (const profile of ["desktop", "mobile", "webkit"]) {
+  for (const profile of engines(["desktop", "mobile", "webkit"])) {
     browser = await (profile === "webkit" ? webkit : chromium).launch({
       headless: true,
       ...(profile === "webkit"
@@ -79,10 +79,10 @@ try {
             for (const door of g.world.doors) g.world.openDoor(door);
             const routes = {
               abbey: [
-                [-8, 26],
-                [8, 26],
-                [8, 9],
-                [-8, 9],
+                [-1.5, 27],
+                [1.5, 27],
+                [3.5, 1],
+                [-3.5, 1],
               ],
             };
             const route = routes[map];

@@ -18,3 +18,9 @@ export class FrameClock {
     return true;
   }
 }
+
+/**
+ * Seconds since the last frame. After a long load or a resume, the browser may
+ * stamp the first frame before the run began: time never goes backwards.
+ */
+export const secondsSince = (last, now) => Math.max(0, (now - last) / 1000);

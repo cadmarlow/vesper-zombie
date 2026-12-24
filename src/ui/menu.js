@@ -10,7 +10,7 @@ function modeCard(id, title, objective) {
     <h2 id="mode-${id}">${title}<span>${map.short}</span></h2>
     <p>${objective}</p>
     <div class="mode-entry">
-      <span class="mode-players">${icon(map.mission ? "solo" : "coop")}${map.mission ? "Solo" : "Solo ou coop · 2–4"}</span>
+      <span class="mode-players">${icon("coop")}Solo ou coop · 2–4</span>
       <button data-mode="${id}" aria-label="Choisir ${title} · ${map.name}" aria-controls="mode-setup">Choisir ${icon("arrow")}</button>
     </div>
   </article>`;
@@ -111,7 +111,6 @@ export function bindModeMenu() {
     }
     const map = mapDefinition(id);
     $("#mode-setup").setAttribute("aria-labelledby", "mode-" + id);
-    $("#coop-button").hidden = $("#coop-rule").hidden = !!map.mission;
     for (const [level, rules] of Object.entries(DIFFICULTIES)) {
       const hint = $("#challenge-hint-" + level);
       if (id === "ward") {

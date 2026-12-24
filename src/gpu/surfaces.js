@@ -1,38 +1,40 @@
 import {
-  materialColor,
-  materialRoughness,
-  positionWorld,
-  wgsl,
-  wgslFn,
-  varying,
   attribute,
+  materialColor,
+  materialNormal,
   materialOpacity,
-  vec2,
+  materialRoughness,
+  mix,
+  normalView,
+  output,
   positionGeometry,
-  texture,
-  uv,
-  materialReference,
+  positionWorld,
+  roughness,
+  smoothstep,
+  specularColor,
+  specularF90,
+  varying,
+  vec4,
+  wgslFn,
 } from "three/tsl";
-import { surfaceTexture } from "../surfaces.js";
-import { WOUNDS } from "../horde/material.js";
+import { TSL } from "three/webgpu";
+import { DULL } from "../dull.js";
+import { CLOUD } from "../effects/clouds.js";
+import { FADING } from "../effects/fading.js";
+import { afloat } from "./afloat.js";
+import { seeThrough } from "./glass.js";
+import { translateEffect } from "./effects.js";
+import { metal } from "./metal.js";
+import { patina } from "./noise.js";
+import { anyBatch, ownTexture } from "./own.js";
+import { translateFlame, translateSite } from "./site.js";
+import { infected } from "./skin.js";
+import { vesselGlow } from "./vessel.js";
 
-export const patina = wgsl(`
-fn mottling(p:vec2f)->f32{
- let a=fract(vec3f(p.xyx)*vec3f(.1031,.103,.0973));
- let b=a+dot(a,a.yzx+33.33);
- return fract((b.x+b.y)*b.z);
-}
-fn stains(p:vec2f)->f32{
- let i=floor(p);
- let t=smoothstep(vec2f(0.),vec2f(1.),fract(p));
- return mix(mix(mottling(i),mottling(i+vec2f(1,0)),t.x),
-            mix(mottling(i+vec2f(0,1)),mottling(i+1.),t.x),t.y);
-}
-fn moisture(p:vec2f)->f32{
- let field=stains(p*1.6)*.52+stains(p*.53)*.32+stains(p*13.)*.16;
- return smoothstep(.44,.55,field);
-}
-`);
+// The camera reads how wet a surface is from the alpha channel.
+const film = wgslFn(`fn dryness(p:vec2f)->f32{ return 1.-moisture(p); }`, [
+  patina,
+]);
 const weather = wgslFn(
   `
 fn weather(q:vec3f,base:vec3f,rough:f32,kind:f32)->vec4f{
@@ -71,120 +73,114 @@ fn weather(q:vec3f,base:vec3f,rough:f32,kind:f32)->vec4f{
   [patina],
 );
 
-// Use the original bind-space geometry for eyes and impacts, even mid-lunge.
-// Flatten the small ring buffer at the WGSL interface so TSL can bind the
-// same per-instance arrays as the WebGL material.
-const slots = Array.from({ length: WOUNDS }, (_, i) => i);
-const skin = wgslFn(
+// Painted tin of the service machines and power-ups: chips on the baked
+// edges, grime in the cavities, rain streaks down the sides.
+const tin = wgslFn(
   `
-fn infection(q:vec3f,base:vec3f,rough:f32,mask:vec4f,faceUV:vec2f,scan:vec3f,landmarks:vec4f,blood:f32,amount:f32,burn:f32,` +
-    slots.map((i) => `w${i}:vec4f,d${i}:vec4f`).join(",") +
-    `)->vec4f{
- let wound=array<vec4f,` +
-    WOUNDS +
-    `>(` +
-    slots.map((i) => "w" + i).join(",") +
-    `);
- let direction=array<vec4f,` +
-    WOUNDS +
-    `>(` +
-    slots.map((i) => "d" + i).join(",") +
-    `);
- let panel=q.xy+q.z*vec2f(.47,.81);
- let clot=stains(panel*38.);
- let pore=stains(panel*364.);
- let tissue=stains(panel*vec2f(73.,38.));
- let spray=stains(panel*vec2f(52.,19.))*.44+pore*.29+tissue*.27;
- let fibers=smoothstep(.43,.69,spray);
- let fresh=smoothstep(1.-blood,1.1-blood,mask.r);
- let face=smoothstep(1.38,1.58,q.y);
- let milk=(1.-mask.a)*(1.-mask.a);
- let island=(1.-smoothstep(.72,1.05,length((faceUV-vec2f(.5,.333))*vec2f(4.21,3.8))))*(1.-milk);
- let crust=smoothstep(.31,.77,mask.r+.25*spray)*fibers;
- var c=mix(base,vec3f(.05+.08*clot,.007,.004),fresh*.9);
- c*=mix(vec3f(1.),mix(vec3f(.29,.23,.17),vec3f(.061,.012,.008),crust),fibers*.51+crust*.46);
- c=mix(c,scan*vec3f(.88,.97,1.02),island*amount);
- c*=mix(vec3f(1.),vec3f(.47,.54,.48),fresh*(1.-island));
- let bruise=smoothstep(.57,.84,tissue*.6+.32*clot+.22*pore);
- let pallor=mix(c,vec3f(dot(c,vec3f(.3,.55,.15))),.36)*mix(vec3f(1.29,1.36,1.23),vec3f(.61,.43,.48),bruise);
- c=mix(c,pallor,face*(1.-fresh))*(.8+.35*pore);
- let retina=q.xy-select(landmarks.zw,landmarks.xy,q.x>0.);
- let radius=length(retina+vec2f(.0003,-.0006));
- let cataract=mix(vec3f(.019,.024,.021),vec3f(.107,.145,.131),1.-smoothstep(.001,.0055,radius));
- let iris=mix(cataract,vec3f(.164,.153,.127)*(.62+.52*pore),smoothstep(.0053,.0067,radius));
- c=mix(c,iris*(.11+.89*smoothstep(.0022,.0033,radius)),milk);
- var wet=max(fresh*(1.-island*.65),max(milk,.38*face*tissue));
- for(var i=0;i<` +
-    WOUNDS +
-    `;i++){
-   let mark=wound[i];
-   if(mark.w<=0.){continue;}
-   let axis=direction[i].xyz;
-   let rel=q-mark.xyz;
-   let along=dot(rel,axis);
-   let path=rel-axis*along+axis*max(0.,abs(along-.12)-.42);
-   let k=length(path)/mark.w+pore*.44;
-   let drip=(1.-smoothstep(.25,.9,(length(path.xz)+.012*tissue)/mark.w))*step(rel.y,0.)*exp(min(0.,rel.y)/(.09+mark.w*2.));
-   let raw=max(.9*drip,1.-smoothstep(.6,2.,k));
-   c=mix(c,mix(vec3f(.015,.002,.001),vec3f(.16,.01,.004),smoothstep(.35,.68,k)),raw);
-   wet=max(wet,raw);
- }
- return vec4f(c*(1.-.85*burn),max(mix(rough,.28,wet*.85),.41+.095*clot-.12*island));
+fn tin(q:vec3f,base:vec3f,rough:f32,bake:vec3f)->vec4f{
+ let grain=mottling(floor(q.xy*530.)+floor(q.z*530.)*7.3);
+ let patches=stains(q.xy*7.+q.z*.6);
+ let streak=stains(vec2f(q.x*70.+q.z*47.,q.y*2.2));
+ let chip=smoothstep(.12,.65,bake.g*(.6+grain*.8));
+ var c=mix(base,vec3f(.39,.37,.31),chip*.7)*mix(.53,1.,bake.r)*(1.-bake.b*.33)*(.96+grain*.08);
+ c*=mix(.92,1.04,patches)*mix(.9,1.,smoothstep(.2,.6,streak));
+ return vec4f(c,clamp(rough+bake.b*.18-chip*.12+(grain-.5)*.045,.17,.98));
 }`,
   [patina],
 );
-
-const abrasion = wgslFn(`
-fn abrasion(base:vec3f,rough:f32,bake:vec3f,grain:vec4f,wear:vec4f,edge:vec3f,surface:vec2f)->vec4f{
- let scratches=smoothstep(.25,.75,bake.g*wear.x*(.45+grain.a*1.1)+(grain.b-.5)*.35);
- let worn=max(scratches,grain.g*wear.x*(.12+bake.g*.5));
- let grime=clamp(bake.b*1.3+(1.-bake.r)*.45,0.,1.)*wear.y;
- let tint=mix(base,edge,worn)*(1.-.55*grime)*(.92+grain.a*.16)*mix(1.,bake.r,wear.w);
- return vec4f(tint,mix(rough*mix(1.,.72+grain.r*.62,wear.z),surface.y,worn));
-}`);
-function infected(material) {
-  const param = (name, type = "float") =>
-    materialReference("userData.hordeUniforms." + name + ".value", type);
-  const point = param("hordeWounds", "vec4"),
-    direction = param("hordeWoundDirs", "vec4");
-  const faceUV = uv().mul(vec2(2, 1)).sub(vec2(1, 0));
-  return skin(
-    varying(positionGeometry),
-    materialColor.rgb.mul(param("hordeTint", "color")),
-    materialRoughness,
-    texture(material.roughnessMap, uv()),
-    faceUV,
-    texture(surfaceTexture("infectedFace") ?? material.map, faceUV).rgb,
-    param("wardEyes", "vec4"),
-    param("hordeBlood"),
-    param("wardSkin"),
-    param("hordeBurn"),
-    ...slots.flatMap((i) => [point.element(i), direction.element(i)]),
-  );
+const SLOTS = [
+  "map",
+  "normalMap",
+  "roughnessMap",
+  "metalnessMap",
+  "aoMap",
+  "emissiveMap",
+  "alphaMap",
+];
+// What shapes the code of a material: which slots are filled, and which of them
+// hold the same picture. Never the pictures themselves (see own.js).
+function make(material) {
+  const { armory, supplyWear, site } = material.userData;
+  const images = [
+    ...SLOTS.map((slot) => material[slot]),
+    armory?.uniforms.wearMap.value,
+    armory?.uniforms.grungeMap.value,
+    armory?.uniforms.weaveMap?.value,
+    armory?.uniforms.hideMap?.value,
+    armory?.uniforms.goreMap?.value,
+    armory?.uniforms.detailMap?.value,
+    supplyWear,
+    ...(site?.over?.maps || []),
+  ];
+  return [
+    ...Object.keys(material.defines || {}),
+    armory?.dull ? "dull" : "",
+    site?.loose ? "loose" : "",
+    ...images.map((image) =>
+      image ? images.indexOf(image) + ":" + image.channel : "",
+    ),
+  ].join("|");
 }
-function metal(u) {
-  const param = (name, type) =>
-    materialReference("userData.armory.uniforms." + name + ".value", type);
-  return abrasion(
-    materialColor.rgb,
-    materialRoughness,
-    texture(u.wearMap.value, uv()).rgb,
-    texture(u.grungeMap.value, uv(1).mul(7.2)),
-    param("wearParams", "vec4"),
-    param("edgeColor", "color"),
-    param("edgeSurface", "vec2"),
-  );
+/** The number types of the vertices, in the order of the attributes. */
+const numbers = ({ attributes }) =>
+  Object.keys(attributes)
+    .sort()
+    .map((name) => attributes[name].array.constructor.name)
+    .join();
+/** Dry matter swallows the light (see dull.js). */
+function dulled(node) {
+  const usual = node.setupSpecular;
+  node.setupSpecular = function () {
+    usual.call(this);
+    const swallowed = mix(1, 0.18, smoothstep(0.3, 0.7, roughness)).toVar();
+    for (const part of [specularColor, TSL.specularColorBlended, specularF90])
+      part.mulAssign(swallowed);
+  };
+  return node;
 }
-
 // Keep the shared scene usable on both backends. Only extend translation for
 // this renderer, leaving the original materials and their GL hooks intact.
 export function installSurfaces(renderer) {
+  const nodes = renderer._nodes,
+    keyOf = nodes.getForRenderCacheKey.bind(nodes);
+  nodes.getForRenderCacheKey = (object) =>
+    keyOf(object) + make(object.material);
+  const { backend } = renderer,
+    build = backend.createNodeBuilder.bind(backend),
+    pipelineOf = backend.getRenderCacheKey.bind(backend),
+    destroy = backend.destroyTexture.bind(backend);
+  // Three.js only looks at an object and its material to tell whether it
+  // changed, which misses two things. A batch is culled and sorted anew for
+  // every camera: all but the first of a shader would keep an older drawing
+  // order. And when a drawn picture is replaced, by a new size of the screen or
+  // of a shadow, what stands still would go on reading the one destroyed.
+  let replaced = 0;
+  backend.destroyTexture = (texture, ...rest) => {
+    if (texture.isRenderTargetTexture || texture.isDepthTexture) replaced++;
+    destroy(texture, ...rest);
+  };
+  const changed = nodes.needsRefresh.bind(nodes);
+  nodes.needsRefresh = (object) => {
+    const behind = object.replaced !== replaced;
+    object.replaced = replaced;
+    return changed(object) || behind || object.object.isBatchedMesh;
+  };
+  // Two models of one make share a pipeline, but three.js never compares the
+  // number types of their vertices: the second would be read as the first.
+  backend.getRenderCacheKey = (object) =>
+    pipelineOf(object) + numbers(object.geometry);
+  backend.createNodeBuilder = (object, ...rest) =>
+    build(object?.isBatchedMesh ? anyBatch(object) : object, ...rest);
   const library = renderer.library;
   const original = library.fromMaterial.bind(library);
   library.fromMaterial = (material) => {
     const node = original(material);
-    if (!node || node === material) return node;
+    if (!node) return translateEffect(material);
+    if (node === material) return node;
+    if (material.userData.site) return translateSite(node, material);
+    if (material.userData.flame) return translateFlame(node);
     const key = material.customProgramCacheKey();
+    if (key === DULL) return dulled(node);
     const kind = { "ward-wall": 1, "ward-floor": 2, "ward-ceiling": 3 }[key];
     const weapon = material.userData.armory?.uniforms;
     let layer;
@@ -195,18 +191,48 @@ export function installSurfaces(renderer) {
         materialRoughness,
         kind,
       );
-    else if (material.userData.hordeUniforms) layer = infected(material);
+    else if (material.userData.hordeUniforms) layer = infected(material, node);
     else if (weapon?.wearMap.value && weapon.grungeMap.value)
-      layer = metal(weapon);
+      layer = metal(
+        weapon,
+        material.userData.armory.dull ? dulled(node) : node,
+      );
+    else if (material.userData.supplyWear)
+      layer = tin(
+        varying(positionGeometry),
+        materialColor.rgb,
+        materialRoughness,
+        ownTexture(
+          (own) => own.userData.supplyWear,
+          material.userData.supplyWear,
+        ).rgb,
+      );
     if (layer) {
       const finish = layer.toVar();
       node.colorNode = finish.rgb;
       node.roughnessNode = finish.a;
+      if (material.userData.vessel) node.emissiveNode = vesselGlow(weapon);
+      if (material.userData.bottle) seeThrough(node, finish, weapon);
     }
-    if (key === "vesper-blood-fade-1")
+    if (kind === 2) {
+      // Standing water is level: it hides the grain of the slab below.
+      const dry = film(positionWorld.xz).toVar();
+      node.normalNode = mix(
+        normalView,
+        materialNormal,
+        dry.mul(0.88).add(0.12),
+      ).normalize();
+      node.outputNode = vec4(output.rgb, dry);
+    }
+    if (key === FADING || key === CLOUD)
       node.opacityNode = materialOpacity.mul(
         varying(attribute("bloodFade", "float")),
       );
+    if (key === CLOUD) {
+      const hung = afloat().toVar();
+      node.opacityNode = node.opacityNode.mul(hung.x);
+      node.colorNode = materialColor.mul(vec4(hung.yyy, 1));
+    }
     return node;
   };
 }

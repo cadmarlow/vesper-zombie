@@ -16,6 +16,10 @@ const check = (name, ok, extra = "") => {
   results.push([name, ok]);
   console.log(ok ? "PASS" : "FAIL", name, extra);
 };
+// Two copies of the game share one machine here: wait for the outcome, and let
+// the check that follows report the one that never came.
+const settled = (page, outcome, arg) =>
+  page.waitForFunction(outcome, arg, { timeout: 8000 }).catch(() => null);
 const open = async (label) => {
   const ctx = await browser.newContext({
     viewport: { width: 1280, height: 720 },
@@ -62,7 +66,10 @@ check("Both see two players in the lobby", true);
 // Check mission isolation before launching a wave game
 check(
   "Wave lobby displays the Abbey",
-  (await host.locator(".lobby-choice").innerText()).includes("Abbaye"),
+  (await host.inputValue("#coop-map")) === "abbey" &&
+    (await peer.locator(".lobby-choice").first().innerText()).includes(
+      "Abbaye",
+    ),
 );
 await host.waitForTimeout(300);
 await host.click("#coop-start");
@@ -136,20 +143,28 @@ await peer.waitForFunction(
   null,
   { timeout: 30000 },
 );
-const offers = await Promise.all(
-  [host, peer].map((page) =>
-    page.evaluate(() => {
-      const g = window.__vesper,
-        b = g.world.interactions.find((i) => i.kind === "box");
-      return {
-        id: b.offered,
-        points: g.player.points,
-        timer: b.offerTimer,
-        sequence: b.sequence,
-      };
-    }),
-  ),
-);
+const readOffers = () =>
+  Promise.all(
+    [host, peer].map((page) =>
+      page.evaluate(() => {
+        const g = window.__vesper,
+          b = g.world.interactions.find((i) => i.kind === "box");
+        return {
+          id: b.offered,
+          points: g.player.points,
+          timer: b.offerTimer,
+          sequence: b.sequence,
+        };
+      }),
+    ),
+  );
+let offers = await readOffers();
+// The two pages are read one after the other, seconds apart on a busy machine.
+for (let i = 0; i < 10; i++) {
+  if (Math.abs(offers[0].timer - offers[1].timer) < 1) break;
+  await peer.waitForTimeout(300);
+  offers = await readOffers();
+}
 check(
   "Host and guest share the reward, countdown and purchase sequence",
   offers[0].id === offers[1].id &&
@@ -179,10 +194,13 @@ await peer.evaluate(() => (window.__vesper.player.invulnerable = 0));
 // Movement sync: move peer, host should see model follow
 await peer.evaluate(() => {
   const g = window.__vesper;
-  g.player.position.set(5, 1.7, 12);
+  g.player.position.set(1.5, 1.7, 29);
   g.yaw = 1;
 });
-await host.waitForTimeout(700);
+await settled(host, () => {
+  const { model } = [...window.__vesper.session.players.values()][0];
+  return Math.hypot(model?.position.x - 1.5, model?.position.z - 29) < 0.1;
+});
 const seen = await host.evaluate(() => {
   const p = [...window.__vesper.session.players.values()][0];
   return {
@@ -190,17 +208,20 @@ const seen = await host.evaluate(() => {
     z: p.model?.position.z,
     name: p.name,
     hasGun: !!p.gun,
-    label: !!p.label,
+    plate: document.querySelector(".nameplate")?.textContent,
+    // The light of their helmet reaches the level, whatever draws it.
+    lit: p.light.level > 0.5 && p.light.echo.intensity > 0,
   };
 });
 console.log(JSON.stringify(seen));
 check(
-  "Host sees the peer's survivor at its position with name and weapon",
-  Math.abs(seen.x - 5) < 0.4 &&
-    Math.abs(seen.z - 12) < 0.4 &&
+  "Host sees the peer's survivor at its position with name, weapon and lamp",
+  Math.abs(seen.x - 1.5) < 0.4 &&
+    Math.abs(seen.z - 29) < 0.4 &&
     seen.name === "Bravo" &&
     seen.hasGun &&
-    seen.label,
+    seen.plate === "Bravo" &&
+    seen.lit,
 );
 // Host spawns enemies; peer should mirror them
 await host.evaluate(() => {
@@ -263,7 +284,11 @@ await peer.evaluate(() => {
     null,
   );
 });
-await host.waitForTimeout(400);
+await settled(
+  host,
+  (before) => window.__vesper.enemies[0].health < before,
+  hostHpBefore,
+);
 const hostHpAfter = await host.evaluate(
   () => window.__vesper.enemies[0].health,
 );
@@ -285,7 +310,12 @@ await peer.evaluate(() => {
     null,
   );
 });
-await peer.waitForTimeout(600);
+for (const page of [host, peer])
+  await settled(
+    page,
+    () => window.__vesper.enemies.find((e) => e.id === 1)?.dead,
+  );
+await settled(peer, () => window.__vesper.player.kills === 1);
 const after = await Promise.all(
   [host, peer].map((p) =>
     p.evaluate(() => ({
@@ -312,7 +342,8 @@ await peer.evaluate(() => {
   g.player.position.set(door.position.x, 1.7, door.position.z + 1.5);
   g.interact();
 });
-await host.waitForTimeout(600);
+for (const page of [host, peer])
+  await settled(page, () => window.__vesper.world.doors[0].open);
 const doors = await Promise.all(
   [host, peer].map((p) =>
     p.evaluate(() => window.__vesper.world.doors[0].open),
@@ -324,7 +355,7 @@ await host.evaluate(() => {
   const g = window.__vesper;
   g.world.setPower();
 });
-await peer.waitForTimeout(400);
+await settled(peer, () => window.__vesper.world.power);
 check(
   "Power state reaches the peer",
   await peer.evaluate(() => window.__vesper.world.power),
@@ -504,7 +535,15 @@ const crawlerIds = await host.evaluate(() => {
   }
   return ids;
 });
-await peer.waitForTimeout(1500);
+await settled(
+  peer,
+  (ids) =>
+    ids.every((id) => {
+      const e = window.__vesper.enemies.find((e) => e.id === id);
+      return e?.crawler && e.model.userData.horde?.anim?.crawling;
+    }),
+  crawlerIds,
+);
 const crawlers = await peer.evaluate(
   (ids) =>
     ids.map((id) => {
@@ -528,13 +567,73 @@ await host.evaluate((ids) => {
   for (const e of g.enemies)
     if (ids.includes(e.id)) g.damageEnemy(e, 1e6, false);
 }, crawlerIds);
+// A guest's grenade leaves the hand without waiting for the host, whose own
+// then takes it over: one grenade on each screen, at the same place.
+const follow = (page, guest) =>
+  page.evaluate((guest) => {
+    const g = window.__vesper;
+    if (guest) {
+      g.player.position.set(0, 1.7, 27);
+      g.player.velocity?.set(0, 0, 0);
+      g.yaw = g.pitch = 0;
+      g.player.grenades = 3;
+      g.grenade();
+    }
+    const start = performance.now();
+    const track = [];
+    return new Promise((resolve) => {
+      const look = () => {
+        const time = (performance.now() - start) / 1000;
+        // What a spitter throws is on its way too: only count the iron.
+        const flying = guest
+          ? [
+              ...g.session.replica.launched,
+              ...[...g.session.remoteProjectiles.values()].filter(
+                (p) => p.target,
+              ),
+            ]
+          : g.projectiles.filter((p) => p.type === "grenade");
+        track.push([time, ...flying.map((p) => p.mesh.position.toArray())]);
+        if (time < 3) requestAnimationFrame(look);
+        else resolve(track);
+      };
+      look();
+    });
+  }, guest);
+const [hostTrack, guestTrack] = await Promise.all([
+  follow(host, false),
+  follow(peer, true),
+]);
+const flight = (track) => track.filter((row) => row.length > 1);
+const leaves = flight(guestTrack)[0]?.[0] ?? Infinity;
+const jumps = flight(guestTrack).map(([time, at], i, all) => {
+  const [before, from] = all[i - 1] ?? [time, at];
+  const way = Math.hypot(...at.map((v, k) => v - from[k]));
+  return way - 30 * (time - before);
+});
+const [landed, shown] = [hostTrack, guestTrack].map(
+  (track) => flight(track).at(-1)?.[1] ?? [NaN, NaN, NaN],
+);
+// It may still roll when it goes off, and the guest sees it a moment later.
+const apart = Math.hypot(landed[0] - shown[0], landed[2] - shown[2]);
+check(
+  "A guest's grenade flies at once and lands where the host says",
+  leaves < 0.6 &&
+    [hostTrack, guestTrack].every((track) =>
+      track.every((row) => row.length < 3),
+    ) &&
+    Math.max(...jumps) < 0.4 &&
+    apart < 0.7 &&
+    guestTrack.at(-1).length === 1,
+  JSON.stringify({ leaves, jump: Math.max(...jumps), apart, landed }),
+);
 // Peer goes down, then respawns when the host calls a wave
 await peer.evaluate(() => {
   const g = window.__vesper;
   g.player.invulnerable = 0;
   g.hurt(1000);
 });
-await peer.waitForTimeout(300);
+await settled(peer, () => window.__vesper.downed);
 check(
   "Peer is down instead of game over",
   await peer.evaluate(
@@ -546,7 +645,10 @@ await host.evaluate(() => {
   g.phase = "rest";
   g.phaseTimer = 0.01;
 });
-await peer.waitForTimeout(900);
+await settled(
+  peer,
+  () => !window.__vesper.downed && window.__vesper.wave === 1,
+);
 check(
   "Peer respawns on the next wave",
   await peer.evaluate(
@@ -570,7 +672,16 @@ await host.evaluate(() => {
     g.enemies.at(-1).model.position.y = 0;
   }
 });
-await peer.waitForTimeout(900);
+for (const page of [host, peer])
+  await settled(page, () => {
+    const alive = window.__vesper.enemies.filter((e) => !e.dead);
+    return (
+      alive.length === 2 &&
+      alive.every((e) =>
+        e.model.userData.horde?.anim?.move?.getClip().name.startsWith("run_"),
+      )
+    );
+  });
 const cleanup = await Promise.all(
   [host, peer].map((page) =>
     page.evaluate(() =>
@@ -608,7 +719,7 @@ await host.evaluate(() => {
     ["runner", 3],
     ["walker", 0],
   ]) {
-    g.spawnEnemy(type, g.player.position.clone().set(x, 0, 6));
+    g.spawnEnemy(type, g.player.position.clone().set(x, 0, 8));
     const e = g.enemies.at(-1);
     e.model.position.y = 0;
     e.age = 3;
@@ -699,7 +810,8 @@ await peer.evaluate(() => {
   g.player.invulnerable = 0;
   g.hurt(1000);
 });
-await host.waitForTimeout(1200);
+for (const page of [host, peer])
+  await settled(page, () => window.__vesper.state === "gameover");
 const states = await Promise.all(
   [host, peer].map((p) => p.evaluate(() => window.__vesper.state)),
 );

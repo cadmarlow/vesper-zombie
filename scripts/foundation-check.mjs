@@ -25,7 +25,7 @@ const open = async (mobile = false, portrait = false) => {
     isMobile: mobile,
   });
   const page = await context.newPage();
-  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("pageerror", (error) => errors.push(error.stack));
   page.on("console", (message) => {
     if (
       message.type() === "error" &&
@@ -52,9 +52,10 @@ try {
     Game.prototype.start = function (...args) {
       if (once) {
         once = false;
-        const compile = this.view.renderer.compileAsync;
-        this.view.renderer.compileAsync = async () => {
-          this.view.renderer.compileAsync = compile;
+        // A run that fails on WebGPU is loaded again on WebGL: both fail here.
+        let left = navigator.gpu ? 2 : 1;
+        this.view.compile = async () => {
+          if (!--left) delete this.view.compile;
           throw new Error("injected-load-failure");
         };
       }
@@ -79,16 +80,15 @@ try {
   await solo.evaluate(() => window.__vesper.menu());
   await solo.evaluate(async () => {
     const g = window.__vesper;
-    const compile = g.renderer.compileAsync;
     let release;
-    g.renderer.compileAsync = () =>
+    g.view.compile = () =>
       new Promise((resolve) => {
         release = resolve;
       });
     const starting = g.start("abbey", "normal", true);
     while (!release) await new Promise((resolve) => setTimeout(resolve, 10));
     g.menu();
-    g.renderer.compileAsync = compile;
+    delete g.view.compile;
     release();
     try {
       await starting;
@@ -159,8 +159,7 @@ try {
         g.phaseTimer = 3600;
         g.player.invulnerable = 1e9;
         g.player.points = 5000;
-        const box = g.world.interactions.find((i) => i.kind === "box");
-        g.player.position.set(box.position.x, 1.7, box.position.z + 1);
+        window.auditStand("box");
         g.updateHUD();
       });
     await Promise.all(
@@ -214,19 +213,38 @@ try {
     await host.evaluate(() => window.__vesper.beginWave());
     await peer.waitForFunction(() => !window.__vesper.downed);
     check(map + ": the next wave restores the mobile teammate", true);
+    // The host goes back to the lobby: the run belongs to whoever stays.
     await host.evaluate(() => window.__vesper.menu());
-    await peer.waitForFunction(() => window.__vesper.state === "menu");
-    await host.waitForSelector("#coop-start");
-    await host.click("#coop-start");
+    await peer.waitForFunction(() => window.__vesper.session?.host);
+    if ((await state(peer)) === "paused")
+      await peer.evaluate(() => window.__vesper.resume());
+    await playing(peer);
+    check(map + ": a host who leaves hands the run to the teammate", true);
+    await peer.evaluate(() => window.__vesper.menu());
+    const starter = await Promise.race(
+      [host, peer].map((page) =>
+        page
+          .waitForSelector("#coop-start", { timeout: 30000 })
+          .then(() => page),
+      ),
+    );
+    await starter.click("#coop-start");
     await Promise.all([playing(host), playing(peer)]);
     check(
       map + ": the same lobby starts a fresh run",
-      await host.evaluate(() => window.__vesper.wave === 0),
+      await starter.evaluate(() => window.__vesper.wave === 0),
     );
-    await host.context().close();
-    await peer.waitForFunction(() => window.__vesper.state === "menu");
-    check(map + ": host disconnect returns the teammate to the menu", true);
-    await peer.context().close();
+    const gone = starter,
+      left = starter === host ? peer : host;
+    await gone.context().close();
+    await left.waitForFunction(() => window.__vesper.session?.host, null, {
+      timeout: 40000,
+    });
+    if ((await state(left)) === "paused")
+      await left.evaluate(() => window.__vesper.resume());
+    await playing(left);
+    check(map + ": a host who disappears hands the run over too", true);
+    await left.context().close();
   }
   // Exercise the real four-player roster, including a host who is downed.
   const squad = [];
@@ -278,7 +296,9 @@ try {
   );
   await squad[2].context().close();
   await leader.waitForFunction(
-    () => window.__vesper.session.players.size === 2,
+    () =>
+      [...window.__vesper.session.players.values()].filter((p) => !p.away)
+        .length === 2,
   );
   const afterDisconnect = await state(leader);
   console.log("State after closing an invited browser:", afterDisconnect);
@@ -286,6 +306,11 @@ try {
   // The remaining players must still be able to resume and finish the run.
   if (afterDisconnect === "paused") {
     await leader.evaluate(() => window.__vesper.resume());
+    // A guest whose own window lost the focus has stepped aside alone.
+    for (const page of [squad[1], squad[3]])
+      await page.evaluate(() => {
+        if (window.__vesper.aside) window.__vesper.resume();
+      });
     await Promise.all([leader, squad[1], squad[3]].map(playing));
   }
   check(
@@ -294,7 +319,12 @@ try {
   );
   await squad[3].evaluate(() => window.__vesper.down());
   for (const page of [leader, squad[1], squad[3]])
-    await page.waitForFunction(() => window.__vesper.state === "gameover");
+    await page.waitForFunction(
+      () => window.__vesper.state === "gameover",
+      null,
+      // The seat of the one who vanished is kept a while before it stops counting.
+      { timeout: 60000 },
+    );
   check(
     "the last survivor falling ends the run for the remaining three players",
     true,

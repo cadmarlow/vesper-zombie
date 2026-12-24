@@ -1,10 +1,10 @@
 # NÉCROSE
 
-FPS de survie jouable dans le navigateur sur ordinateur et mobile. La version 6.2 propose deux modes indépendants. Choisissez un mode, puis sa difficulté. Chaque mode garde son dernier réglage tant que la page reste ouverte. Le bouton **Changer de mode** ou la touche **Échap** ramène à la sélection.
+FPS de survie jouable dans le navigateur sur ordinateur et mobile. La version 6.3 propose deux modes indépendants. Choisissez un mode, puis sa difficulté. Chaque mode garde son dernier réglage tant que la page reste ouverte. Le bouton **Changer de mode** ou la touche **Échap** ramène à la sélection.
 
 | Mode | Carte | Joueurs | Objectif |
 | --- | --- | --- | --- |
-| Survival | Pavillon 13 | Solo | Rétablir le courant, récupérer le badge et sortir de l’hôpital. |
+| Survival | Pavillon 13 | Solo ou coop à 2–4 | Rétablir le courant, récupérer le badge et sortir de l’hôpital. |
 | Par vagues | L’Abbaye des Cendres | Solo ou coop à 2–4 | Survivre aux hordes et demander l’extraction à partir de la vague 10. |
 
 Les sauvegardes locales des versions précédentes restent lisibles. Seuls les records des deux cartes jouables sont affichés dans les archives.
@@ -43,7 +43,7 @@ Pour jouer entre amis, ouvrir un second terminal :
 npm run relay
 ```
 
-Le relais écoute sur le port 8787. Choisir **Par vagues**, puis **Coop 2–4**, créer un salon et partager son code. L’hôte peut ajuster la difficulté avant le départ. Tous les participants doivent avoir terminé leur chargement pour que la partie démarre. Si l’hôte quitte, les autres reviennent au menu ; le salon permet de relancer une partie.
+Le relais écoute sur le port 8787. Choisir un mode, puis **Coop 2–4**, créer un salon et partager son code. L’hôte choisit la carte et la difficulté avant le départ. Un ami peut entrer avec le code pendant la partie. Une place reste réservée dix minutes après une coupure ou un rechargement de la page. Si l’hôte quitte ou disparaît plus de quinze secondes, un autre joueur mène la partie à sa place.
 
 `npm run dev` sert les sources avec rechargement automatique sur `http://localhost:5180` et écoute aussi sur le réseau local. Le port de développement est fixé à 5180 pour éviter de tomber sur un autre jeu lancé sur le port 5173 ; si 5180 est occupé, Vite signale l’erreur. Le serveur `npm start` écoute uniquement sur cet ordinateur. Pour un essai sur téléphone en Wi-Fi, utiliser l’adresse réseau affichée par Vite et laisser également tourner le relais. WebGL 2 et l’accélération graphique sont nécessaires ; sur mobile, jouer en paysage.
 
@@ -124,7 +124,7 @@ Le client est un site statique : `npm ci`, `npm run build`, publier `dist/`. La 
 
 La coopération nécessite un relais WebSocket distinct. `railway.json` et `nixpacks.toml` lancent `node server/index.js`, avec le port fourni par `PORT`. Le dossier `server/` peut également être déployé seul. La route HTTP `/` donne l’état du relais. Définir **`VITE_RELAY_URL=wss://adresse-du-relais` avant le build du client**. Sans cette variable, la coopération distante n’est pas configurée ; le solo reste disponible.
 
-Pour la version 6.2, publier le client et le relais ensemble. Le relais limite les salons à l’Abbaye et reprend la difficulté choisie par l’hôte. Client et relais utilisent le protocole **4**. Le relais garde ses salons en mémoire : un redémarrage les ferme. Il héberge la communication ; la simulation reste sur le navigateur de l’hôte. Les essais locaux ne mesurent pas la capacité d’une infrastructure déployée ni les performances d’un téléphone physique.
+Pour la version 6.3, publier le client et le relais ensemble : tous deux utilisent le protocole **5**. Le relais accepte les deux cartes et reprend les choix de l’hôte. Le relais garde ses salons en mémoire : un redémarrage les ferme, parties en cours comprises. Il héberge la communication ; la simulation reste sur le navigateur de l’hôte. Les essais locaux ne mesurent pas la capacité d’une infrastructure déployée ni les performances d’un téléphone physique.
 
 ## L’armurerie — 5.0.0
 
@@ -175,10 +175,10 @@ npm run horde:sounds                   # banque de sons
 - **Impacts.** Un bras touché est rejeté en arrière ; une explosion projette en arrière les zombies qui y survivent. Tuer ou démembrer de près projette du sang sur l'écran. Chaque zombie arrive avec ses propres blessures.
 - **Dans le noir.** Les yeux des zombies rapides laissent une traînée lumineuse (sur ordinateur).
 
-L'état des membres est transmis aux invités en coopération (champ facultatif, protocole 4 inchangé).
+L'état des membres est transmis aux invités en coopération (champ facultatif).
 
 ## Réanimation et bande-son
 
-En coopération, un joueur à terre reste visible et peut être réanimé pendant 45 secondes. Approchez-vous à moins de 2,5 m, puis maintenez **E** sur ordinateur ou le bouton de réanimation sur mobile pendant trois secondes. Relâcher, tirer, quitter la portée ou recevoir des dégâts interrompt la progression. Le joueur revient sur place avec la moitié de sa santé et trois secondes de protection. Après élimination, il revient à la prochaine vague si son équipe survit.
+En coopération, un joueur à terre reste visible et peut être réanimé pendant 45 secondes. Approchez-vous à moins de 2,5 m, puis maintenez **E** sur ordinateur ou le bouton de réanimation sur mobile pendant trois secondes. Relâcher, tirer, quitter la portée ou recevoir des dégâts interrompt la progression. Le joueur revient sur place avec la moitié de sa santé et trois secondes de protection. Après élimination, il revient à la prochaine vague, ou au prochain objectif au Pavillon 13, si son équipe survit.
 
 Les cinq morceaux originaux sont dans `public/music/`. Une nouvelle partie choisit aléatoirement un morceau différent du précédent. Le menu Réglages permet de choisir un titre et son volume pendant la partie ; un titre choisi reste sélectionné. La musique est diffusée par un seul lecteur, sans décoder les cinq morceaux en mémoire.

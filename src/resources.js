@@ -8,9 +8,10 @@ export function disposeModel(root) {
   const textures = new Set();
   const skeletons = new Set();
   root.traverse((object) => {
-    if (object.isInstancedMesh) object.dispose();
+    if (object.isInstancedMesh || object.isBatchedMesh) object.dispose();
     if (object.skeleton) skeletons.add(object.skeleton);
-    if (object.geometry) geometries.add(object.geometry);
+    // Every sprite of three.js draws one common geometry: it is never ours to release.
+    if (object.geometry && !object.isSprite) geometries.add(object.geometry);
     for (const material of Array.isArray(object.material)
       ? object.material
       : object.material

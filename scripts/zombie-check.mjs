@@ -44,7 +44,7 @@ try {
     );
     await page.addStyleTag({
       content:
-        "body>*:not(canvas):not(script):not(link):not(style){visibility:hidden!important} canvas{visibility:visible!important} #minimap{visibility:hidden!important}",
+        "body>*:not(canvas):not(script):not(link):not(style){visibility:hidden!important} canvas{visibility:visible!important}",
     });
     await page.evaluate(() => {
       const g = window.__vesper;
@@ -296,8 +296,8 @@ try {
                 textures.every(
                   (t) =>
                     t.width === (mobile ? 1024 : 2048) &&
-                    // Low quality drops normal maps from every surface.
-                    (quality === "low"
+                    // On WebGL, low quality drops the relief of every surface.
+                    (quality === "low" && !g.view.gpu
                       ? !t.normal
                       : t.normal === t.width / 2) &&
                     t.mask,

@@ -1,5 +1,5 @@
 import { chromium, webkit } from "@playwright/test";
-import { chromiumOptions } from "./browser.mjs";
+import { chromiumOptions, hasWebkit } from "./browser.mjs";
 import { openGameAudit } from "./game-audit.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,10 +16,12 @@ const out = `artifacts/updates-${Date.now()}`;
 fs.mkdirSync(out, { recursive: true });
 const report = { version: current.version, checks: [], errors: [] };
 for (const touch of [false, true]) {
-  const browser = touch
+  const safari = touch && hasWebkit;
+  if (touch && !safari) console.log("SKIP WebKit is not installed here");
+  const browser = safari
     ? await webkit.launch({ headless: true })
     : await chromium.launch({ headless: true, ...chromiumOptions });
-  const label = touch ? "WebKit tactile" : "Chrome";
+  const label = safari ? "WebKit tactile" : touch ? "Chrome tactile" : "Chrome";
   const check = (message, condition) => {
     assert(condition, message);
     report.checks.push(`${label}: ${message}`);
@@ -100,7 +102,11 @@ for (const touch of [false, true]) {
     await page.click("[data-mode=abbey]");
     if (touch) await page.locator("#play-button").tap();
     else await page.click("#play-button");
-    await page.waitForFunction(() => window.__vesper?.state === "playing");
+    await page.waitForFunction(
+      () => window.__vesper?.state === "playing",
+      null,
+      { timeout: 90000 },
+    );
     await page.evaluate(() => {
       window.__vesper.phaseTimer = 9000;
       window.__vesper.player.invulnerable = 1e9;

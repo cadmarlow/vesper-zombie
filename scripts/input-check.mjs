@@ -111,6 +111,7 @@ try {
         y: e.deltaY,
         mode: e.deltaMode,
         trusted: e.isTrusted,
+        at: Math.round(e.timeStamp),
       });
     });
   });
@@ -147,17 +148,24 @@ try {
     result.changes.length === 1,
     result,
   );
-  await clear();
-  await page.mouse.wheel(0, 100);
-  for (const delta of [40, 20, 8, 3, 1]) {
-    await page.waitForTimeout(35);
-    await page.mouse.wheel(0, delta);
+  // On a slow machine the tail itself comes apart: that is no longer one scroll.
+  const flows = ({ wheels }) =>
+    wheels.every((e, i) => !i || e.at - wheels[i - 1].at < 170);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await page.waitForTimeout(250);
+    await clear();
+    await page.mouse.wheel(0, 100);
+    for (const delta of [40, 20, 8, 3, 1]) {
+      await page.waitForTimeout(35);
+      await page.mouse.wheel(0, delta);
+    }
+    await page.waitForTimeout(100);
+    result = await observed();
+    if (flows(result)) break;
   }
-  await page.waitForTimeout(100);
-  result = await observed();
   check(
     "A scroll and its inertia tail produce one weapon switch",
-    result.changes.length === 1,
+    flows(result) && result.changes.length === 1,
     result,
   );
   await page.keyboard.up("KeyW");

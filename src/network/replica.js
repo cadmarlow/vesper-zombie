@@ -17,10 +17,16 @@ import {
 } from "../creatures.js";
 import { setSurfaceQuality } from "../surfaces.js";
 import { disposeModel } from "../resources.js";
-import { glow } from "../assets.js";
-import { createPickup } from "../supplies.js";
+import { createBile, flyBile } from "../effects/bile.js";
 import {
-  EMERGE_DEPTH,
+  clank,
+  createGrenade,
+  flyGrenade,
+  followGrenade,
+  fuseSmoke,
+} from "../effects/grenade.js";
+import { createPickup } from "../maps/drops.js";
+import {
   enemyActionFromSnapshot,
   enemyActionPresentation,
   enemySpeed,
@@ -28,6 +34,7 @@ import {
   isWaveCleanup,
   riseRate,
 } from "../game/enemy-actions.js";
+import { arrive, lie, riseProgress } from "../game/arrival.js";
 import { hordeGait } from "../content/horde.js";
 import { crippleEnemy, severArm, tearJaw } from "../game/crawlers.js";
 import { LIMBS } from "../horde/dismember.js";
@@ -53,10 +60,81 @@ export class WorldReplica {
       remoteProjectiles,
       commands,
     });
+    /** Grenades of one's own that the host has not shown yet. */
+    this.launched = [];
+    /** The highest number seen of each: whoever takes over counts on. */
+    this.highest = { e: 0, k: 0, j: 0 };
+  }
+  /** A grenade just thrown here flies at once; the host then takes it over. */
+  launch(position, velocity, quaternion) {
+    const mesh = createGrenade();
+    mesh.position.copy(position);
+    mesh.quaternion.copy(quaternion);
+    this.context.view.scene.add(mesh);
+    const thrown = {
+      mesh,
+      velocity: velocity.clone(),
+      start: position.clone(),
+      age: 0,
+    };
+    this.launched.push(thrown);
+    return thrown;
+  }
+  /** The one a new grenade of the host stands for: it left from the same place. */
+  recognize(x, y, z) {
+    const i = this.launched.findIndex(
+      ({ start }) => Math.hypot(x - start.x, y - start.y, z - start.z) < 1.8,
+    );
+    if (i < 0) return null;
+    const [p] = this.launched.splice(i, 1);
+    p.target = new T.Vector3(x, y, z);
+    p.lead = p.mesh.position.clone().sub(p.target);
+    return p;
+  }
+  updateGrenades(dt) {
+    const { run, view, sound } = this.context,
+      smoke = view.combatEffects?.smoke;
+    for (const p of [...this.launched, ...this.remoteProjectiles.values()]) {
+      if (!p.start && !p.target) continue;
+      const fly = p.target ? followGrenade : flyGrenade;
+      const knock = fly(p, dt, run.world, view);
+      clank(sound, p.mesh.position, knock);
+      fuseSmoke(p, dt, smoke);
+    }
+    // The host never heard of it.
+    this.launched = this.launched.filter((p) => {
+      p.age += dt;
+      if (p.age < 1) return true;
+      this.discard(p);
+      return false;
+    });
+  }
+  /** Another player simulates the run from here on: their clock is not this. */
+  rebase() {
+    this.renderTime = this.latestTime = undefined;
+    for (const e of this.remoteEnemies.values()) {
+      e.samples = [];
+      e.removeAt = undefined;
+      e.action = e.intent = null;
+    }
+    this.clearProjectiles();
+  }
+  clearProjectiles() {
+    for (const p of [...this.launched, ...this.remoteProjectiles.values()])
+      this.discard(p);
+    this.launched = [];
+    this.remoteProjectiles.clear();
+  }
+  discard({ mesh }) {
+    this.context.view.scene.remove(mesh);
+    disposeModel(mesh);
   }
   apply(s) {
     const g = this.context;
     const time = s.time ?? g.run.time;
+    for (const list of ["e", "k", "j"])
+      for (const [id] of s[list])
+        if (id > this.highest[list]) this.highest[list] = id;
     this.latestTime = time;
     this.renderTime ??= time - 0.1;
     if (s.wave !== g.run.wave) g.run.wave = s.wave;
@@ -71,7 +149,10 @@ export class WorldReplica {
       const door = g.run.world.doors.find((door) => door.id === id);
       if (open && door && !door.open) g.run.world.openDoor(door);
     });
+    const mission = g.run.world.definition?.mission ? g.run.mapGameplay : null;
     g.run.mapGameplay?.applySnapshot(s.mapState);
+    const lying = new Map(s.l || []);
+    this.grips = new Set((s.g || []).map(([id]) => id));
     const box = g.run.world.interactions.find((i) => i.kind === "box");
     if (box && s.box) {
       const [busy, offered, display] = s.box;
@@ -185,9 +266,10 @@ export class WorldReplica {
           type,
           g.run.touch || g.run.settings.quality === "low" ? "lite" : "full",
           id,
+          mission?.cast?.(type, id),
         );
         setSurfaceQuality(model, g.run.settings.quality);
-        model.position.set(x, model.userData.horde ? -EMERGE_DEPTH : -1.9, z);
+        model.position.set(x, 0, z);
         model.rotation.y = yaw;
         g.view.scene.add(model);
         const gait = hordeGait(type, id, g.run.wave);
@@ -212,6 +294,15 @@ export class WorldReplica {
           speedFactor: gait.factor,
           gait: gait.gait,
         };
+        // A mission says who lies on its floor. Elsewhere, those already up
+        // when this survivor joined do not rise again.
+        if (mission) {
+          mission.pose(e);
+          if (lying.has(id)) {
+            lie(e, Infinity);
+            mission.pose(e);
+          }
+        } else if (this.joined) arrive(e, g.run.world || {});
         this.remoteEnemies.set(id, e);
         g.run.enemies.push(e);
       }
@@ -241,7 +332,17 @@ export class WorldReplica {
       if (e.samples.length > 8) e.samples.shift();
       e.health = hp;
       e.removeAt = undefined;
+      if (mission && e.prone) {
+        e.lying = lying.get(id) ?? 1;
+        e.awake = !lying.has(id);
+        if (e.awake) e.prone = false;
+      }
     }
+    if (mission) {
+      const held = (s.g || []).find(([, player]) => player === this.id);
+      mission.grappler = held ? this.remoteEnemies.get(held[0]) || null : null;
+    }
+    this.joined = true;
     for (const [id, e] of this.remoteEnemies)
       if (!seen.has(id)) e.removeAt ??= time;
     // pickups
@@ -250,8 +351,7 @@ export class WorldReplica {
       pickupsSeen.add(id);
       if (!this.remotePickups.has(id)) {
         const type = PICKUP_TYPES[typeIndex] || "health";
-        const model = createPickup(type, id);
-        model.position.set(x, 0.65, z);
+        const model = createPickup(g.run.world, type, id, { x, z });
         g.view.scene.add(model);
         this.remotePickups.set(id, { mesh: model, type });
       }
@@ -267,18 +367,28 @@ export class WorldReplica {
     for (const [id, kind, x, y, z] of s.j) {
       projSeen.add(id);
       let p = this.remoteProjectiles.get(id);
+      if (!p && kind === 0) {
+        p = this.recognize(x, y, z);
+        if (p) this.remoteProjectiles.set(id, p);
+      }
       if (!p) {
-        const model = new T.Mesh(
-          new T.SphereGeometry(kind === 0 ? 0.09 : 0.12, 8, 6),
-          kind === 0 ? glow(0x4c6257, 0.2) : glow(0x9ae54f, 3),
-        );
+        const model = kind === 0 ? createGrenade() : createBile();
         model.position.set(x, y, z);
         model.visible = kind === 0;
         g.view.scene.add(model);
         p =
           kind === 0
-            ? { mesh: model, target: new T.Vector3(x, y, z) }
-            : { mesh: model, bornAt: time, samples: [] };
+            ? {
+                mesh: model,
+                target: new T.Vector3(x, y, z),
+                velocity: new T.Vector3(),
+              }
+            : {
+                mesh: model,
+                bornAt: time,
+                samples: [],
+                velocity: new T.Vector3(),
+              };
         this.remoteProjectiles.set(id, p);
       }
       if (p.target) {
@@ -292,14 +402,14 @@ export class WorldReplica {
     for (const [id, p] of this.remoteProjectiles)
       if (!projSeen.has(id)) {
         if (p.target) {
-          g.view.scene.remove(p.mesh);
-          disposeModel(p.mesh);
+          this.discard(p);
           this.remoteProjectiles.delete(id);
         } else p.removeAt ??= time;
       }
   }
   updateRemoteEnemies(dt) {
     const g = this.context;
+    this.step = dt;
     if (this.renderTime !== undefined) {
       const drift = this.latestTime - 0.1 - this.renderTime;
       // Slow hosts must slow this clock too, never rewind an already shown
@@ -392,6 +502,8 @@ export class WorldReplica {
       motion.turnRate = e.turnRate;
       motion.clock = clock;
       motion.isGrounded = m.position.y >= -0.001;
+      motion.ward = !!g.run.world?.definition?.mission;
+      motion.gripping = !!this.grips?.has(e.id);
       motion.expectedSpeed = enemySpeed(e, g.run.wave);
       motion.hurrying = e.hurrying;
       motion.viewer = g.view?.camera?.position;
@@ -416,14 +528,32 @@ export class WorldReplica {
         e.nextDetailCheck = g.run.time + 0.4;
         g.commands.applyDetail(e, d);
       }
-      animateZombie(
-        m,
-        clock + e.seed,
-        e.speed / 1.65,
-        e.attacking,
-        Math.min(0.16, e.stagger),
-        motion,
-      );
+      // The host has moved it: whatever this clock says, it is up.
+      if (e.prone && Math.hypot(e.tx - m.position.x, e.tz - m.position.z) > 0.2)
+        e.prone = false;
+      if (e.prone)
+        animateZombie(m, clock, 0, false, 0, {
+          dt,
+          patient:
+            e.lying === undefined
+              ? riseProgress(e)
+              : (e.shownRise = T.MathUtils.damp(
+                  e.shownRise ?? e.lying,
+                  e.lying,
+                  12,
+                  dt,
+                )),
+          getup: e.getup,
+        });
+      else
+        animateZombie(
+          m,
+          clock + e.seed,
+          e.speed / 1.65,
+          e.attacking,
+          Math.min(0.16, e.stagger),
+          motion,
+        );
       updateEnemyVisibility(e, clock, d);
       // Flags are observations, just like positions: a future snapshot must
       // not interrupt a swing whose contact has not yet been presented.
@@ -469,6 +599,11 @@ export class WorldReplica {
     for (const [id, p] of this.remoteProjectiles) {
       if (p.target) continue;
       if (p.removeAt <= clock) {
+        if (p.mesh.visible)
+          this.context.view.combatEffects?.splatter(
+            p.mesh.position,
+            p.velocity,
+          );
         this.context.view.scene.remove(p.mesh);
         disposeModel(p.mesh);
         this.remoteProjectiles.delete(id);
@@ -489,6 +624,12 @@ export class WorldReplica {
         T.MathUtils.lerp(a.y, b.y, mix),
         T.MathUtils.lerp(a.z, b.z, mix),
       );
+      if (b.time > a.time)
+        p.velocity
+          .set(b.x - a.x, b.y - a.y, b.z - a.z)
+          .divideScalar(b.time - a.time);
+      flyBile(p.mesh, p.velocity, clock);
+      this.context.view.combatEffects?.trail(p, this.step || 0);
     }
   }
 }

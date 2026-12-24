@@ -1,4 +1,3 @@
-import { splashScreen } from "./ui/screen-blood.js";
 import { MUSIC_TRACKS } from "./content/music.js";
 import { DEFAULT_SETTINGS } from "./content/defaults.js";
 import { readSettings } from "./app/storage.js";
@@ -13,12 +12,13 @@ import {
 import { bindModeMenu } from "./ui/menu.js";
 import { mountShell } from "./ui/shell.js";
 import { createHUD } from "./ui/hud.js";
+import { createNameplates } from "./ui/nameplates.js";
 import { $, $$, icon, escapeHtml } from "./ui/dom.js";
 
 import "./style.css";
 import "./mobile.css";
-import "./ui/ward.css";
-import { mapDefinition, WAVE_MAPS } from "./maps/catalog.js";
+import "./ui/hud.css";
+import { WAVE_MAPS } from "./maps/catalog.js";
 import { TouchControls } from "./touch.js";
 import { Sound } from "./audio.js";
 import { Net } from "./net.js";
@@ -101,12 +101,13 @@ function bindChangelogActions() {
 $("#version-button").onclick = () => openPanel("changelog");
 $("#pause-version").onclick = () => openPanel("changelog");
 const renderHUD = createHUD();
+const renderNameplates = createNameplates();
 
 const formatTime = (s) =>
   `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-let toastTimer, hitTimer, damageTimer, panelReturnFocus;
+let toastTimer, hitTimer, panelReturnFocus;
 
-// A red arc points at the attacker; claw blows leave fading scratches.
+// A faint arc on the side of the blow: the camera shook that way.
 function showDamageDirection(payload) {
   if (!payload || payload.angle === null || payload.angle === undefined) return;
   const layer = $("#damage-arcs");
@@ -119,18 +120,6 @@ function showDamageDirection(payload) {
   setTimeout(() => arc.remove(), 1300);
   while (layer.querySelectorAll(".damage-arc").length > 4)
     layer.querySelector(".damage-arc").remove();
-  const claws = document.createElement("div");
-  claws.className = "claw-marks";
-  claws.style.setProperty(
-    "--tilt",
-    `${(Math.sin(payload.angle) < 0 ? -1 : 1) * (18 + Math.random() * 16)}deg`,
-  );
-  claws.style.setProperty("--x", `${40 + Math.sin(payload.angle) * 22}%`);
-  claws.style.setProperty("--y", `${38 + Math.random() * 20}%`);
-  layer.append(claws);
-  setTimeout(() => claws.remove(), 1700);
-  while (layer.querySelectorAll(".claw-marks").length > 2)
-    layer.querySelector(".claw-marks").remove();
 }
 function toast({ title, text, duration = 2100 }) {
   const root = $("#toast-container");
@@ -187,21 +176,21 @@ function state(s) {
   else if (game.touch) queueMicrotask(updateViewport);
   document.body.classList.toggle("in-game", s === "playing");
   document.body.classList.toggle("touch-mode", !!game?.touch);
-  if (s === "paused")
+  if (s === "paused") {
     $("#pause p").textContent =
       game.map === "ward"
-        ? "Pavillon 13 · " +
-          (game.renderBackend === "webgpu" ? "WebGPU" : "WebGL 2")
+        ? "Survival · Pavillon 13"
         : "Par vagues · L’Abbaye des Cendres";
-  if (s === "playing")
-    $("#hud-map").textContent = mapDefinition(game.map).short.toUpperCase();
+    // Which renderer draws: worth knowing when a player reports a problem.
+    $("#pause-version").title =
+      game.renderBackend === "webgpu" ? "WebGPU" : "WebGL 2";
+  }
   document.body.classList.toggle(
     "ward-run",
     game?.map === "ward" && (s === "playing" || s === "paused"),
   );
   if (s === "menu") modeMenu.showMode(net.room?.map ?? null, false);
   if (s === "menu" && net.room) {
-    if (net.room.host === net.id) net.lobby();
     openPanel("multi");
   }
 }
@@ -217,6 +206,9 @@ function onEvent(type, payload) {
     case "hud":
       renderHUD(payload);
       break;
+    case "mates":
+      renderNameplates(payload);
+      break;
     case "toast":
       toast(payload);
       break;
@@ -224,6 +216,7 @@ function onEvent(type, payload) {
       announce(payload);
       break;
     case "hit": {
+      if (!settings.reticle) break;
       const marker = $("#hitmarker");
       // Restart the kill pop even on back-to-back kills.
       marker.className = "hitmarker";
@@ -237,19 +230,12 @@ function onEvent(type, payload) {
       break;
     }
     case "gore":
-      if (!game?.splashLens(payload?.strength ?? 1))
-        splashScreen($("#damage-arcs"), payload?.strength ?? 1);
+      game?.splashLens(payload?.strength ?? 1);
       break;
     case "damage":
-      $("#damage-overlay").classList.add("visible");
-      clearTimeout(damageTimer);
-      damageTimer = setTimeout(
-        () => $("#damage-overlay").classList.remove("visible"),
-        400,
-      );
-      if (game?.map === "ward") {
-        if (!game.splashLens(0.72)) splashScreen($("#damage-arcs"), 0.33);
-      } else showDamageDirection(payload);
+      // The camera shows the blow by itself.
+      game?.splashLens(0.72, payload?.bile);
+      showDamageDirection(payload);
       break;
     case "score": {
       const row = document.createElement("div");
@@ -262,8 +248,11 @@ function onEvent(type, payload) {
     case "end":
       renderEnd(payload);
       break;
+    case "link":
+      $("#link-status").classList.toggle("hidden", !payload.lost);
+      break;
     case "session-lost":
-      if (net.room) openPanel("multi");
+      openPanel("multi");
       break;
   }
 }
@@ -382,7 +371,7 @@ function openPanel(kind) {
     dismissNews();
     content.scrollTop = 0;
   } else if (kind === "settings") {
-    content.innerHTML = `<div class="eyebrow">PERSONNALISEZ VOTRE EXPÉRIENCE</div><h2>Paramètres</h2><p class="panel-description">Trouvez votre équilibre entre précision, atmosphère et fluidité.</p><div class="settings-grid"><section><h3>SON & COMMANDES</h3>${slider("volume", "Volume général", 0, 1, 0.05, settings.volume, Math.round(settings.volume * 100) + " %")}${slider("musicVolume", "Musique", 0, 1, 0.05, settings.musicVolume, Math.round(settings.musicVolume * 100) + " %")}<div class="setting"><label for="setting-musicTrack">Bande originale<span>Un morceau différent à chaque partie, ou votre sélection en boucle.</span></label><select id="setting-musicTrack"><option value="random" ${settings.musicTrack === "random" ? "selected" : ""}>Aléatoire à chaque partie</option>${MUSIC_TRACKS.map((track) => `<option value="${track.id}" ${settings.musicTrack === track.id ? "selected" : ""}>${track.title}</option>`).join("")}</select><small id="music-now">${escapeHtml(sound.score?.error || (sound.score?.track ? "À l’écoute : " + sound.score.track.title : "La musique démarre avec votre partie."))}</small></div>${slider("touchSensitivity", "Sensibilité tactile", 0.4, 2.2, 0.1, settings.touchSensitivity, settings.touchSensitivity.toFixed(1))}${toggle("touchAimAssist", "Aide à la précision tactile", settings.touchAimAssist)}${toggle("touchAdaptiveQuality", "Fluidité adaptative mobile<span>Ajuste la résolution quand l’appareil ralentit.</span>", settings.touchAdaptiveQuality)}${slider("sensitivity", "Sensibilité de la souris", 0.2, 3, 0.1, settings.sensitivity, settings.sensitivity.toFixed(1))}<div class="setting"><label for="setting-layout">Disposition du clavier<span>Les commandes suivent la position physique des touches.</span></label><select id="setting-layout"><option value="azerty" ${settings.layout === "azerty" ? "selected" : ""}>AZERTY · ZQSD</option><option value="qwerty" ${settings.layout === "qwerty" ? "selected" : ""}>QWERTY · WASD</option></select></div></section><section><h3>AFFICHAGE</h3>${toggle("adaptiveQuality", "Fluidité adaptative desktop<span>Ajuste la résolution pour garder les commandes réactives.</span>", settings.adaptiveQuality)}${slider("fov", "Champ de vision", 65, 105, 5, settings.fov, settings.fov + "°")}<div class="setting"><label for="setting-frameRate">Cadence maximale<span>30 images par seconde limite la chauffe et la batterie sur téléphone.</span></label><select id="setting-frameRate"><option value="60" ${settings.frameRate !== 30 ? "selected" : ""}>60 images / s</option><option value="30" ${settings.frameRate === 30 ? "selected" : ""}>30 images / s</option></select></div><div class="setting"><label for="setting-quality">Qualité graphique<span>Textures détaillées, ombres et atmosphère. Les effets s’adaptent au mobile.</span></label><select id="setting-quality">${[
+    content.innerHTML = `<div class="eyebrow">PERSONNALISEZ VOTRE EXPÉRIENCE</div><h2>Paramètres</h2><p class="panel-description">Trouvez votre équilibre entre précision, atmosphère et fluidité.</p><div class="settings-grid"><section><h3>SON & COMMANDES</h3>${slider("volume", "Volume général", 0, 1, 0.05, settings.volume, Math.round(settings.volume * 100) + " %")}${slider("musicVolume", "Musique", 0, 1, 0.05, settings.musicVolume, Math.round(settings.musicVolume * 100) + " %")}<div class="setting"><label for="setting-musicTrack">Bande originale<span>Un morceau différent à chaque partie, ou votre sélection en boucle.</span></label><select id="setting-musicTrack"><option value="random" ${settings.musicTrack === "random" ? "selected" : ""}>Aléatoire à chaque partie</option>${MUSIC_TRACKS.map((track) => `<option value="${track.id}" ${settings.musicTrack === track.id ? "selected" : ""}>${track.title}</option>`).join("")}</select><small id="music-now">${escapeHtml(sound.score?.error || (sound.score?.track ? "À l’écoute : " + sound.score.track.title : "La musique démarre avec votre partie."))}</small></div>${toggle("musicInRun", "Musique pendant la partie<span>Désactivée, seul le lieu se fait entendre.</span>", settings.musicInRun)}${slider("touchSensitivity", "Sensibilité tactile", 0.4, 2.2, 0.1, settings.touchSensitivity, settings.touchSensitivity.toFixed(1))}${toggle("touchAimAssist", "Aide à la précision tactile", settings.touchAimAssist)}${toggle("touchAdaptiveQuality", "Fluidité adaptative mobile<span>Ajuste la résolution quand l’appareil ralentit.</span>", settings.touchAdaptiveQuality)}${slider("sensitivity", "Sensibilité de la souris", 0.2, 3, 0.1, settings.sensitivity, settings.sensitivity.toFixed(1))}<div class="setting"><label for="setting-layout">Disposition du clavier<span>Les commandes suivent la position physique des touches.</span></label><select id="setting-layout"><option value="azerty" ${settings.layout === "azerty" ? "selected" : ""}>AZERTY · ZQSD</option><option value="qwerty" ${settings.layout === "qwerty" ? "selected" : ""}>QWERTY · WASD</option></select></div></section><section><h3>AFFICHAGE</h3>${toggle("adaptiveQuality", "Fluidité adaptative desktop<span>Ajuste la résolution pour garder les commandes réactives.</span>", settings.adaptiveQuality)}${slider("fov", "Champ de vision", 65, 105, 5, settings.fov, settings.fov + "°")}<div class="setting"><label for="setting-frameRate">Cadence maximale<span>30 images par seconde limite la chauffe et la batterie sur téléphone.</span></label><select id="setting-frameRate"><option value="60" ${settings.frameRate !== 30 ? "selected" : ""}>60 images / s</option><option value="30" ${settings.frameRate === 30 ? "selected" : ""}>30 images / s</option></select></div><div class="setting"><label for="setting-quality">Qualité graphique<span>Textures détaillées, ombres et atmosphère. Les effets s’adaptent au mobile.</span></label><select id="setting-quality">${[
       ["high", "Élevée"],
       ["medium", "Équilibrée"],
       ["low", "Performance"],
@@ -393,7 +382,7 @@ function openPanel(kind) {
       )
       .join(
         "",
-      )}</select></div>${toggle("shake", "Mouvements de recul", settings.shake)}${toggle("crosshair", "Réticule de visée", settings.crosshair)}</section></div><div class="panel-foot"><span>Vos réglages sont enregistrés automatiquement sur cet appareil.</span><button class="secondary-button" id="reset-settings">RÉGLAGES PAR DÉFAUT</button></div>`;
+      )}</select></div>${toggle("shake", "Mouvements de recul", settings.shake)}${toggle("reticle", "Réticule et marqueurs d’impact", settings.reticle)}</section></div><div class="panel-foot"><span>Vos réglages sont enregistrés automatiquement sur cet appareil.</span><button class="secondary-button" id="reset-settings">RÉGLAGES PAR DÉFAUT</button></div>`;
     for (const key of [
       "volume",
       "musicVolume",
@@ -426,8 +415,8 @@ function openPanel(kind) {
       };
     for (const key of [
       "shake",
-      "crosshair",
-
+      "reticle",
+      "musicInRun",
       "touchAimAssist",
       "touchAdaptiveQuality",
       "adaptiveQuality",
@@ -474,21 +463,22 @@ function openPanel(kind) {
       .filter(([, e]) => !e.hidden)
       .map(
         ([id, e], i) =>
-          `<article><span class="enemy-glyph" style="color:#${e.eye.toString(16)}">${icon(id === "brute" || id === "archon" ? "shield" : id === "wraith" ? "eclipse" : "skull")}</span><span class="tiny">${e.boss ? "PRÉSENCE MAJEURE" : `SUJET 0${i + 1}`}</span><h3>${e.name}</h3><p>${{ walker: "Lent, nombreux. Visez la tête et gardez vos distances.", runner: "Rapide et fragile. Ne lui tournez pas le dos.", brute: "Massif et résistant. Grenades et armes transfigurées conseillées.", spitter: "Projette de l’acide à distance. Déplacez-vous latéralement.", wraith: "Sa silhouette disparaît. Ses yeux trahissent sa présence.", archon: "Se lève toutes les cinq vagues, deux à partir de la quinzième. Sa chute libère grenades et reliques." }[id]}</p></article>`,
+          `<article><span class="enemy-glyph" style="color:#${e.eye.toString(16)}">${icon(id === "brute" || id === "archon" ? "shield" : id === "wraith" ? "eclipse" : "skull")}</span><span class="tiny">${e.boss ? "PRÉSENCE MAJEURE" : `SUJET 0${i + 1}`}</span><h3>${e.name}</h3><p>${{ walker: "Lent, nombreux. Visez la tête et gardez vos distances.", runner: "Rapide et fragile. Ne lui tournez pas le dos.", brute: "Massif et résistant. Grenades et armes transfigurées conseillées.", spitter: "Projette de l’acide à distance. Déplacez-vous latéralement.", wraith: "La caméra ne parvient pas à l’enregistrer. Quand l’image se parasite, il est tout près.", archon: "Se lève toutes les cinq vagues, deux à partir de la quinzième. Sa chute libère grenades et reliques." }[id]}</p></article>`,
       )
       .join("")}</div>`;
   } else if (kind === "multi") {
     renderLobby();
   } else if (kind === "quit") {
-    content.innerHTML = `<div class="eyebrow">ABANDONNER L’EXPÉDITION</div><h2>Couper le signal ?</h2><p class="panel-description">Cette partie sera terminée. Votre résultat sera conservé dans les archives.</p><div class="dialog-actions"><button class="primary-button" id="confirm-quit">QUITTER LA PARTIE ${icon("arrow")}</button><button class="secondary-button" id="cancel-quit">RESTER EN VIE</button></div>`;
+    content.innerHTML = `<div class="eyebrow">ABANDONNER L’EXPÉDITION</div><h2>Couper le signal ?</h2><p class="panel-description">${game?.run.session ? "Vos coéquipiers continuent sans vous. Votre place reste gardée : vous pourrez revenir depuis le salon." : "Cette partie sera terminée. Votre résultat sera conservé dans les archives."}</p><div class="dialog-actions"><button class="primary-button" id="confirm-quit">QUITTER LA PARTIE ${icon("arrow")}</button><button class="secondary-button" id="cancel-quit">RESTER EN VIE</button></div>`;
     $("#confirm-quit").onclick = () => {
       closePanel();
-      game.end(false);
+      // Only this player leaves: the others play on.
+      game.end(false, !!game.run.session);
       game.menu();
     };
     $("#cancel-quit").onclick = closePanel;
   } else if (game?.touch || matchMedia("(pointer: coarse)").matches) {
-    content.innerHTML = `<div class="eyebrow">COMMANDES TACTILES ET OBJECTIFS</div><h2>Guide de survie</h2><p class="panel-description"><b>Survival · Pavillon 13</b> · Active les circuits A et B, prends le badge à la morgue puis reviens à la sortie. Touche le couteau si un infecté te saisit. Le bouton près des munitions commande la lampe.</p><div class="mobile-guide-grid"><article>${icon("run")}<h3>BOUGER & COURIR</h3><p>Pose ton pouce où tu veux dans la zone gauche. Glisse doucement pour marcher, pousse franchement vers l’avant pour courir. Relâche pour t’arrêter.</p></article><article>${icon("bullet")}<h3>VISER EN TIRANT</h3><p>Glisse à droite pour regarder. Maintiens le grand bouton de tir et glisse dessus : tu peux suivre une cible en tirant, avec le même pouce.</p></article><article>${icon("magazine")}<h3>GARDER LE RYTHME</h3><p>Touche le compteur de munitions pour recharger. La flèche à côté change d’arme. La cible active la visée précise ; les autres icônes commandent saut, accroupissement, couteau et grenade.</p></article><article>${icon("target")}<h3>INTERAGIR</h3><p>Approche d’une grille ou d’une machine. Un bouton affiche l’action et son prix : touche-le pour acheter ou activer. L’icône Pause reste en haut à droite.</p></article></div><div class="guide-tip"><b>Par vagues · Abbaye des Cendres</b> · Ouvre la grille avec 750 essences, puis suis l’objectif vers le générateur. Le Reliquaire tire une arme pour 950 essences : récupère-la avant sa disparition. Après la vague 10, rejoins la balise de départ pour demander l’extraction.</div><div class="mobile-install-note">${icon("phone")}<div><b>Une place sur ton écran d’accueil</b><p>Sur iPhone : Partager → Sur l’écran d’accueil. Le jeu s’ouvre alors sans les barres du navigateur. Une connexion reste nécessaire au chargement.</p></div></div><div class="panel-foot"><span>La sensibilité tactile et l’aide à la précision se règlent dans les paramètres. Passer en portrait met la partie en pause.</span></div>`;
+    content.innerHTML = `<div class="eyebrow">COMMANDES TACTILES ET OBJECTIFS</div><h2>Guide de survie</h2><p class="panel-description"><b>Survival · Pavillon 13</b> · Active les circuits A et B, prends le badge à la morgue puis reviens à la sortie. Touche le couteau si un infecté te saisit. Le bouton près des munitions commande la lampe.</p><div class="mobile-guide-grid"><article>${icon("run")}<h3>BOUGER & COURIR</h3><p>Pose ton pouce où tu veux dans la zone gauche. Glisse doucement pour marcher, pousse franchement vers l’avant pour courir. Relâche pour t’arrêter.</p></article><article>${icon("bullet")}<h3>VISER EN TIRANT</h3><p>Glisse à droite pour regarder. Maintiens le grand bouton de tir et glisse dessus : tu peux suivre une cible en tirant, avec le même pouce.</p></article><article>${icon("magazine")}<h3>GARDER LE RYTHME</h3><p>Touche le compteur de munitions pour recharger. La flèche à côté change d’arme. La cible active la visée précise ; les autres icônes commandent saut, accroupissement, couteau et grenade.</p></article><article>${icon("target")}<h3>INTERAGIR</h3><p>Approche d’une grille ou d’une machine. Un bouton affiche l’action et son prix : touche-le pour acheter ou activer. L’icône Pause reste en haut à droite.</p></article></div><div class="guide-tip"><b>Par vagues · Abbaye des Cendres</b> · Ouvre le portail de la nef avec 750 essences, puis suis l’objectif vers le générateur. Le Reliquaire tire une arme pour 950 essences : récupère-la avant sa disparition. Après la vague 10, rejoins la balise de départ pour demander l’extraction.</div><div class="mobile-install-note">${icon("phone")}<div><b>Une place sur ton écran d’accueil</b><p>Sur iPhone : Partager → Sur l’écran d’accueil. Le jeu s’ouvre alors sans les barres du navigateur. Une connexion reste nécessaire au chargement.</p></div></div><div class="panel-foot"><span>La sensibilité tactile et l’aide à la précision se règlent dans les paramètres. Passer en portrait met la partie en pause.</span></div>`;
   } else {
     content.innerHTML = `<div class="eyebrow">COMMANDES ET OBJECTIFS</div><h2>Guide de survie</h2><p class="panel-description"><b>Survival · Pavillon 13</b> · Activez les disjoncteurs A et B, prenez le badge à la morgue et revenez à la sortie. Visez avec le clic droit. Appuyez sur V dès qu’un infecté vous agrippe. Les armoires murales ne servent qu’une fois.</p><div class="guide-grid"><section><h3>COMMANDES</h3><div class="controls-list">${[
       [settings.layout === "azerty" ? "Z Q S D" : "W A S D", "Se déplacer"],
@@ -527,7 +517,7 @@ function openPanel(kind) {
       .map(([key, desc]) => `<div><kbd>${key}</kbd><span>${desc}</span></div>`)
       .join(
         "",
-      )}</div><h3>PAR VAGUES · ABBAYE DES CENDRES</h3><ol class="survival-steps"><li><b>Faites compter chaque balle.</b><p>Les tirs à la tête infligent davantage de dégâts et rapportent plus d’essences. Le couteau permet d’économiser vos munitions.</p></li><li><b>Équipez-vous.</b><p>Le Reliquaire coûte 950 essences. Vous pouvez porter deux armes. Récupérez le résultat avec E ou X avant sa disparition.</p></li><li><b>Ouvrez la voie.</b><p>Déverrouillez la grille pour 750 essences. Suis l’objectif vers le générateur.</p></li><li><b>Rétablissez le courant.</b><p>Activez les atouts et la Transfiguration. ${Object.values(
+      )}</div><h3>PAR VAGUES · ABBAYE DES CENDRES</h3><ol class="survival-steps"><li><b>Faites compter chaque balle.</b><p>Les tirs à la tête infligent davantage de dégâts et rapportent plus d’essences. Le couteau permet d’économiser vos munitions.</p></li><li><b>Équipez-vous.</b><p>Le Reliquaire coûte 950 essences. Vous pouvez porter deux armes. Récupérez le résultat avec E ou X avant sa disparition.</p></li><li><b>Ouvrez la voie.</b><p>Ouvrez le portail de la nef pour 750 essences. Suivez l’objectif vers le générateur. Deux casiers refont vos munitions : l’un au cimetière, l’autre au fond du scriptorium.</p></li><li><b>Rétablissez le courant.</b><p>Activez les atouts et la Transfiguration. ${Object.values(
       PERKS,
     )
       .map(
@@ -546,14 +536,18 @@ let playerName = "";
 try {
   playerName = localStorage.getItem("vesper-name") || "";
 } catch {}
-let lobbyStatus = "";
+let lobbyStatus = "",
+  shownRoom = null;
 function renderLobby() {
   if (activePanel !== "multi") return;
   const content = $("#panel-content");
   const room = net.room;
+  // Another screen starts at its top: that is where the code to share is.
+  if (shownRoom !== (room?.code ?? null)) $("#panel").scrollTop = 0;
+  shownRoom = room?.code ?? null;
   const isHost = room && room.host === net.id;
   if (!room) {
-    content.innerHTML = `<div class="eyebrow">PAR VAGUES · COOPÉRATION</div><h2>L’Abbaye des Cendres</h2><p class="panel-description">De 2 à 4 joueurs. Créez un salon et partagez son code, ou entrez celui d’un ami. L’hôte doit rester connecté pendant la partie.</p><div class="lobby-form"><label for="coop-name">Votre nom</label><input id="coop-name" maxlength="16" placeholder="Survivant" value="${escapeHtml(playerName)}"/><div class="lobby-actions"><button class="primary-button" id="coop-create">CRÉER UN SALON ${icon("arrow")}</button><div class="lobby-join"><input id="coop-code" maxlength="4" placeholder="CODE" autocapitalize="characters"/><button class="secondary-button" id="coop-join">REJOINDRE</button></div></div><p class="lobby-status" id="coop-status">${lobbyStatus}</p></div>`;
+    content.innerHTML = `<div class="eyebrow">COOPÉRATION · 2 À 4 JOUEURS</div><h2>Jouer ensemble</h2><p class="panel-description">Créez un salon et partagez son code, ou entrez celui d’un ami, même si sa partie a déjà commencé. Une connexion coupée ne fait pas perdre votre place.</p><div class="lobby-form"><label for="coop-name">Votre nom</label><input id="coop-name" maxlength="16" placeholder="Survivant" value="${escapeHtml(playerName)}"/><div class="lobby-actions"><button class="primary-button" id="coop-create">CRÉER UN SALON ${icon("arrow")}</button><div class="lobby-join"><input id="coop-code" maxlength="4" placeholder="CODE" autocapitalize="characters"/><button class="secondary-button" id="coop-join">REJOINDRE</button></div></div><p class="lobby-status" id="coop-status">${lobbyStatus}</p></div>`;
     $("#coop-name").oninput = (e) => {
       playerName = e.target.value.trim();
       try {
@@ -587,7 +581,11 @@ function renderLobby() {
     };
     $("#coop-create").onclick = async () => {
       if (await connect())
-        net.create(playerName || "Survivant", modeMenu.selection().difficulty);
+        net.create(
+          playerName || "Survivant",
+          modeMenu.selection().map || "ward",
+          modeMenu.selection().difficulty,
+        );
     };
     $("#coop-join").onclick = async () => {
       const code = $("#coop-code").value.trim().toUpperCase();
@@ -603,26 +601,67 @@ function renderLobby() {
     };
     return;
   }
-  const map = WAVE_MAPS.find((m) => m.id === room.map) || WAVE_MAPS[0];
-  content.innerHTML = `<div class="eyebrow">SALON ${room.code}</div><h2>${room.players.length} survivant${room.players.length > 1 ? "s" : ""} prêt${room.players.length > 1 ? "s" : ""}.</h2><p class="panel-description">Partagez le code <b class="lobby-code">${room.code}</b> avec vos amis. ${isHost ? "Réglez la difficulté et lancez la partie quand tout le monde est là." : "L’hôte règle la difficulté et lance la partie."}</p><div class="lobby-grid"><section><h3>ÉQUIPE</h3><ul class="lobby-players">${room.players.map((p) => `<li><span>${escapeHtml(p.name)}</span><small>${p.id === room.host ? "HÔTE" : ""}${p.id === net.id ? " · VOUS" : ""}</small></li>`).join("")}${Array.from({ length: Math.max(0, 4 - room.players.length) }, () => `<li class="empty"><span>Place libre</span></li>`).join("")}</ul></section><section><h3>PAR VAGUES</h3><p class="lobby-choice"><b>${map.name}</b></p>${
-    isHost
-      ? `<div class="setting"><label for="coop-difficulty">Difficulté</label><select id="coop-difficulty">${Object.entries(
-          DIFFICULTIES,
+  const map = MAPS.find((m) => m.id === room.map) || MAPS[0];
+  const count = room.players.length;
+  const playing = room.started && room.players.some((p) => p.in && !p.away);
+  const status = (p) =>
+    [
+      p.id === room.host ? "HÔTE" : "",
+      p.id === net.id ? "VOUS" : "",
+      p.away ? "RECONNEXION…" : room.started && p.in ? "EN JEU" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const hint = room.started
+    ? "Une partie est en cours. Vous pouvez y entrer à tout moment."
+    : isHost
+      ? "Choisissez la partie et lancez-la quand tout le monde est là."
+      : "L’hôte choisit la partie et la lance.";
+  const choice = (id, label, options) =>
+    `<div class="setting"><label for="${id}">${label}</label><select id="${id}">${options
+      .map(
+        ([value, name, current]) =>
+          `<option value="${value}" ${current ? "selected" : ""}>${name}</option>`,
+      )
+      .join("")}</select></div>`;
+  const mode = (m) => `${m.mission ? "Survival" : "Par vagues"} · ${m.name}`;
+  const rules =
+    isHost && !room.started
+      ? choice(
+          "coop-map",
+          "Partie",
+          MAPS.map((m) => [m.id, mode(m), m.id === map.id]),
+        ) +
+        choice(
+          "coop-difficulty",
+          "Difficulté",
+          Object.entries(DIFFICULTIES).map(([id, d]) => [
+            id,
+            d.name,
+            id === room.difficulty,
+          ]),
         )
-          .map(
-            ([id, d]) =>
-              `<option value="${id}" ${id === room.difficulty ? "selected" : ""}>${d.name}</option>`,
-          )
-          .join("")}</select></div>`
-      : `<p class="lobby-choice">${DIFFICULTIES[room.difficulty]?.name || ""}</p>`
-  }</section></div><div class="dialog-actions">${isHost ? `<button class="primary-button" id="coop-start">LANCER LA PARTIE ${icon("arrow")}</button>` : `<span class="lobby-wait"><span class="live-dot"></span> En attente de l’hôte…</span>`}<button class="secondary-button" id="coop-leave">QUITTER LE SALON</button></div><p class="lobby-status" id="coop-status">${lobbyStatus}</p>`;
-  if (isHost) {
-    $("#coop-difficulty").onchange = (e) => {
-      modeMenu.chooseDifficulty(e.target.value);
-      net.settings(map.id, e.target.value);
-    };
-    $("#coop-start").onclick = () => net.start();
-  }
+      : `<p class="lobby-choice"><b>${mode(map)}</b></p><p class="lobby-choice">${DIFFICULTIES[room.difficulty]?.name || ""}</p>`;
+  const actions = room.started
+    ? `<button class="primary-button" id="coop-enter">${playing ? "REJOINDRE LA PARTIE" : "REPRENDRE LA PARTIE"} ${icon("arrow")}</button>${isHost && !playing ? `<button class="secondary-button" id="coop-drop">ABANDONNER CETTE PARTIE</button>` : ""}`
+    : isHost
+      ? `<button class="primary-button" id="coop-start">LANCER LA PARTIE ${icon("arrow")}</button>`
+      : `<span class="lobby-wait"><span class="live-dot"></span> En attente de l’hôte…</span>`;
+  content.innerHTML = `<div class="eyebrow">SALON ${room.code}</div><h2>${count} survivant${count > 1 ? "s" : ""}</h2><p class="panel-description">Partagez le code <b class="lobby-code">${room.code}</b> avec vos amis. ${hint}</p><div class="lobby-grid"><section><h3>ÉQUIPE</h3><ul class="lobby-players">${room.players.map((p) => `<li><span>${escapeHtml(p.name)}</span><small>${status(p)}</small></li>`).join("")}${Array.from({ length: Math.max(0, 4 - count) }, () => `<li class="empty"><span>Place libre</span></li>`).join("")}</ul></section><section><h3>PARTIE</h3>${rules}</section></div><div class="dialog-actions">${actions}<button class="secondary-button" id="coop-leave">QUITTER LE SALON</button></div><p class="lobby-status" id="coop-status">${lobbyStatus}</p>`;
+  const on = (id, event, handler) => {
+    const element = $("#" + id);
+    if (element) element[event] = handler;
+  };
+  on("coop-map", "onchange", (e) =>
+    net.settings(e.target.value, room.difficulty),
+  );
+  on("coop-difficulty", "onchange", (e) => {
+    modeMenu.chooseDifficulty(e.target.value);
+    net.settings(room.map, e.target.value);
+  });
+  on("coop-start", "onclick", () => net.start());
+  on("coop-enter", "onclick", () => net.enter());
+  on("coop-drop", "onclick", () => net.out(room.run));
   $("#coop-leave").onclick = () => {
     net.leave();
     lobbyStatus = "";
@@ -639,8 +678,8 @@ net.on("error", (m) => {
       ? "Aucun salon avec ce code."
       : m.code === "full"
         ? "Ce salon est complet."
-        : m.code === "started"
-          ? "La partie de ce salon a déjà commencé."
+        : m.code === "version-mismatch"
+          ? "Mise à jour nécessaire. Rechargez la page."
           : "Le relais a refusé la demande.";
   renderLobby();
 });
@@ -650,8 +689,22 @@ net.on("close", () => {
     renderLobby();
   }
 });
+// Loading: who the others are waiting for.
+net.on("waiting", ({ names }) => {
+  if (currentScreen === "loading" && names.length)
+    $("#loading p").textContent = `En attente de ${names.join(", ")}…`;
+});
+// The seat of a page that was loaded again: straight back to the room.
+net.on("resumed", ({ live }) => {
+  if (!live && currentScreen === "menu") openPanel("multi");
+});
+net.on("interrupted", () => {
+  if (activePanel !== "multi") return;
+  lobbyStatus = "Connexion perdue. Reconnexion…";
+  renderLobby();
+});
 net.on("start", (m) => {
-  if (game?.state === "playing") return;
+  if (["playing", "paused"].includes(game?.state)) return;
   void startGame(null, {
     map: m.map,
     difficulty: m.difficulty,
@@ -781,10 +834,12 @@ const launcher = createLauncher({
     },
     event: onEvent,
   },
-  onLoading: (map, selectedDifficulty) => {
+  onLoading: (map, selectedDifficulty, coop) => {
     closePanel();
     $("#loading .eyebrow").textContent = map.mission
-      ? "SURVIVAL · SOLO"
+      ? coop
+        ? "SURVIVAL · COOP"
+        : "SURVIVAL · SOLO"
       : "PAR VAGUES";
     $("#loading .eyebrow").textContent +=
       " · " + DIFFICULTIES[selectedDifficulty].name.toUpperCase();
@@ -793,9 +848,6 @@ const launcher = createLauncher({
       ? "Rétablissez le courant puis cherchez le badge dans la morgue."
       : "Gardez vos munitions. Faites compter chaque balle.";
     state("loading");
-  },
-  onReady: (map) => {
-    $("#hud-map").textContent = map.short;
   },
   onError: (error) => {
     console.error(error);
@@ -847,3 +899,4 @@ $("#orientation-back").onclick = () => {
 };
 updateViewport();
 persistSettings();
+net.recall();

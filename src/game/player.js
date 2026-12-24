@@ -1,9 +1,15 @@
 import * as T from "three";
 import { animateWeapon } from "../weapons.js";
 import { ENEMIES, WEAPONS } from "../config.js";
-import { clamp, moveSlide } from "../logic.js";
+import { THROW } from "../content/rules.js";
+import { clamp, magazine, moveSlide } from "../logic.js";
 import { aimHeld, fireHeld } from "./input.js";
-const dir = new T.Vector3();
+/** Steps a second, and how hard each one shakes the chest. */
+const GAITS = {
+  crouch: [1.5, 0.42],
+  walk: [2.35, 1],
+  run: [3.45, 2.05],
+};
 
 /** player owns its rules; commands are the explicit cross-system operations. */
 export class PlayerSystem {
@@ -21,8 +27,11 @@ export class PlayerSystem {
       cancelTonic,
     };
   }
-  /** source: world position of the attacker, when known (claws, bites). */
-  hurt(amount, source = null) {
+  /**
+   * source: world position of the attacker, when known (claws, bites).
+   * bile: what a spitter throws; it soils the lens in its own colour.
+   */
+  hurt(amount, source = null, { bile = false } = {}) {
     if (
       this.run.time < this.run.player.invulnerable ||
       this.run.state !== "playing" ||
@@ -53,8 +62,14 @@ export class PlayerSystem {
     this.run.player.lastHurt = this.run.time;
     this.run.player.invulnerable = this.run.time + 0.37;
     this.run.lastHurtEffect = 1;
+    // The camera takes the blow too.
+    if (this.run.dread)
+      this.run.dread.loss = Math.max(
+        this.run.dread.loss,
+        Math.min(0.7, 0.22 + amount / 70),
+      );
     this.sound.hurt();
-    this.emit("damage", { angle, strength: Math.min(1, amount / 35) });
+    this.emit("damage", { angle, strength: Math.min(1, amount / 35), bile });
     if (this.run.player.health <= 0) {
       if (this.run.session) this.down();
       else this.commands.end(false);
@@ -83,13 +98,15 @@ export class PlayerSystem {
     });
     this.commands.updateHUD();
   }
-  respawn() {
+  /** `at`: beside a teammate; the arrival point otherwise. */
+  respawn(at = null) {
     if (!this.run.downed) return;
     this.run.downed = false;
     this.run.eliminated = false;
     this.run.player.health = this.run.player.maxHealth;
     this.run.player.invulnerable = this.run.time + 3;
     this.run.player.position.copy(this.run.world.spawn);
+    if (at) this.run.player.position.set(at.x, 1.7, at.z);
     this.run.player.vy = 0;
     this.run.player.grounded = true;
     this.emit("toast", {
@@ -114,7 +131,9 @@ export class PlayerSystem {
     this.run.eliminated = true;
     this.emit("toast", {
       title: "Vous êtes éliminé",
-      text: "Vous reviendrez à la prochaine vague.",
+      text: this.run.world?.definition?.mission
+        ? "Vous reviendrez au prochain objectif."
+        : "Vous reviendrez à la prochaine vague.",
     });
     this.commands.updateHUD();
   }
@@ -178,7 +197,7 @@ export class PlayerSystem {
   blockByHorde(p) {
     if (this.run.downed) return;
     for (const e of this.run.enemies) {
-      if (e.dead || e.model.position.y < -0.3) continue;
+      if (e.dead || e.prone || e.model.position.y < -0.3) continue;
       const reach = (e.crawler ? 0.24 : ENEMIES[e.type].radius || 0.36) + 0.34;
       const dx = p.position.x - e.model.position.x,
         dz = p.position.z - e.model.position.z,
@@ -194,11 +213,19 @@ export class PlayerSystem {
       );
     }
   }
+  footfall(heavy, p) {
+    const { x, z } = p.position;
+    this.sound.step(
+      heavy,
+      p.crouched,
+      this.run.world.site?.underfoot(x, z) ?? "hard",
+    );
+  }
   updatePlayer(dt) {
     const p = this.run.player;
     const definition = WEAPONS[this.run.weapons[this.run.slot].id];
     const gamepad = this.input.gamepad;
-    if (this.run.meleeTimer > 0) this.input.mouse.aim = false;
+    // The knife lowers the sights; a button still held brings them back.
     const aiming =
       aimHeld(this.input) && !this.run.meleeTimer && !this.run.tonic;
     const firing = fireHeld(this.input);
@@ -253,12 +280,16 @@ export class PlayerSystem {
           dt,
         this.run.world.obstacles,
       );
-      this.run.stepTimer -= dt;
-      if (this.run.stepTimer <= 0 && p.grounded) {
-        this.sound.step(sprint, p.crouched);
-        this.run.stepTimer = p.crouched ? 0.64 : sprint ? 0.27 : 0.47;
-      }
     }
+    const moving = length > 0.05 && p.grounded;
+    const [cadence, weight] =
+      GAITS[p.crouched ? "crouch" : sprint ? "run" : "walk"];
+    if (moving) {
+      const steps = Math.floor(p.stride);
+      p.stride += dt * cadence * Math.min(1, length);
+      if (Math.floor(p.stride) !== steps) this.footfall(sprint, p);
+    }
+    p.gait = T.MathUtils.damp(p.gait, moving ? weight : 0, 8, dt);
     this.blockByHorde(p);
     p.stamina = clamp(
       p.stamina + (sprint ? -(p.perks.includes("speed") ? 14 : 21) : 23) * dt,
@@ -273,6 +304,7 @@ export class PlayerSystem {
       if (p.position.y <= 1.7) {
         p.position.y = 1.7;
         p.grounded = true;
+        this.footfall(true, p);
         // Impact speed drives the weapon's landing dip.
         this.landed = Math.abs(p.vy);
         p.vy = 0;
@@ -288,11 +320,13 @@ export class PlayerSystem {
     this.run.recoil = Math.max(0, this.run.recoil - dt * 0.65);
     this.recoverRecoil(dt, definition, length, sprint);
     this.run.lastHurtEffect = Math.max(0, this.run.lastHurtEffect - dt * 1.1);
+    // The chest rises over the standing leg and drops onto the next one.
+    const beat = p.stride % 1;
     const bob =
-      length > 0.05 && p.grounded
-        ? Math.sin(this.run.time * (sprint ? 17 : p.crouched ? 7 : 10)) *
-          (p.crouched ? 0.011 : sprint ? 0.047 : 0.027)
-        : Math.sin(this.run.time * 1.5) * 0.007;
+      p.gait *
+        (0.03 * (Math.sin(Math.PI * beat) ** 2 - 0.5) -
+          0.011 * Math.exp(-beat * 9)) +
+      Math.sin(this.run.time * 1.5) * 0.007 * Math.max(0, 1 - p.gait);
     this.view.camera.position.copy(p.position);
     this.view.camera.position.y +=
       (this.run.settings.shake ? bob : 0) - p.crouchAmount * 0.65;
@@ -321,6 +355,13 @@ export class PlayerSystem {
       kickRoll = -k * 0.11 * kick.side;
       if (t > 0.8) this.run.hurtKick = null;
     }
+    // An arm at work carries the chest, and the camera on it.
+    const lean = this.run.settings.shake && this.view.viewModel?.lean;
+    if (lean) {
+      kickPitch += lean.x;
+      kickYaw += lean.y;
+      kickRoll += lean.z;
+    }
     // Recoil offsets are real aim (the player pulls against them); the
     // short shake on top is only seen.
     this.view.camera.rotation.set(
@@ -331,10 +372,7 @@ export class PlayerSystem {
           ? this.run.recoil * 0.1 - this.run.knifeImpactTime * 0.12
           : 0),
       this.input.yaw + (p.recoilYaw || 0) + kickYaw,
-      kickRoll +
-        (this.run.settings.shake && sprint
-          ? Math.sin(this.run.time * 8.5) * 0.008
-          : 0),
+      kickRoll,
       "YXZ",
     );
     const baseFov = this.run.touch
@@ -387,36 +425,7 @@ export class PlayerSystem {
       if (!armory) this.view.gun.visible = false;
       this.updateViewModel(dt, { aim, sprint, length, mx, definition });
     } else this.updateLegacyGun(dt, { aim, sprint, length, bob, definition });
-    this.view.weaponAmbient.intensity =
-      1.1 + (this.run.world?.powerLevel || 0) * 0.25;
-    this.view.weaponKey.position.set(
-      -2 * Math.cos(this.input.yaw),
-      3,
-      -1 + Math.sin(this.input.yaw),
-    );
-    this.view.weaponKey.color.copy(this.run.world.sun.color);
-    if (this.run.time > (this.view.nextWeaponLight || 0)) {
-      this.view.nextWeaponLight = this.run.time + 0.1;
-      let nearest = null,
-        strength = 0;
-      for (const { light } of this.run.world.lights) {
-        const value =
-          light.intensity /
-          (2 + light.position.distanceToSquared(this.view.camera.position));
-        if (value > strength) {
-          strength = value;
-          nearest = light;
-        }
-      }
-      if (nearest) this.view.weaponBounce.color.lerp(nearest.color, 0.3);
-      this.view.weaponBounce.intensity =
-        Math.min(3.5, strength * 2.6) + this.run.recoil * 8;
-    }
     this.commands.updateKnife();
-    this.view.flashlight.position.copy(this.view.camera.position);
-    this.view.flashlight.target.position
-      .copy(this.view.camera.position)
-      .add(this.view.camera.getWorldDirection(dir).multiplyScalar(15));
     if (
       gamepad?.firePressed ||
       (firing && definition.automatic) ||
@@ -507,9 +516,9 @@ export class PlayerSystem {
   updateViewModel(dt, { aim, sprint, length, mx, definition }) {
     const p = this.run.player;
     const vm = this.view.viewModel;
+    const weapon = this.run.weapons[this.run.slot];
     // Bringing the sights up rustles the sleeves and rattles the sling.
-    if (aim && !this.wasAiming)
-      this.sound.weaponCue?.("aim", this.run.weapons[this.run.slot]?.id);
+    if (aim && !this.wasAiming) this.sound.weaponCue?.("aim", weapon?.id);
     this.wasAiming = aim;
     // Raising the sights or reloading ends an inspection.
     if (
@@ -542,11 +551,17 @@ export class PlayerSystem {
       landed: this.landed || 0,
       lookX,
       lookY,
+      tilt: pitch,
+      // What is left in the magazine, for the gauge of the eclipse.
+      charge: weapon ? weapon.ammo / magazine(weapon) : 1,
       lowered: Math.max(p.rescueAmount || 0, p.downAmount || 0),
       // A scope replaces the weapon once it is at the eye.
       hidden: this.run.downed || this.run.scoped,
       // The knife: normalized progress of the melee swing.
       melee: this.run.meleeTimer > 0 ? 1 - this.run.meleeTimer / 0.78 : null,
+      // A grenade: seconds since the key.
+      thrown:
+        this.run.throwTimer > 0 ? THROW.duration - this.run.throwTimer : null,
       shake: this.run.settings.shake,
     });
     this.landed = 0;

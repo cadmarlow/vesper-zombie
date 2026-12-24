@@ -63,7 +63,7 @@ try {
   await page.keyboard.press("Enter");
   assert(await page.locator("[data-map=ward]").isVisible());
   assert(await page.locator("#mode-setup").isVisible());
-  assert(await page.locator("#coop-button").isHidden());
+  assert(await page.locator("#coop-button").isVisible());
   assert.equal(await selected(), "normal");
   for (const [id, ammo, alarm] of [
     ["normal", 20, 18],
@@ -168,9 +168,7 @@ try {
             clipped: buttons.some(
               (r) => r.left < 0 || r.right > innerWidth + 1 || r.height < 30,
             ),
-            buttonsMissing:
-              buttons.length !==
-              (mode === "home" ? 10 : mode === "ward" ? 13 : 14),
+            buttonsMissing: buttons.length !== (mode === "home" ? 10 : 14),
             cards: [...menu.querySelectorAll(".mode-card")].some((card) => {
               const frame = card.getBoundingClientRect();
               if (!frame.width) return false;

@@ -2,6 +2,7 @@ import { WorldReplica } from "./network/replica.js";
 import { TeammateView } from "./network/teammates.js";
 import { snapshot } from "./network/snapshot.js";
 import { Rescue } from "./network/rescue.js";
+import { keepKit, recallKit } from "./network/kit.js";
 
 import {
   HOST_EVENTS,
@@ -16,21 +17,35 @@ import {
 // game already has and streams compact snapshots; peers own their movement,
 // aim and health, detect their own hits and ask the host to apply them.
 import * as T from "three";
-import { animatePickup } from "./supplies.js";
+import { animatePickup } from "./maps/drops.js";
+import { LIFE } from "./content/drops.js";
+import { beginAssaultWave } from "./game/assault-director.js";
+import { deathDuration } from "./game/enemy-presentation.js";
+import { releaseZombie } from "./creatures.js";
 
 import { ENEMIES, WEAPONS } from "./config.js";
-import { Navigation } from "./logic.js";
+import { canStand, Navigation } from "./logic.js";
 
 import { disposeModel } from "./resources.js";
 
 const SNAPSHOT_INTERVAL = 1 / 20;
 const MAX_DAMAGE_PRESENTATION_DELAY = 0.4;
+/** Seconds a purchase may stay unanswered before another one is allowed. */
+const PURCHASE_PATIENCE = 4;
+/** Seconds during which somebody who was standing may still come back. */
+const GRACE = 25;
+const KIT_INTERVAL = 2;
 
 export class Session {
   constructor(net, { hostId, players, runId = net.room?.run }) {
     this.net = net;
     this.runId = runId;
     this.nextRequest = 1;
+    /** The last purchase answered, whichever way. */
+    this.settled = 0;
+    this.kitTimer = KIT_INTERVAL;
+    /** In the run, not on the way in. */
+    this.entered = false;
     this.pendingPurchase = null;
     this.pendingDamage = [];
     this.id = net.id;
@@ -38,6 +53,8 @@ export class Session {
     this.host = hostId === net.id;
     this.peer = !this.host;
     this.roster = new Map(players.map((p) => [p.id, p.name]));
+    /** Their place around the table: it gives the colour. */
+    this.seats = new Map(players.map((p, i) => [p.id, p.seat ?? i]));
     this.players = new Map(); // remote players (everyone but me)
     this.fields = new Map(); // host: flow fields per player id
     this.remoteEnemies = new Map(); // peer: enemy id → entry in game.enemies
@@ -53,8 +70,15 @@ export class Session {
   }
   attach(game) {
     this.context = game;
+    this.net.run = this.runId;
+    if (this.net.room) this.lead(this.net.room.host);
     this.rescue = new Rescue(this);
-    this.teammates = new TeammateView(game, this.roster, this.players);
+    this.teammates = new TeammateView(
+      game,
+      this.roster,
+      this.players,
+      this.seats,
+    );
     this.replica = new WorldReplica(
       game,
       {
@@ -77,12 +101,25 @@ export class Session {
     });
     on("ev", (m) => this.onEvent(m));
     on("left", (m) => this.onLeft(m));
+    on("out", (m) => this.onLeft(m));
     on("close", () => this.onClose());
+    on("last", (m) => m.run === this.runId && this.openOn(m.state));
+    on("host", (m) => m.run === this.runId && this.changeHost(m.id));
+    on("room", (m) => this.onRoom(m));
+    on("joined", (m) => m.run === this.runId && this.onJoined(m));
+    on("away", (m) => this.onAway(m, true));
+    on("back", (m) => this.onAway(m, false));
+    on("interrupted", () => this.tellLink(true));
+    on("resumed", (m) => this.onResumed(m));
     for (const [id, name] of this.roster)
       if (id !== this.id) this.ensurePlayer(id, name);
   }
   detach() {
     this.cancelReady?.();
+    this.tellLink(false);
+    // The others go on: the seat stays, only the run is left.
+    if (this.context) this.net.out?.(this.runId);
+    if (this.net.run === this.runId) this.net.run = 0;
     this.pendingDamage.length = 0;
     for (const off of this.unsubscribe) off();
     this.unsubscribe = [];
@@ -94,7 +131,10 @@ export class Session {
       disposeModel(p.mesh);
     }
     this.remotePickups.clear();
-    for (const p of this.remoteProjectiles.values()) {
+    for (const p of [
+      ...this.remoteProjectiles.values(),
+      ...(this.replica?.launched ?? []),
+    ]) {
       this.context.view.scene.remove(p.mesh);
       disposeModel(p.mesh);
     }
@@ -150,14 +190,22 @@ export class Session {
         position: g.run.player.position,
         alive: !g.run.downed && g.run.player.health > 0,
         local: true,
+        crouched: g.run.player.crouched,
+        sprinting: g.run.player.sprinting,
       },
     ];
     for (const p of this.players.values())
       list.push({
         id: p.id,
         position: new T.Vector3(p.tx, p.ty, p.tz),
-        alive: !(p.flags & FLAGS.DOWN) && p.health > 0,
+        alive: this.standing(p) && !this.absent(p),
         local: false,
+        yaw: p.tyaw,
+        pitch: p.pitch,
+        crouched: !!(p.flags & FLAGS.CROUCH),
+        sprinting: !!(p.flags & FLAGS.SPRINT),
+        firing: !!(p.flags & FLAGS.FIRING),
+        light: !!(p.flags & FLAGS.LIGHT),
       });
     return list;
   }
@@ -207,8 +255,23 @@ export class Session {
       }
     }
   }
+  standing(p) {
+    return !(p.flags & FLAGS.DOWN) && p.health > 0;
+  }
+  /** Nobody at the controls: cut off, or their page behind another one. */
+  absent(p) {
+    return !!p.away || !!(p.flags & FLAGS.AWAY);
+  }
+  /** Lost for good, unless somebody who was standing may still come back. */
   allDown() {
-    return this.everyone().every((p) => !p.alive);
+    const { time } = this.context.run;
+    if (this.everyone().some((p) => p.alive)) return false;
+    for (const p of this.players.values()) {
+      if (!this.absent(p)) p.absentSince = undefined;
+      else if (this.standing(p) && time - (p.absentSince ??= time) < GRACE)
+        return false;
+    }
+    return true;
   }
   // ---------- messaging ----------
   send(to, ev) {
@@ -241,6 +304,12 @@ export class Session {
     this.tick++;
     this.rescue.update(dt);
     this.updateRemotePlayers(dt);
+    this.updateKit(dt);
+    if (
+      this.pendingPurchase?.at !== undefined &&
+      g.run.time - this.pendingPurchase.at > PURCHASE_PATIENCE
+    )
+      this.pendingPurchase = null;
     if (this.host) {
       this.snapshotTimer -= dt;
       if (this.snapshotTimer <= 0) {
@@ -259,8 +328,7 @@ export class Session {
       }
       // Grenades retain their immediate presentation and explosion events;
       // acid follows the zombie's delayed release pose in WorldReplica.
-      for (const p of this.remoteProjectiles.values())
-        if (p.target) p.mesh.position.lerp(p.target, Math.min(1, dt * 14));
+      this.replica.updateGrenades(dt);
       for (const p of this.remotePickups.values())
         animatePickup(p.mesh, g.run.time);
     }
@@ -276,7 +344,9 @@ export class Session {
       (g.run.downed ? FLAGS.DOWN : 0) |
       (g.input.mouse.aim ? FLAGS.AIM : 0) |
       (g.run.eliminated ? FLAGS.DEAD : 0) |
-      (rescueTarget ? FLAGS.REVIVING : 0);
+      (rescueTarget ? FLAGS.REVIVING : 0) |
+      (g.run.bodyCamera?.lightOn ? FLAGS.LIGHT : 0) |
+      (g.run.aside ? FLAGS.AWAY : 0);
     return {
       x: +p.position.x.toFixed(2),
       y: +p.position.y.toFixed(2),
@@ -323,6 +393,7 @@ export class Session {
     p.health = m.hp;
     p.maxHealth = m.mhp || 100;
     p.flags = m.f || 0;
+    if (this.peer) p.away = !!(p.flags & FLAGS.AWAY);
     p.rescueTarget = m.r || 0;
     // A late downed input cannot undo the host's confirmed elimination.
     if (p.flags & FLAGS.DOWN && this.rescue?.status(p.id)?.dead)
@@ -344,6 +415,7 @@ export class Session {
       maxHealth: p.maxHealth,
       down: !!(p.flags & FLAGS.DOWN),
       dead: !!(p.flags & FLAGS.DEAD),
+      away: this.absent(p),
       rescue: this.rescue?.status(p.id),
       distance: Math.round(
         Math.hypot(
@@ -370,7 +442,7 @@ export class Session {
     for (const pickup of g.run.pickups) {
       if (pickup.life <= 0) continue;
       for (const p of this.players.values()) {
-        if (!p.model || p.flags & FLAGS.DOWN) continue;
+        if (!p.model || p.flags & FLAGS.DOWN || this.absent(p)) continue;
         if (
           new T.Vector3(p.tx, p.ty, p.tz).distanceTo(pickup.mesh.position) < 1.8
         ) {
@@ -390,17 +462,19 @@ export class Session {
       s.from !== this.hostId ||
       !validSnapshot(s) ||
       s.e.some((row) => !Object.hasOwn(ENEMIES, row[1])) ||
-      s.p.some(
-        (row) => !this.roster.has(row[0]) || !Object.hasOwn(WEAPONS, row[6]),
-      ) ||
+      s.p.some((row) => !Object.hasOwn(WEAPONS, row[6])) ||
       s.box?.slice(1).some((id) => id !== null && !Object.hasOwn(WEAPONS, id))
     )
       return;
     if (s.n <= this.lastSnapshotTick || g.run.state === "menu" || !g.run.world)
       return;
     this.lastSnapshotTick = s.n;
+    this.show(s);
+  }
+  show(s) {
     this.rescue.receive(s.rescue);
-    this.replica.apply(s);
+    // The list of players is the relay's: it may be a moment ahead.
+    this.replica.apply({ ...s, p: s.p.filter(([id]) => this.roster.has(id)) });
   }
   // Peer: move and animate the mirrored horde.
   updateRemoteEnemies(dt) {
@@ -415,13 +489,19 @@ export class Session {
       null
     );
   }
+  /** The host names the zombie behind a blow; bile comes from nobody. */
+  takeDamage({ amount, src }) {
+    this.context.commands.hurt(amount, this.attackerPosition(src), {
+      bile: src === undefined,
+    });
+  }
   queueDamage(message) {
     const g = this.context;
     if (
       g.run.state === "playing" &&
       (message.time === undefined || message.time <= this.replica?.renderTime)
     ) {
-      g.commands.hurt(message.amount, this.attackerPosition(message.src));
+      this.takeDamage(message);
       return;
     }
     this.pendingDamage.push({
@@ -454,7 +534,7 @@ export class Session {
         event.waited >= MAX_DAMAGE_PRESENTATION_DELAY
       ) {
         this.pendingDamage.splice(i, 1);
-        g.commands.hurt(event.amount, this.attackerPosition(event.src));
+        this.takeDamage(event);
       } else i++;
     }
   }
@@ -508,17 +588,21 @@ export class Session {
         if (this.peer) g.commands.receiveWeapon(m.id);
         break;
       case "purchase":
-        if (this.pendingPurchase?.request !== m.request) break;
-        this.pendingPurchase = null;
+        // A slow answer still counts, once.
+        if (m.request <= this.settled || m.request >= this.nextRequest) break;
+        this.settled = m.request;
+        if (this.pendingPurchase?.request === m.request)
+          this.pendingPurchase = null;
         g.run.player.points = Math.max(0, g.run.player.points - m.cost);
         if (m.weapon) g.commands.receiveWeapon(m.weapon);
         if (m.cost) g.sound.purchase();
         g.commands.updateHUD();
         break;
       case "pause":
-        if (this.host) this.broadcast({ k: "pause", paused: m.paused });
-        if (m.paused) g.commands.pause(true);
-        else g.commands.resume(true);
+        this.applyPause(m.paused, m.by ?? m.from);
+        break;
+      case "return":
+        if (this.peer) g.commands.respawn({ x: m.x, z: m.z });
         break;
       case "announce":
         if (this.peer) g.emit("announce", m.a);
@@ -540,6 +624,7 @@ export class Session {
         if (this.peer && !this.ended) {
           this.ended = true;
           this.pendingDamage.length = 0;
+          if (m.wave !== undefined) g.run.wave = m.wave;
           g.commands.end(!!m.victory, true);
         }
         break;
@@ -585,7 +670,7 @@ export class Session {
   requestInteraction(interaction, take = false) {
     if (this.pendingPurchase) return;
     const request = this.nextRequest++;
-    this.pendingPurchase = { request };
+    this.pendingPurchase = { request, at: this.context.run.time };
     this.toHost({ k: "input", ...this.myState() });
     this.toHost({
       k: "interact",
@@ -619,7 +704,7 @@ export class Session {
     if (
       !this.net.room ||
       this.net.room.run !== this.runId ||
-      this.net.room.host !== this.hostId
+      this.net.room.started === false
     )
       return Promise.reject(new Error("session-lost"));
     return new Promise((resolve, reject) => {
@@ -628,42 +713,302 @@ export class Session {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        off();
+        for (const off of offs) off();
         this.cancelReady = null;
         error ? reject(error) : resolve();
       };
-      const off = this.net.on("go", (m) => {
-        if (m.run === this.runId) finish();
-      });
+      const say = () => this.net.ready(this.runId, !!this.context?.run.touch);
+      const offs = [
+        this.net.on("go", (m) => {
+          if (m.run !== this.runId) return;
+          this.late ||= !!m.late;
+          this.enter(m.players);
+          finish();
+        }),
+        // The signal may have gone by while the line was cut.
+        this.net.on("resumed", (m) => m.live && say()),
+      ];
       const timer = setTimeout(
         () => finish(new Error("players-not-ready")),
-        60000,
+        90000,
       );
       this.cancelReady = () => finish(new Error("session-lost"));
-      this.net.ready(this.runId);
+      say();
     });
   }
+  // ---------- who is there ----------
+  /** The run begins, or was already on, with those who are in it. */
+  enter(present) {
+    this.entered = true;
+    if (present)
+      for (const id of [...this.players.keys()])
+        if (!present.includes(id)) this.forget(id);
+    const g = this.context;
+    if (!g || !this.late) return;
+    // Beside a teammate rather than alone behind closed shutters.
+    const mate = this.everyone().find((p) => p.alive && !p.local);
+    if (mate) this.standBeside(mate.position);
+    g.run.player.invulnerable = g.run.time + 4;
+  }
+  standBeside({ x, z }) {
+    const { player, world } = this.context.run;
+    for (const reach of [1.1, 0.8, 0])
+      for (let turn = 0; turn < 8; turn++) {
+        const a = (turn * Math.PI) / 4,
+          px = x + Math.sin(a) * reach,
+          pz = z + Math.cos(a) * reach;
+        if (!canStand(px, pz, world.obstacles, 0.38)) continue;
+        player.position.set(px, 1.7, pz);
+        return;
+      }
+  }
+  /** The run as it stands, for whoever comes in or takes it up again. */
+  openOn(state) {
+    const g = this.context;
+    if (!g?.run.world || this.entered || !validSnapshot(state)) return;
+    this.late = true;
+    // The clock of the run goes on where it stood.
+    g.run.time = state.time ?? g.run.time;
+    const { host } = this;
+    if (host) this.lead(0);
+    this.show(state);
+    const kit = recallKit(this.net, this.runId);
+    if (kit) this.wear(kit);
+    if (host) {
+      this.lead(this.id);
+      this.takeOver();
+    }
+  }
+  /** What this player carried before the page was loaded again. */
+  wear({ player, weapons, slot, used, position }) {
+    const { run, commands } = this.context;
+    Object.assign(run.player, player);
+    run.player.health = Math.max(35, run.player.health);
+    const known = weapons.filter((w) => Object.hasOwn(WEAPONS, w.id));
+    if (known.length) {
+      run.weapons = known;
+      run.slot = Math.min(slot, known.length - 1);
+      commands.setGun?.();
+    }
+    for (const i of run.world.interactions)
+      if (i.supply && used.includes(i.id)) {
+        i.used = true;
+        i.signal.level = 0.04;
+      }
+    if (canStand(position[0], position[2], run.world.obstacles, 0.3))
+      run.player.position.fromArray(position);
+  }
+  updateKit(dt) {
+    this.kitTimer -= dt;
+    if (this.kitTimer > 0) return;
+    this.kitTimer = KIT_INTERVAL;
+    keepKit(this.net, this.runId, this.context.run);
+  }
+  onRoom(m) {
+    if (m.run !== this.runId || !m.started) return;
+    this.changeHost(m.host);
+    if (!this.entered) return;
+    for (const id of [...this.players.keys()])
+      if (!m.players.find((p) => p.id === id)?.in) this.forget(id);
+  }
+  onJoined({ id, name, seat }) {
+    if (id === this.id) return;
+    this.roster.set(id, name);
+    this.seats.set(id, seat);
+    this.forgetPlayer(id);
+    this.ensurePlayer(id, name);
+    this.context?.emit("toast", {
+      title: `${name} vous rejoint`,
+      text: "Un survivant de plus.",
+    });
+  }
+  onAway({ id }, away) {
+    const p = this.players.get(id);
+    if (!p) return;
+    p.away = away;
+    p.absentSince = undefined;
+    this.context?.emit("toast", {
+      title: away
+        ? `${p.name} a perdu la connexion`
+        : `${p.name} est de retour`,
+      text: away
+        ? id === this.hostId
+          ? "Si l’hôte ne revient pas, un autre joueur prend le relais."
+          : "Sa place est gardée."
+        : "La connexion est rétablie.",
+    });
+  }
+  tellLink(lost) {
+    this.context?.emit("link", { lost });
+  }
+  onResumed({ live }) {
+    this.tellLink(false);
+    // This page's run ended, or the relay gave the place up.
+    if (!live && !this.ended) {
+      this.ended = true;
+      this.context?.commands.sessionLost();
+    }
+  }
+  /** Players on the ground stand again when the team reaches an objective. */
+  returnFallen({ x, z }) {
+    const g = this.context;
+    if (!this.host) return;
+    if (g.run.downed) g.commands.respawn({ x, z });
+    for (const p of this.players.values()) {
+      if (!(p.flags & FLAGS.DOWN)) continue;
+      p.flags &= ~(FLAGS.DOWN | FLAGS.DEAD);
+      p.health = p.maxHealth;
+      p.reviveUntil = g.run.time + 3;
+      this.rescue.states.delete(p.id);
+      this.send(p.id, { k: "return", x, z });
+    }
+  }
+  // ---------- pause ----------
+  applyPause(paused, by) {
+    const g = this.context;
+    if (this.host) this.broadcast({ k: "pause", paused, by });
+    this.pausedBy = paused ? by : null;
+    if (paused) {
+      const name = this.roster.get(by);
+      g.commands.pause(true);
+      if (name && by !== this.id)
+        g.emit("toast", {
+          title: `${name} a mis la partie en pause`,
+          text: "N’importe qui peut la reprendre.",
+        });
+    } else if (!g.run.aside) g.commands.resume(true);
+  }
+  // ---------- the host ----------
+  lead(id) {
+    this.hostId = id;
+    this.host = id === this.id;
+    this.peer = !this.host;
+  }
+  /** The run goes on under somebody else. */
+  changeHost(id) {
+    if (!id || id === this.hostId || this.ended) return;
+    const before = this.hostId,
+      was = this.host,
+      g = this.context;
+    this.lead(id);
+    this.lastSnapshotTick = -1;
+    this.pendingDamage.length = 0;
+    this.pendingPurchase = null;
+    if (!g?.run.world) return;
+    if (this.host) this.takeOver();
+    else if (was) this.stepDown();
+    else this.replica.rebase();
+    if (!this.entered) return;
+    g.emit("toast", {
+      title: this.host
+        ? "Vous menez la partie"
+        : `${this.roster.get(id) || "Un coéquipier"} mène la partie`,
+      text: "L’hôte précédent n’est plus là. Rien n’est perdu.",
+    });
+    // Chosen while looking elsewhere: the others wait, and may go on.
+    if (this.host && g.run.aside) {
+      g.run.aside = false;
+      this.applyPause(true, this.id);
+    }
+    // They had stopped the game, and are no longer there to resume it.
+    else if (this.host && this.pausedBy === before && g.run.state === "paused")
+      this.applyPause(false, this.id);
+  }
+  /** What was only shown here so far is now simulated here. */
+  takeOver() {
+    const g = this.context,
+      { run } = g,
+      { replica } = this,
+      { highest } = replica;
+    run.nextEnemyId = Math.max(run.nextEnemyId || 1, highest.e + 20);
+    run.nextPickupId = Math.max(run.nextPickupId || 1, highest.k + 20);
+    run.nextProjectileId = Math.max(run.nextProjectileId || 1, highest.j + 20);
+    for (const e of run.enemies) {
+      if (!e.remote) continue;
+      if (!e.dead && (e.health <= 0 || e.removeAt !== undefined)) {
+        e.dead = true;
+        e.deathTime = e.removeAt === undefined ? deathDuration(e) : 0;
+        e.fallSide = 1;
+      } else if (!e.dead) {
+        e.model.position.x = e.tx;
+        e.model.position.z = e.tz;
+      }
+      Object.assign(e, {
+        remote: false,
+        samples: [],
+        removeAt: undefined,
+        action: null,
+        intent: null,
+        tactical: null,
+        assault: null,
+        attacking: false,
+        attack: 1,
+        spit: 3,
+        stagger: 0,
+        staggerUntil: 0,
+        nextDetailCheck: 0,
+        nextBloodFx: 0,
+        targetYaw: e.targetYaw ?? e.model.rotation.y,
+        arrivalUntil: run.time + 0.8,
+      });
+    }
+    this.remoteEnemies.clear();
+    for (const [id, { mesh, type }] of this.remotePickups)
+      run.pickups.push({ id, mesh, type, life: LIFE / 2 });
+    this.remotePickups.clear();
+    replica.clearProjectiles();
+    for (const p of this.players.values()) {
+      p.lastRequest = 0;
+      p.lastGrenade = -Infinity;
+    }
+    run.enemyTactics = null;
+    if (run.phase === "wave") beginAssaultWave(run);
+    this.snapshotTimer = 0;
+    if (run.world.definition.mission) run.mapGameplay.takeOver();
+    else g.commands.updateNavigation(true);
+  }
+  /** Back in a run that somebody else has carried on: only show it. */
+  stepDown() {
+    const { run, view } = this.context;
+    for (const e of run.enemies) {
+      view.scene.remove(e.model);
+      releaseZombie(e.model);
+    }
+    for (const { mesh } of [...run.pickups, ...run.projectiles]) {
+      view.scene.remove(mesh);
+      disposeModel(mesh);
+    }
+    run.enemies = [];
+    run.pickups = [];
+    run.projectiles = [];
+    this.remoteEnemies.clear();
+    this.replica.rebase();
+    run.mapGameplay?.giveUp?.();
+  }
+  forgetPlayer(id) {
+    const p = this.players.get(id);
+    if (!p) return null;
+    this.removePlayerModel(p);
+    this.players.delete(id);
+    this.fields.delete(id);
+    this.rescue?.states.delete(id);
+    return p;
+  }
+  /** Out of the run without a word: they reload, or never came in. */
+  forget(id) {
+    this.forgetPlayer(id);
+    this.roster.delete(id);
+  }
   onLeft(m) {
+    // Whoever takes over is named right after this: nothing ends here.
+    if (m.id === this.hostId) this.pendingDamage.length = 0;
     this.roster.delete(m.id);
-    const p = this.players.get(m.id);
-    if (p) {
-      this.removePlayerModel(p);
-      this.players.delete(m.id);
-      this.fields.delete(m.id);
+    const p = this.forgetPlayer(m.id);
+    if (p)
       this.context?.emit("toast", {
         title: `${p.name} a quitté la nuit`,
         text: "La partie continue.",
       });
-    }
-    if (m.id === this.hostId && this.peer && !this.ended) {
-      this.ended = true;
-      this.pendingDamage.length = 0;
-      this.context?.emit("toast", {
-        title: "L’hôte a quitté la partie",
-        text: "Retour au menu.",
-      });
-      this.context?.commands.sessionLost();
-    }
   }
   onClose() {
     this.pendingDamage.length = 0;

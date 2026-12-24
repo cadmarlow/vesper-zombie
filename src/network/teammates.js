@@ -10,51 +10,13 @@ import { setSurfaceQuality } from "../surfaces.js";
 import { PLAYER_FLAGS as FLAGS } from "../../server/protocol.js";
 import { WEAPONS } from "../content/weapons.js";
 import { reseedFlash, shapeFlash } from "../armory/effects.js";
-function nameSprite() {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 96;
-  const texture = new T.CanvasTexture(c);
-  texture.colorSpace = T.SRGBColorSpace;
-  const sprite = new T.Sprite(
-    new T.SpriteMaterial({ map: texture, transparent: true, depthTest: false }),
-  );
-  sprite.scale.set(1.25, 0.47, 1);
-  sprite.position.y = 2.15;
-  sprite.renderOrder = 5;
-  sprite.userData.canvas = c;
-  return sprite;
-}
-function updateLabel(p, rescue) {
-  const down = !!(p.flags & FLAGS.DOWN),
-    dead = !!(p.flags & FLAGS.DEAD);
-  const status = dead
-    ? "ÉLIMINÉ"
-    : down
-      ? `À TERRE · ${Math.ceil(rescue?.remaining ?? 45)} S`
-      : "";
-  const key = `${p.name}:${status}`;
-  p.label.position.y = down ? 0.8 : p.flags & FLAGS.CROUCH ? 1.78 : 2.05;
-  if (p.label.userData.key === key) return;
-  p.label.userData.key = key;
-  const ctx = p.label.userData.canvas.getContext("2d");
-  ctx.clearRect(0, 0, 256, 96);
-  ctx.fillStyle = "#081216d9";
-  ctx.fillRect(0, 6, 256, status ? 84 : 50);
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.font = "bold 27px sans-serif";
-  ctx.fillStyle = down ? "#ff987b" : "#e8e7d9";
-  ctx.fillText(p.name.toUpperCase(), 128, 32, 238);
-  if (status) {
-    ctx.font = "bold 20px sans-serif";
-    ctx.fillText(status, 128, 69, 238);
-  }
-  p.label.material.map.needsUpdate = true;
-}
+import { TeammateLight } from "./teammate-light.js";
+import { TeammateName } from "./teammate-name.js";
+const muzzle = new T.Vector3();
+
 export class TeammateView {
-  constructor(context, roster, players) {
-    Object.assign(this, { context, roster, players });
+  constructor(context, roster, players, seats) {
+    Object.assign(this, { context, roster, players, seats });
   }
   /**
    * While a teammate holds the trigger, their weapon reports at its own
@@ -68,6 +30,7 @@ export class TeammateView {
     if (firing && def && g.run.time >= (p.nextShot || 0)) {
       p.nextShot = g.run.time + def.rate * (0.95 + Math.random() * 0.1);
       p.shotAge = 0;
+      model.userData.motion.kick = 1;
       reseedFlash(gun.userData.flash);
       const armory = g.sound?.armory;
       if (armory?.ready) {
@@ -92,24 +55,53 @@ export class TeammateView {
     if (flash?.userData.flash) shapeFlash(flash, p.shotAge, false);
     else if (flash) flash.visible = firing && Math.random() < 0.5;
   }
+  /** Heard where they are: right behind you, sometimes. */
+  teammateSounds(p, { position, userData }) {
+    const { world } = this.context.run,
+      { x, z } = position,
+      { landed, run } = userData.motion,
+      down = !!(p.flags & FLAGS.DOWN);
+    const say = (name, gain, rate, y) =>
+      world.noises.push({
+        name,
+        position: new T.Vector3(x, y, z),
+        gain,
+        rate,
+        echo: 0.4,
+      });
+    if (landed)
+      say(
+        { earth: "mud", wet: "wade" }[world.site?.underfoot(x, z)] || "foot",
+        p.flags & FLAGS.CROUCH ? 0.2 : run > 0.5 ? 1 : 0.6,
+        0.94,
+        0.1,
+      );
+    if (down && !p.fallen) say("gasp", 1, 0.84, 0.9);
+    p.fallen = down;
+  }
   ensurePlayerModel(p) {
     if (p.model || !this.context?.run.world) return;
-    const seat = [...this.roster.keys()].indexOf(p.id);
-    const model = survivorModel(
-      TEAM_COLORS[Math.max(0, seat) % TEAM_COLORS.length],
-    );
+    const seat = this.seats.get(p.id) ?? 0,
+      color = TEAM_COLORS[Math.max(0, seat) % TEAM_COLORS.length];
+    const model = survivorModel(color);
     setSurfaceQuality(model, this.context.run.settings.quality);
     model.position.set(p.tx, 0, p.tz);
-    p.label = nameSprite();
-    model.add(p.label);
     this.context.view.scene.add(model);
     p.model = model;
+    p.light = new TeammateLight(this.context, model);
+    p.tag = new TeammateName(p, color);
   }
   removePlayerModel(p) {
     if (!p.model) return;
+    p.light.dispose();
     this.context.view.scene.remove(p.model);
     releaseSurvivor(p.model);
-    p.model = p.gun = p.label = null;
+    p.model = p.gun = p.light = p.tag = null;
+    this.context.emit?.("mates", this.plates());
+  }
+  /** What the interface writes over each of them. */
+  plates() {
+    return [...this.players.values()].flatMap((p) => p.tag?.plate || []);
   }
   updateRemotePlayers(dt) {
     const g = this.context;
@@ -117,8 +109,6 @@ export class TeammateView {
       this.ensurePlayerModel(p);
       if (!p.model) continue;
       const m = p.model;
-      const before = m.position.x,
-        beforeZ = m.position.z;
       m.position.x = T.MathUtils.damp(m.position.x, p.tx, 14, dt);
       m.position.z = T.MathUtils.damp(m.position.z, p.tz, 14, dt);
       m.position.y = T.MathUtils.damp(
@@ -131,26 +121,48 @@ export class TeammateView {
       let delta = p.tyaw + Math.PI - m.rotation.y;
       delta = Math.atan2(Math.sin(delta), Math.cos(delta));
       m.rotation.y += delta * Math.min(1, dt * 14);
-      const moved = Math.hypot(m.position.x - before, m.position.z - beforeZ);
-      p.speed = T.MathUtils.damp(p.speed, dt > 0 ? moved / dt : 0, 8, dt);
-      const down = p.flags & FLAGS.DOWN;
-      m.visible = true;
-      updateLabel(p, g.run.session?.rescue?.status(p.id));
-      const crouch = !!(p.flags & FLAGS.CROUCH);
+      const down = !!(p.flags & FLAGS.DOWN),
+        dead = !!(p.flags & FLAGS.DEAD),
+        crouch = !!(p.flags & FLAGS.CROUCH);
+      const rescue = down && g.run.session?.rescue?.status(p.id);
+      p.tag.update(
+        g,
+        m.position,
+        down ? 0.7 : crouch ? 1.62 : 2.02,
+        { dead, call: down ? (rescue?.remaining ?? 45) : null },
+        dt,
+      );
       const gun = (p.gun = survivorWeapon(
         m,
         p.weapon,
         p.level > 0,
         p.level || 0,
       ));
-      animateSurvivor(m, g.run.time + p.seed, p.speed / 3.65, {
+      const firing = p.flags & FLAGS.FIRING;
+      if (firing) p.firedAt = g.run.time;
+      animateSurvivor(m, g.run.time + p.seed, {
         crouch,
         pitch: p.pitch,
-        firing: !!(p.flags & FLAGS.FIRING),
-        down: !!down,
+        sprint: !firing && !!(p.flags & FLAGS.SPRINT),
+        raised: !!(p.flags & FLAGS.AIM) || g.run.time - (p.firedAt ?? -9) < 1.4,
+        down,
+        dead,
         reviving: !!(p.flags & FLAGS.REVIVING),
       });
       if (gun) this.teammateFire(p, gun, m, dt);
+      this.teammateSounds(p, m);
+      p.light.update(
+        {
+          down,
+          dead,
+          shotAge: p.shotAge ?? 1,
+          muzzle: gun?.visible
+            ? gun.userData.flash.getWorldPosition(muzzle)
+            : null,
+        },
+        dt,
+      );
     }
+    g.emit?.("mates", this.plates());
   }
 }

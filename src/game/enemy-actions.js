@@ -1,7 +1,6 @@
 import { ENEMIES } from "../content/enemies.js";
 import { EMERGE_DEPTH, EMERGE_TIME } from "../content/horde.js";
 
-export { EMERGE_DEPTH };
 /** Rise speed out of the ground: slower climb for motion-captured bodies. */
 export const riseRate = (model) =>
   model.userData.horde ? EMERGE_DEPTH / (EMERGE_TIME * 0.85) : 2.5;
@@ -112,6 +111,20 @@ export function updateEnemyAction(
 }
 
 /** Shortest-angle turn, damped and limited so feet can visibly follow a pivot. */
+/**
+ * Where a body turns to. It faces its own steps; a shove from the crowd or a
+ * blast never turns it away from where it was going, and at arm's length it
+ * only has eyes for its prey. Asleep, it stays as it was left.
+ * `way` is the direction it wants, `approach` how far it meant to go and
+ * `x`, `z` how far it went.
+ */
+export function enemyHeading(e, { way, approach, x, z, near }) {
+  if (e.awake === false) return e.model.rotation.y;
+  if (near || !(approach > 0)) return e.targetYaw;
+  const moved = Math.hypot(x, z);
+  const own = moved > 1e-4 && x * way.x + z * way.z > moved * 0.5;
+  return own ? Math.atan2(x, z) : Math.atan2(way.x, way.z);
+}
 export function turnEnemyYaw(yaw, desired, dt, type) {
   if (!(dt > 0)) return yaw;
   const look = ENEMIES[type].look || type;

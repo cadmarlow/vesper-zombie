@@ -2,6 +2,20 @@
 
 Les rapports et captures mentionnés dans l’historique sont des fichiers de travail locaux, exclus de Git. Les scripts conservés dans `scripts/` permettent de générer de nouveaux rapports dans `artifacts/`.
 
+## Version 6.3.0 — Personne ne reste derrière
+
+Vérifié le 24 décembre 2026 sous Node.js 24, dans un conteneur Linux sans carte graphique.
+
+- 261 tests unitaires et réseau réussis, imports, formatage et compilation de production.
+- `coop-ward-check` joue une partie entière au Pavillon 13 avec deux puis trois navigateurs : circuit actionné par l’invité, coupure, page rechargée, départ définitif de l’hôte, arrivée d’un ami en cours de partie, badge, alarme et sortie commune.
+- `coop-check` et `foundation-check` couvrent l’Abbaye jusqu’à quatre joueurs, dont la reprise de la partie par un coéquipier.
+- Les 27 suites de `verify:full` ont été lancées, appels de dessin WebGL neutralisés pour tenir la cadence sans carte graphique : elles valident les règles, les commandes et les ressources, pas l’image. Seule la comparaison de pixels de `thermal-check` n’a pas pu être faite.
+- Écrans du salon, du Pavillon 13 et de l’Abbaye regardés avec le vrai rendu WebGL logiciel, aux formats iPhone 13, iPhone SE et Pixel 7 émulés.
+
+Non vérifié pour cette version : WebKit, WebGPU, un téléphone physique, et la fluidité sur une vraie carte graphique.
+
+Sur une machine sans carte graphique, `VESPER_GL=1` masque WebGPU et `VESPER_BLIND=1` saute le dessin pour les contrôles de règles.
+
 ## Version 6.2.0 — NÉCROSE
 
 Pour rejouer les contrôles du menu et des deux modes, lancer `npm run verify -- menu-check updates-check ward-check coop-check smoke waves-check foundation-check`.

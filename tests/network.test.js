@@ -193,7 +193,7 @@ test("relay requires all players ready and blocks forged host events", async (t)
   peer.ready(run);
   // A round-trip after two readiness messages proves the third has not been skipped.
   waiting = waitFor(host, "room");
-  host.settings("abbey", "normal");
+  host.ready(run);
   await waiting;
   assert.equal(launches, 0);
   const go = clients.map((client) => waitFor(client, "go"));
@@ -224,7 +224,7 @@ test("relay requires all players ready and blocks forged host events", async (t)
   const left = waitFor(peer, "left", (m) => m.id === host.id);
   host.leave();
   await left;
-  assert.equal(peer.room.started, false);
+  assert.equal(peer.room.started, true, "the run outlives its host");
 });
 test("session rejects wrong sender, old run and invalid damage without changing state", () => {
   let credited = 0;
@@ -273,12 +273,12 @@ test(
     });
     await Promise.all([host.connect(), invalid.connect()]);
     let room = waitFor(host, "room");
-    host.create("Still playing", "nightmare");
+    host.create("Still playing", "abbey", "nightmare");
     assert.equal((await room).difficulty, "nightmare");
     const closed = waitFor(invalid, "close");
     invalid.socket.send(" ".repeat(MAX_MESSAGE_BYTES + 1));
     await closed;
-    room = waitFor(host, "room");
+    room = waitFor(host, "room", (m) => m.difficulty === "story");
     host.settings("ward", "nightmare");
     host.settings("abbey", "story");
     const updated = await room;

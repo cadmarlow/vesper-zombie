@@ -31,7 +31,6 @@ export function createLauncher({
   getSelection,
   onGame,
   onLoading,
-  onReady,
   onError,
   showOrientation,
   beforeLaunch = async () => true,
@@ -41,7 +40,7 @@ export function createLauncher({
   const launch = async (request) => {
     const { map, difficulty, touch, coop } = request;
     if (!(await beforeLaunch())) return;
-    onLoading(mapDefinition(map), difficulty);
+    onLoading(mapDefinition(map), difficulty, !!coop);
     await new Promise((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(resolve)),
     );
@@ -57,23 +56,20 @@ export function createLauncher({
       }
       let session = null;
       if (coop) {
-        if (
-          !net.room ||
-          net.room.run !== coop.run ||
-          net.room.host !== coop.host
-        )
+        if (!net.room?.started || net.room.run !== coop.run)
           throw new Error("session-lost");
         const { Session } = await import("../multiplayer.js");
         session = new Session(net, {
-          hostId: coop.host,
+          // Another player may have taken over while this page loaded.
+          hostId: net.room.host,
           players: coop.players,
           runId: coop.run,
         });
       }
       await game.start(map, difficulty, touch, session);
-      onReady(mapDefinition(map));
     } catch (error) {
-      if (coop) net.leave();
+      // The seat in the room stays: the run can be joined again from there.
+      if (coop) net.out(coop.run);
       onError(error);
     }
   };
@@ -115,7 +111,8 @@ export function createLauncher({
       return !!gate.deferred;
     },
     cancelDeferred() {
-      if (gate.takeDeferred()?.coop) net.leave();
+      const request = gate.takeDeferred();
+      if (request?.coop) net.out(request.coop.run);
     },
   };
 }

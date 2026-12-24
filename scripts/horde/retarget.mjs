@@ -568,6 +568,12 @@ export function findLoop(
 // Output.
 
 /** Write an animation-only glTF (skeleton nodes + clips). */
+/** Rotations as normalized 16-bit integers: a hundredth of a degree apart. */
+const packed = (values) =>
+  Int16Array.from(values, (v) =>
+    Math.round(Math.min(1, Math.max(-1, v)) * 32767),
+  );
+
 export async function writeLibrary(target, clips, file, extras = {}) {
   const { Document } = await import("@gltf-transform/core");
   const doc = new Document();
@@ -594,6 +600,12 @@ export async function writeLibrary(target, clips, file, extras = {}) {
       .setType("SCALAR")
       .setArray(times)
       .setBuffer(buffer);
+    // Joints that never move (the jaw) only need their two ends.
+    const ends = doc
+      .createAccessor()
+      .setType("SCALAR")
+      .setArray(new Float32Array([0, times[n - 1]]))
+      .setBuffer(buffer);
     for (const j of target.joints) {
       const values = new Float32Array(n * 4);
       let previous = null;
@@ -603,14 +615,20 @@ export async function writeLibrary(target, clips, file, extras = {}) {
         previous = q;
         values.set([q.x, q.y, q.z, q.w], i * 4);
       }
+      const still = values.every((v, i) => Math.abs(v - values[i % 4]) < 1e-5);
       const output = doc
         .createAccessor()
         .setType("VEC4")
-        .setArray(values)
+        .setArray(
+          packed(
+            still ? [...values.slice(0, 4), ...values.slice(0, 4)] : values,
+          ),
+        )
+        .setNormalized(true)
         .setBuffer(buffer);
       const sampler = doc
         .createAnimationSampler()
-        .setInput(input)
+        .setInput(still ? ends : input)
         .setOutput(output)
         .setInterpolation("LINEAR");
       animation

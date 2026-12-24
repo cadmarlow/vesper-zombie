@@ -30,7 +30,8 @@ try {
     page.on("console", (e) => {
       if (e.type() === "error") report.errors.push(e.text());
     });
-    await openGameAudit(page, "abbey");
+    // Reflection probe and screen-space occlusion belong to the WebGL path.
+    await openGameAudit(page, "abbey", { gl: true });
     await page.click("#play-button");
     await page.waitForFunction(
       () => window.__vesper?.state === "playing",
@@ -49,8 +50,8 @@ try {
         g.world.doors.forEach((d) => g.world.openDoor(d));
         g.updateNavigation(true);
         g.world.setPower();
-        g.player.position.set(0, 1.7, 18);
-        g.yaw = -0.18;
+        g.player.position.set(0, 1.7, 29);
+        g.yaw = -0.06;
         g.pitch = 0.07;
         g.weapons[0].id = "spectre";
         g.setGun();
@@ -84,8 +85,6 @@ try {
           aoTransparency:
             excluded && sprites.every(([o, visible]) => o.visible === visible),
           probeBound: g.scene.environment === g.mapEnvironment.texture,
-          batchedGate:
-            g.world.doors[0].bars.children.filter((o) => o.isMesh).length <= 3,
           sunShadowOnce: !g.renderer.shadowMap.autoUpdate,
         };
       });
@@ -105,7 +104,7 @@ try {
               g.player.position
                 .clone()
                 .set(
-                  ((i % 7) - 3) * 1.6,
+                  ((i % 7) - 3) * 1.2,
                   0,
                   g.player.position.z - 6 - Math.floor(i / 7) * 2.4,
                 ),

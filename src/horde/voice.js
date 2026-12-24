@@ -35,6 +35,20 @@ const PRIORITY = {
   run: 1,
 };
 
+/** How much of a sound the room sends back. */
+const ECHO = {
+  scream: 0.62,
+  roar: 0.7,
+  death: 0.5,
+  female: 0.6,
+  moan: 0.45,
+  fall: 0.4,
+  step: 0.16,
+  run: 0.16,
+  whoosh: 0.05,
+  breath: 0.1,
+};
+
 export class HordeAudio {
   constructor(sound, mobile = false) {
     this.sound = sound;
@@ -179,14 +193,13 @@ export class HordeAudio {
     out.gain.value = gain;
     let node = source;
     let panner = null,
-      filter = null;
+      filter = null,
+      send = null;
     if (position) {
       // Air absorption: distant voices lose their top end.
       filter = ctx.createBiquadFilter();
       filter.type = "lowpass";
-      const wall =
-        this.run.phase === "mission" &&
-        !this.run.navigation.clear(listener, position, 0);
+      const wall = !this.run.world.site.clear(listener, position);
       filter.frequency.value = wall ? 810 : 18000 / (1 + distance * 0.18);
       if (wall) out.gain.value *= 0.63;
       panner = ctx.createPanner();
@@ -199,6 +212,15 @@ export class HordeAudio {
       node.connect(filter);
       filter.connect(panner);
       node = panner;
+      // What the walls return hardly fades: a far cry is mostly echo.
+      const { reverb } = this.sound.armory || {};
+      if (reverb) {
+        send = ctx.createGain();
+        send.gain.value =
+          (gain * (ECHO[category] ?? 0.3)) / (1 + distance * 0.06);
+        filter.connect(send);
+        send.connect(reverb);
+      }
     }
     node.connect(out);
     out.connect(this.sound.master);
@@ -209,6 +231,7 @@ export class HordeAudio {
       out,
       panner,
       filter,
+      send,
       priority,
       owner,
       category,
@@ -229,6 +252,7 @@ export class HordeAudio {
       } catch {}
     voice.source.disconnect();
     voice.filter?.disconnect();
+    voice.send?.disconnect();
     voice.panner?.disconnect();
     voice.out.disconnect();
     if (stop) {
@@ -270,6 +294,16 @@ export class HordeAudio {
           0.45,
         );
         v.nextVocal = t + 2 + Math.random() * 3;
+        break;
+      case "rise":
+        // Knees and palms on the floor, and a first breath drawn in.
+        this.play("fall", {
+          position: model.position.clone(),
+          gain: 0.75,
+          rate: 1.28,
+        });
+        this.vocal(model, "breath", 0.97, 0.15);
+        v.nextVocal = t + 1.8 + Math.random() * 2;
         break;
       case "attack":
         if (Math.random() < (type === "runner" ? 0.85 : 0.65))
@@ -388,40 +422,16 @@ export class HordeAudio {
   // ---- per frame ------------------------------------------------------------------
   update(enemies, dt) {
     if (!this.ready || !this.run || !this.camera) return;
-    const ctx = this.ctx;
-    const l = ctx.listener;
-    const cam = this.camera;
-    const f = cam.getWorldDirection(
-      this.forward || (this.forward = cam.position.clone()),
-    );
-    if (l.positionX) {
-      const at = ctx.currentTime;
-      l.positionX.setValueAtTime(cam.position.x, at);
-      l.positionY.setValueAtTime(cam.position.y, at);
-      l.positionZ.setValueAtTime(cam.position.z, at);
-      l.forwardX.setValueAtTime(f.x, at);
-      l.forwardY.setValueAtTime(f.y, at);
-      l.forwardZ.setValueAtTime(f.z, at);
-      l.upX.setValueAtTime(0, at);
-      l.upY.setValueAtTime(1, at);
-      l.upZ.setValueAtTime(0, at);
-    } else {
-      l.setPosition(cam.position.x, cam.position.y, cam.position.z);
-      l.setOrientation(f.x, f.y, f.z, 0, 1, 0);
-    }
+    const { ctx, camera: cam } = this;
     // Voices follow their bodies.
     for (const voice of this.voices) {
       if (!voice.owner || !voice.panner) continue;
       const head = voice.owner.userData.head;
-      if (
-        this.run.phase === "mission" &&
-        this.run.time >= (voice.nextOcclusion || 0)
-      ) {
+      if (this.run.time >= (voice.nextOcclusion || 0)) {
         voice.nextOcclusion = this.run.time + 0.1;
-        const wall = !this.run.navigation.clear(
+        const wall = !this.run.world.site.clear(
           cam.position,
           voice.owner.position,
-          0,
         );
         const d = voice.owner.position.distanceTo(cam.position);
         voice.filter.frequency.setTargetAtTime(

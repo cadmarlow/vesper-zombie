@@ -53,7 +53,15 @@ test("a paid tonic grants its effect exactly at the first sip, then restores com
   f.system.update(10);
   assert.deepEqual(f.run.player.perks, ["health"]);
   assert.equal(f.events.length, 1);
-  assert.deepEqual(f.cues, ["take", "open", "sip", "sip"]);
+  assert.deepEqual(f.cues, [
+    "take",
+    "crack",
+    "open",
+    "sip",
+    "sip",
+    "breathe",
+    "toss",
+  ]);
   assert.deepEqual(f.actions, ["start", "finish"]);
   assert.equal(f.run.tonic, null);
   assert.ok(f.run.shotTimer > 0);
