@@ -23,9 +23,10 @@ try {
     await page.evaluate((map) => {
       window.__waveMap = map;
     }, process.env.VESPER_WAVE_MAP);
-  // Keep the test oracle independent of the bundled navigation under test.
+  // Keep the test oracle independent of the bundled navigation under test. It
+  // reads every obstacle, where the game only looks at the closest ones.
   await page.addScriptTag({
-    content: `window.__waveOracle = (() => { ${rng.toString()} ${inside.toString()} ${canStand.toString()} return { rng, canStand, radii: ${JSON.stringify(Object.fromEntries(Object.entries(ENEMIES).map(([k, v]) => [k, v.radius || 0.36])))} }; })();`,
+    content: `window.__waveOracle = (() => { const near = (obstacles) => obstacles; ${rng.toString()} ${inside.toString()} ${canStand.toString()} return { rng, canStand, radii: ${JSON.stringify(Object.fromEntries(Object.entries(ENEMIES).map(([k, v]) => [k, v.radius || 0.36])))} }; })();`,
   });
   await page.click("#play-button");
   await page.waitForFunction(() => window.__vesper?.state === "playing", null, {
