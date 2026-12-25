@@ -20,7 +20,6 @@ const CMU_MIRROR =
   "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data";
 const QUATERNIUS = {
   ual1: "https://opengameart.org/sites/default/files/universal_animation_librarystandard.zip",
-  ual2: "https://opengameart.org/sites/default/files/universal_animation_library_2standard.zip",
 };
 
 async function download(url, file) {

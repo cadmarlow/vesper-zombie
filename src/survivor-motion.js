@@ -27,11 +27,22 @@ import {
   twist,
   writeBones,
 } from "./horde/pose.js";
+import {
+  COLLAPSE,
+  fendOff,
+  gropeAhead,
+  keepAbove,
+  kick,
+  lie,
+  riseTime,
+  settle,
+} from "./survivor-crawl.js";
 
 // How a teammate moves. Below the belt: captured gaits mixed by speed, on the
 // feet of the horde, which hold the floor and step round when the body turns.
 // Above it: the weapon points exactly where its owner aims, the trunk turns
-// and bends behind it, and both hands stay on their grips.
+// and bends behind it, and both hands stay on their grips. What they do on the
+// ground is in survivor-crawl.js.
 
 const { clamp, damp, lerp, smoothstep } = T.MathUtils;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -47,8 +58,16 @@ const REACH = 0.975;
 // radians, and how far its hand may slip back along the handguard, in metres.
 const SHRUG = 0.5,
   SLIP = 0.1;
+/** Acts that keep the belly on the ground, or bring it there. */
+const LOW = new Set(["Drop", "Prone", "Out"]);
+/** How far the legs of somebody who crawls trail behind a turn, in radians. */
+const TRAIL = 0.75;
 
-export function createMotion(model, { mesh, bones, clips, meta }) {
+/**
+ * `ground`: the clips of the horde that a teammate borrows once down, and the
+ * height of the hips they were made for.
+ */
+export function createMotion(model, { mesh, bones, clips, meta, ground }) {
   const pack = { soles: solePoints(mesh) };
   const rig = createRig(model, { bones, skeleton: mesh.skeleton, pack });
   const table = {};
@@ -56,8 +75,14 @@ export function createMotion(model, { mesh, bones, clips, meta }) {
     const clip = clips.find((c) => c.name === name);
     table[name] = { ...info, clip, duration: clip.duration };
   }
+  for (const [name, clip] of Object.entries(ground.clips))
+    table[name] = { clip, duration: clip.duration };
+  const hips = point.setFromMatrixPosition(
+    restOf(rig, mesh.skeleton, J.pelvis),
+  ).y;
   return {
     rig,
+    ratio: hips / ground.hips,
     clips: table,
     feet: createFeet(rig),
     hands: {
@@ -87,11 +112,22 @@ export function createMotion(model, { mesh, bones, clips, meta }) {
     /** Shares, 0 to 1: of the gait, of the crouch, of the aim, of the run. */
     move: 0,
     low: 0,
-    armed: 1,
     raised: 0,
     run: 0,
     kick: 0,
-    /** A foot has just taken the weight. */
+    /** Of a trunk held up behind the weapon, of one on its belly. */
+    upright: 1,
+    prone: 0,
+    /** Of each hand on its grip. */
+    holdL: 1,
+    holdR: 1,
+    /** Of the syringe going into the forearm, and since when. */
+    treat: 0,
+    treated: 0,
+    /** Turns of the crawl, two pulls each, and its share. */
+    pull: 0,
+    haul: 0,
+    /** A foot, or an elbow, has just taken the weight. */
     landed: false,
     drop: 0,
     shift: 0,
@@ -147,23 +183,29 @@ function play(m, name, seconds) {
   change(m, seconds);
 }
 
-/** Falling, lying, getting up or kneeling over somebody: a whole clip. */
-function chooseAct(m, { down, reviving }, dt) {
+/** Falling, crawling, getting up or kneeling over somebody. */
+function chooseAct(m, { down, dead, held, reviving }, dt) {
   const name = m.act?.name;
-  if (down) {
-    if (name !== "Fall") play(m, "Fall", 0.18);
-    // Already on the ground when it comes into view.
-    if (!m.shown) m.act.time = m.clips.Fall.duration;
-  } else if (name === "Fall") play(m, "Rise", 0.4);
+  if (held) {
+    if (name !== "Held") play(m, "Held", 0.16);
+  } else if (dead) {
+    if (name !== "Out") play(m, "Out", 0.8);
+  } else if (down) {
+    // Already on the ground when it comes into view, or spat out by a grave.
+    if (!m.shown || name === "Held" || name === "Out") play(m, "Prone", 0.3);
+    else if (!LOW.has(name)) play(m, "Drop", 0.16);
+    else if (name === "Drop" && m.act.time > COLLAPSE) play(m, "Prone", 0.45);
+  } else if (LOW.has(name)) play(m, "Rise", 0.3);
+  else if (name === "Held") play(m, null, 0);
   else if (name === "Rise") {
-    if (m.act.time > m.clips.Rise.duration * 0.92) play(m, null, 0.45);
+    if (m.act.time > riseTime(m) * 0.94) play(m, null, 0.45);
   } else if (reviving !== (name === "Kneel"))
     play(m, reviving ? "Kneel" : null, 0.4);
   if (m.act) m.act.time += dt;
 }
 
 /** The body that is seen: where it stands, how fast it goes, its hips. */
-function follow(m, model, { long, still }, dt) {
+function follow(m, model, { long, still, low }, dt) {
   const { body } = m,
     { x, y, z } = model.position;
   const dx = x - body.x,
@@ -180,9 +222,10 @@ function follow(m, model, { long, still }, dt) {
   body.x = x;
   body.y = y;
   body.z = z;
+  if (m.act?.name === "Held") body.yaw = model.rotation.y;
   if (still || dt <= 0) return;
   const speed = Math.hypot(body.vx, body.vz);
-  if (speed > 0.35) {
+  if (speed > 0.35 && !low) {
     const heading = wrap(Math.atan2(body.vx, body.vz) - model.rotation.y);
     const way = Math.abs(heading) > (m.way < 0 ? FORWARDS : BACKWARDS) ? -1 : 1;
     if (way !== m.way) {
@@ -191,15 +234,19 @@ function follow(m, model, { long, still }, dt) {
     }
     m.heading = clamp(way < 0 ? wrap(heading - Math.PI) : heading, -HIPS, HIPS);
   }
-  // A rifle is shot with the left foot in front.
+  // A rifle is shot with the left foot in front. On the ground the legs come
+  // round in their own time.
   const goal =
-    model.rotation.y + lerp(long ? -0.5 : -0.2, m.heading ?? 0, m.move);
+    model.rotation.y +
+    (low ? 0 : lerp(long ? -0.5 : -0.2, m.heading ?? 0, m.move));
   const steps = Math.ceil(dt * 90),
-    h = dt / steps;
+    h = dt / steps,
+    [pull, hold] = low ? [16, 8] : [100, 20];
   for (let i = 0; i < steps; i++) {
-    body.turn += (100 * wrap(goal - body.yaw) - 20 * body.turn) * h;
+    body.turn += (pull * wrap(goal - body.yaw) - hold * body.turn) * h;
     body.yaw += body.turn * h;
   }
+  if (low) body.yaw = goal - clamp(wrap(goal - body.yaw), -TRAIL, TRAIL);
 }
 
 const scratch = newPose();
@@ -260,8 +307,10 @@ function compose(m, { still, flying }, dt) {
   m.landed = false;
   if (still) {
     m.move = 0;
-    const { clip, loop } = clips[m.act.name];
-    sample(pose, clip, m.act.time, loop, 1);
+    if (!lie(m, dt)) {
+      const { clip, loop } = clips[m.act.name];
+      sample(pose, clip, m.act.time, loop, 1);
+    }
   } else {
     const weights = mixGaits(m, speed);
     if (m.move < 0.08 && speed > 0.3) setOff(m);
@@ -314,24 +363,37 @@ function compose(m, { still, flying }, dt) {
 const place = { x: 0, z: 0, yaw: 0 };
 /**
  * Pose a teammate for this frame.
- *  intent: pitch, crouch, sprint, raised, down, dead, reviving;
+ *  intent: pitch, crouch, sprint, raised, down, dead, reviving; healing, with
+ *  a syringe; held, on their back at the bottom of a grave; flying, off the
+ *  ground; ground, what the feet stand on when it is not flat;
  *  weapon: see survivorWeapon(), or null.
  */
 export function moveSurvivor(model, m, intent, weapon, dt) {
   const { rig, pose, body, feet } = m,
     { q, p } = rig;
   chooseAct(m, intent, dt);
-  const still = !!m.act,
-    flying = !still && model.position.y > 0.06,
+  const act = m.act?.name,
+    still = !!act,
+    low = LOW.has(act),
+    flying = !still && !!intent.flying,
     long = !weapon?.pistol;
-  follow(m, model, { long, still: still && m.act.name !== "Kneel" }, dt);
-  const rising =
-    m.act?.name === "Rise" && m.act.time > m.clips.Rise.duration * 0.6;
+  body.ground = intent.ground;
+  const lies = act === "Out" || (still && !low && act !== "Kneel");
+  follow(m, model, { long, low, still: lies }, dt);
+  const rising = act === "Rise" && m.act.time > riseTime(m) * 0.62;
   const toward = (key, on, rate) =>
     (m[key] = damp(m[key], on ? 1 : 0, rate, dt));
   toward("low", intent.crouch && !still, 9);
-  toward("armed", !still || rising, still ? 9 : 5);
+  toward("upright", !still || rising, still ? 9 : 5);
+  toward("prone", low, low ? 7 : 4);
+  if (act !== "Prone") toward("haul", false, 9);
+  // One hand lets go of the weapon to break the fall, to pull, to push up.
+  const elbows = act === "Prone" && (m.haul < 0.4 || intent.raised);
+  toward("holdR", weapon, 14);
+  toward("holdL", weapon && (!still || rising || elbows), still ? 9 : 5);
   toward("raised", intent.raised && !intent.sprint, 9);
+  toward("treat", intent.healing && !still, 8);
+  m.treated = intent.healing ? m.treated + dt : 0;
   toward("run", intent.sprint && Math.hypot(body.vx, body.vz) > 4, 7);
   m.kick *= Math.exp(-15 * dt);
   // The hands of the player who aims are faster than the network.
@@ -367,6 +429,7 @@ export function moveSurvivor(model, m, intent, weapon, dt) {
   place.yaw = model.rotation.y;
   const own = wrap(body.yaw - place.yaw);
   placeJoint(rig, pose, J.pelvis);
+  if (m.prone > 0.001) settle(m);
   if (!carried) p[2] *= 1 + (m.reach - 1) * m.move;
   // One foot leaves the floor: the weight moves over the other.
   m.shift = damp(m.shift, stepping < 0 ? 0 : stepping ? 1 : -1, 9, dt);
@@ -384,24 +447,35 @@ export function moveSurvivor(model, m, intent, weapon, dt) {
         : damp(m.drop, need, 7, dt);
   } else m.drop = damp(m.drop, 0, 7, dt);
   for (const j of TRUNK) p[j * 3 + 1] -= m.drop;
+  const fights = act === "Held",
+    lying = fights || low || (act === "Rise" && !rising);
   if (carried)
     for (const side of ["L", "R"])
-      for (const key of ["calf", "foot", "toe"])
-        placeJoint(rig, pose, J[key + side]);
+      for (const key of ["thigh", "calf", "foot", "toe"]) {
+        if (key !== "thigh") placeJoint(rig, pose, J[key + side]);
+        if (fights) kick(m, key, side);
+        if (lying && key !== "toe") keepAbove(m, key, side);
+      }
   else solveLegs(feet, rig, body, place);
 
-  poseTrunk(m, { own, long }, intent);
+  poseTrunk(m, { own, long });
+  if (fights) for (const side of ["L", "R"]) fend(m, side);
+  if (m.treat > 0.01) inject(m);
+  if (m.haul > 0.01) claw(m, (1 - m.holdL) * m.haul);
   if (weapon) carry(m, weapon, long);
   writeBones(rig);
   m.shown = true;
 }
 
 /** From the hips to the head: the trunk brings the weapon to bear. */
-function poseTrunk(m, { own, long }, { dead }) {
-  const { rig, pose, armed, raised, low, run, move, kick } = m,
+function poseTrunk(m, { own, long }) {
+  const { rig, pose, upright, prone, raised, low, run, move, kick } = m,
     { q } = rig;
-  const breath =
-    m.act?.name === "Fall" && !dead ? Math.sin(m.act.time * 2.3) : 0;
+  const act = m.act?.name,
+    // On the elbows it only bends so far, and the breath is short.
+    propped = act === "Prone" ? prone : 0,
+    breath = propped * Math.sin(m.act?.time * 2.7 || 0),
+    turns = Math.max(upright, propped);
   // Leaning into it, more so on bent knees or at full speed.
   const lean =
     lerp(lerp(0.06 + 0.07 * move, 0.13, raised), 0.36, low) +
@@ -409,36 +483,45 @@ function poseTrunk(m, { own, long }, { dead }) {
     kick * 0.03;
   const side = (long ? lerp(-0.56, -0.68, raised) : -0.1) * (1 - run);
   placeJoint(rig, pose, J.spine1);
-  twist(q, J.spine1 * 4, 0, -own * 0.4 * armed, 0);
+  twist(q, J.spine1 * 4, 0, -own * 0.4 * turns, 0);
   steady(
     rig,
     J.spine1,
     lean * 0.6 - m.pitch * 0.2,
     lerp(own, side, 0.55),
     0,
-    0.7 * armed,
+    0.7 * upright,
   );
   placeJoint(rig, pose, J.chest);
-  twist(q, J.chest * 4, breath * 0.025, -own * 0.6 * armed, 0);
-  steady(rig, J.chest, lean - m.pitch * 0.45, side, 0, 0.82 * armed);
+  twist(
+    q,
+    J.chest * 4,
+    breath * 0.03 - m.pitch * 0.32 * propped,
+    -own * 0.6 * turns,
+    0,
+  );
+  steady(rig, J.chest, lean - m.pitch * 0.45, side, 0, 0.82 * upright);
   const cheek = long ? raised : 0;
   placeJoint(rig, pose, J.neck);
   steady(
     rig,
     J.neck,
-    lean * 0.5 - m.pitch * 0.7 + cheek * 0.2,
-    side * 0.4,
+    lerp(lean * 0.5, 0.62, prone) -
+      m.pitch * 0.7 +
+      cheek * 0.2 +
+      m.treat * 0.35,
+    side * 0.4 * upright,
     cheek * 0.08,
-    0.85 * armed,
+    0.85 * turns,
   );
   placeJoint(rig, pose, J.head);
   steady(
     rig,
     J.head,
-    cheek * 0.06 - m.pitch * 0.92,
-    0,
+    cheek * 0.06 - m.pitch * 0.92 + m.treat * 0.62,
+    m.treat * 0.2,
     cheek * 0.17,
-    0.94 * armed,
+    0.94 * turns,
   );
   placeJoint(rig, pose, J.jaw);
   for (const [s, forward] of [
@@ -448,7 +531,7 @@ function poseTrunk(m, { own, long }, { dead }) {
     const j = J["clavicle" + s];
     placeJoint(rig, pose, j);
     // Bringing both hands together pulls the shoulders in.
-    twist(q, j * 4, 0, forward * armed, 0);
+    twist(q, j * 4, 0, forward * m["hold" + s] * upright, 0);
     placeJoint(rig, pose, J["arm" + s]);
     placeJoint(rig, pose, J["forearm" + s]);
     placeJoint(rig, pose, J["hand" + s]);
@@ -516,6 +599,17 @@ function carry(m, weapon, long) {
     point.set(0, 0, 1).applyQuaternion(q),
     kick * 0.022 * weapon.kick,
   );
+  // Dragged along on the forearm, until there is something to shoot.
+  const dragged = m.haul * (1 - raised);
+  if (dragged > 0.001) {
+    q.multiply(
+      turn
+        .setFromEuler(euler.set(0.05, 0.42, 0.62))
+        .slerp(UPRIGHT, 1 - dragged),
+    );
+    p.y -= 0.05 * dragged;
+    p.z += (0.03 + 0.1 * Math.cos(2 * Math.PI * m.pull)) * dragged;
+  }
   if (run > 0.001) {
     slung.setFromEuler(euler.fromArray(sling)).premultiply(HALF);
     q.slerp(slung, run);
@@ -531,12 +625,17 @@ function carry(m, weapon, long) {
   if (far > 0) p.addScaledVector(toward.normalize(), -far);
   mount.position.copy(p);
   mount.quaternion.copy(q);
-  if (m.armed < 0.002) return;
-  seek(m, "R", right);
-  reachGrip(m, "R", -0.55, -0.85, -0.25);
-  const missing = seek(m, "L", left);
-  if (missing > 0) stretch(m, "L", missing);
-  reachGrip(m, "L", 0.3, -1, 0.05);
+  // On the belly the elbows go out to the sides rather than down.
+  const out = m.prone * 0.9;
+  if (m.holdR > 0.002) {
+    seek(m, "R", right);
+    reachGrip(m, "R", -0.55 - out, -0.85, -0.25);
+  }
+  if (m.holdL > 0.002) {
+    const missing = seek(m, "L", left);
+    if (missing > 0) stretch(m, "L", missing);
+    reachGrip(m, "L", 0.3 + out, -1, 0.05);
+  }
 }
 
 const UPRIGHT = new T.Quaternion();
@@ -585,6 +684,51 @@ function seek(m, side, grip) {
   return toward.length() - reachOf(m, side);
 }
 
+/** The free hand of somebody who crawls, flat on the ground, fingers ahead. */
+function claw(m, share) {
+  if (share < 0.01) return;
+  shoulder.fromArray(m.rig.p, J.armL * 3);
+  gropeAhead(m, J.armL, toward);
+  forward.set(-0.25, -0.12, 1);
+  lateral.set(-1, 0, -0.25);
+  frameOf(forward, lateral, hand).multiply(m.hands.L.local);
+  reachGrip(m, "L", 1, -0.12, -0.55, share);
+}
+/** Seconds into the gesture at which the needle goes in. */
+const PRICK = 1.46;
+/** The left forearm held up, the right fist that drives the needle into it. */
+function inject(m) {
+  const { rig, treat, treated } = m,
+    sinks = smoothstep(treated, PRICK - 0.18, PRICK);
+  for (const side of ["L", "R"]) {
+    const left = side === "L";
+    shoulder.fromArray(rig.p, J["arm" + side] * 3);
+    root.fromArray(rig.p, J.chest * 3);
+    if (left) {
+      toward.set(-0.04, -0.02, 0.36).add(root).sub(shoulder);
+      forward.set(-1, 0.18, 0.12);
+      lateral.set(0.1, 0.3, 1);
+    } else {
+      toward.set(0.07, 0.2 - 0.08 * sinks, 0.36 - 0.03 * sinks);
+      toward.add(root).sub(shoulder);
+      forward.set(0.72, -0.62, 0.1);
+      lateral.set(0.2, 0.1, 1);
+    }
+    frameOf(forward, lateral, hand).multiply(m.hands[side].local);
+    reachGrip(m, side, left ? 0.8 : -0.9, -0.8, -0.1, treat);
+  }
+}
+/** Both hands of somebody on their back, against what holds them there. */
+function fend(m, side) {
+  const sign = side === "L" ? 1 : -1;
+  shoulder.fromArray(m.rig.p, J["arm" + side] * 3);
+  const share = fendOff(m, side, toward);
+  forward.set(-0.2 * sign, 1, 0.35);
+  lateral.set(-1, 0, 0.3 * sign);
+  frameOf(forward, lateral, hand).multiply(m.hands[side].local);
+  reachGrip(m, side, sign, -0.5, 0.4, share);
+}
+
 /** The shoulder comes along, then the hand slips back along the weapon. */
 function stretch(m, side, missing) {
   const { p, q } = m.rig,
@@ -625,7 +769,7 @@ function stretch(m, side, missing) {
 }
 
 /** Two bones bring a hand to where seek() put it, the elbow toward the pole. */
-function reachGrip(m, side, px, py, pz) {
+function reachGrip(m, side, px, py, pz, share = m["hold" + side]) {
   const { rig } = m,
     { q, bind, offset } = rig;
   const [a, b, c] = ["arm", "forearm", "hand"].map((key) => J[key + side]);
@@ -673,7 +817,7 @@ function reachGrip(m, side, px, py, pz) {
     [b, fore],
     [c, hand],
   ])
-    mix(q, j * 4, rotation.toArray(packed), m.armed);
+    mix(q, j * 4, rotation.toArray(packed), share);
 }
 const direction = new T.Vector3();
 const bone = (offset, j) => direction.fromArray(offset, j * 3).normalize();

@@ -1714,6 +1714,7 @@ kbd {
 .team-list small {
   font-size: 9px;
   letter-spacing: 2px;
+  white-space: nowrap;
   opacity: 0.7;
 }
 .team-list > div.down {

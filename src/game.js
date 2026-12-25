@@ -76,7 +76,6 @@ export class Game {
       setGun: () => this.setGun(),
     });
     this.lifecycle = new RunLifecycle(context, {
-      spawnEnemy: (...args) => this.spawnEnemy(...args),
       cancelTonic: () => this.tonics.cancel(),
       cancelBurial: () => this.burial.cancel(),
       resize: (...args) => this.resize(...args),

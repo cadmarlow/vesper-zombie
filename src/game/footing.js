@@ -8,6 +8,8 @@ import { canStand, clamp, inside } from "../logic.js";
 
 /** Eyes above the feet of somebody upright. */
 export const EYES = 1.7;
+/** Whether whoever has their eyes at this height is down an open grave. */
+export const sunken = (y) => y < EYES - 0.6;
 /** Taken in a stride, and with the feet tucked in mid-air. */
 export const STRIDE = 0.46,
   TUCK = 0.26;
@@ -201,22 +203,39 @@ export function gapAhead(position, dir, ground, within = 1.35) {
 }
 
 /**
- * Firm ground around an open grave, on the side of `from` when there is some.
- * Null when the grave is walled in.
+ * How far from the edge somebody comes to, in metres, and what each distance
+ * is worth: their legs reach the edge, without hanging over it.
  */
-export function besidePit(pit, from, ground, obstacles) {
+const LANDINGS = [
+  [1.35, 0],
+  [1.8, 0.3],
+  [0.7, 1],
+];
+/** Metres kept from the boots of a teammate. */
+const ROOM = 1.1;
+
+/**
+ * Firm ground around an open grave, on the side of `from` when there is some
+ * and out of the way of whoever is there: `taken`. `yaw` looks away from the
+ * hole. Null when the grave is walled in.
+ */
+export function besidePit(pit, from, ground, obstacles, taken = []) {
   const { c, s } = pit;
   let best = null;
   for (let turn = 0; turn < 8; turn++)
-    for (const out of [0.7, 1.2, 1.8]) {
+    for (const [out, worse] of LANDINGS) {
       const a = Math.round(Math.sin((turn * Math.PI) / 4)) * (pit.w / 2 + out),
         b = Math.round(Math.cos((turn * Math.PI) / 4)) * (pit.d / 2 + out),
         x = pit.x + a * c + b * s,
         z = pit.z - a * s + b * c;
       if (ground.pitAt(x, z, 0.35) || !canStand(x, z, obstacles, RADIUS))
         continue;
-      const far = Math.hypot(x - from.x, z - from.z) + out * 0.5;
+      let far = Math.hypot(x - from.x, z - from.z) + worse;
+      for (const other of taken)
+        if (Math.hypot(x - other.x, z - other.z) < ROOM) far += 5;
       if (!best || far < best.far) best = { x, z, far };
     }
-  return best && { x: best.x, z: best.z };
+  if (!best) return null;
+  const { x, z } = best;
+  return { x, z, yaw: Math.atan2(pit.x - x, pit.z - z) };
 }

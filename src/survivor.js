@@ -8,6 +8,7 @@ import { dressFlash, FLASH_STYLES } from "./armory/effects.js";
 import { dull } from "./dull.js";
 import { HORDE_BONES } from "./horde/bones.js";
 import { SHADE } from "./horde/infected.js";
+import { REFERENCE_HIP, hordeClip } from "./horde/library.js";
 import { disposeModel } from "./resources.js";
 import { loadModel } from "./model-file.js";
 import { createMotion, moveSurvivor } from "./survivor-motion.js";
@@ -91,6 +92,14 @@ export function survivorModel(color = TEAM_COLORS[0]) {
       bones,
       clips: template.animations,
       meta: template.parser.json.extras.survivor,
+      ground: {
+        hips: REFERENCE_HIP,
+        clips: {
+          Drop: hordeClip("fall_to_crawl"),
+          Prone: hordeClip("getup_prone"),
+          Over: hordeClip("getup_prone_m"),
+        },
+      },
     }),
     gun: null,
     gunId: null,
@@ -191,7 +200,11 @@ const STANDING = {
   raised: false,
   down: false,
   dead: false,
+  held: false,
+  healing: false,
   reviving: false,
+  flying: false,
+  ground: null,
 };
 /**
  * Pose a teammate at time `t`. Their speed is read from the places they have
@@ -201,7 +214,9 @@ export function animateSurvivor(g, t, intent = {}) {
   const d = g.userData;
   const dt = Math.max(0, Math.min(0.1, t - (d.time ?? t)));
   d.time = t;
-  if (d.gun) d.gun.visible = !intent.down && !intent.reviving;
+  // Both hands are busy, or hold nothing any more.
+  const { dead, held, healing, reviving } = intent;
+  if (d.gun) d.gun.visible = !(dead || held || healing || reviving);
   moveSurvivor(
     g,
     d.motion,

@@ -34,66 +34,10 @@ import { DROPS } from "../content/drops.js";
 import { createPickup } from "../maps/drops.js";
 /** Owns one run's resources: prepare, attach, cancel, release. */
 export class RunLifecycle {
-  constructor(
-    context,
-    {
-      spawnEnemy,
-      cancelTonic,
-      cancelBurial,
-      resize,
-      updateNavigation,
-      setGun,
-      sessionLost,
-      applyDetail,
-      damageEnemy,
-      hurt,
-      creditKill,
-      restReward,
-      collect,
-      receiveWeapon,
-      updateHUD,
-      pause,
-      resume,
-      respawn,
-      revive,
-      eliminate,
-      obstacleDistance,
-      explosionEffects,
-      end,
-      throwGrenade,
-      applySharedInteraction,
-      lock,
-    },
-  ) {
+  /** `commands`: what it asks of the game, and hands to the session. */
+  constructor(context, commands) {
     Object.assign(this, context);
-    this.commands = {
-      spawnEnemy,
-      cancelTonic,
-      cancelBurial,
-      resize,
-      updateNavigation,
-      setGun,
-      sessionLost,
-      applyDetail,
-      damageEnemy,
-      hurt,
-      creditKill,
-      restReward,
-      collect,
-      receiveWeapon,
-      updateHUD,
-      pause,
-      resume,
-      respawn,
-      revive,
-      eliminate,
-      obstacleDistance,
-      explosionEffects,
-      end,
-      throwGrenade,
-      applySharedInteraction,
-      lock,
-    };
+    this.commands = commands;
   }
   async load(map, difficulty, touch, session = null, checkpoint = () => {}) {
     await this.sound.init();
@@ -390,6 +334,7 @@ export class RunLifecycle {
         restReward: (...args) => this.commands.restReward(...args),
         collect: (...args) => this.commands.collect(...args),
         receiveWeapon: (...args) => this.commands.receiveWeapon(...args),
+        release: (...args) => this.commands.release(...args),
         updateHUD: (...args) => this.commands.updateHUD(...args),
         setGun: (...args) => this.commands.setGun(...args),
         updateNavigation: (...args) => this.commands.updateNavigation(...args),

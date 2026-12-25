@@ -58,8 +58,11 @@ export class TeammateLight {
     this.metered = 8;
     this.seed = Math.random() * 40;
   }
-  /** `state`: down, dead, shotAge, and the muzzle in the space of the world. */
-  update({ down, dead, shotAge, muzzle }, dt) {
+  /**
+   * `state`: down, dead, the grave that holds them, shotAge, and the muzzle in
+   * the space of the world.
+   */
+  update({ down, dead, grave, shotAge, muzzle }, dt) {
     const { torch, model, context, world } = this,
       { run, view, commands } = context,
       t = run.time + this.seed,
@@ -67,7 +70,7 @@ export class TeammateLight {
     // On the ground the lamp still burns, badly: it shows where to run.
     const failing =
       Math.sin(t * 23) + Math.sin(t * 37 + 1.7) + Math.sin(t * 7.3) > -0.9;
-    this.level = dead ? 0 : down ? (failing ? 0.62 : 0.06) : 1;
+    this.level = dead ? 0 : down || grave ? (failing ? 0.62 : 0.06) : 1;
     beamOf(model.userData.motion, torch.position, torch.aim);
     model.updateMatrixWorld();
     torch.position.applyMatrix4(model.matrixWorld);
@@ -79,11 +82,16 @@ export class TeammateLight {
         torch.aim,
         CARRIES,
       );
+      if (grave)
+        this.metered = Math.min(
+          this.metered,
+          grave.clearance(torch.position, torch.aim, CARRIES),
+        );
     }
     const { y } = torch.aim,
       floor =
         y < -0.02
-          ? torch.position.y / -y
+          ? (torch.position.y - model.position.y) / -y
           : y > 0.02
             ? ((world.ceiling ?? 40) - torch.position.y) / y
             : CARRIES;

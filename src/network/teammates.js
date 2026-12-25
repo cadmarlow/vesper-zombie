@@ -11,6 +11,9 @@ import { PLAYER_FLAGS as FLAGS } from "../../server/protocol.js";
 import { roundOf } from "../content/impacts.js";
 import { WEAPONS } from "../content/weapons.js";
 import { reseedFlash, shapeFlash } from "../armory/effects.js";
+import { EYES, sunken } from "../game/footing.js";
+import { FLAT, footholdAt } from "../ground.js";
+import { TeammateBurial } from "./teammate-burial.js";
 import { TeammateLight } from "./teammate-light.js";
 import { TeammateName } from "./teammate-name.js";
 const muzzle = new T.Vector3(),
@@ -19,6 +22,9 @@ const muzzle = new T.Vector3(),
   look = new T.Euler(0, 0, 0, "YXZ");
 /** How far around its spine a body stops a round. */
 const BODY = 0.34;
+/** What the eyes of somebody lose who crouches, or who is on the ground. */
+const CROUCHED = 0.65,
+  CRAWLING = 1.17;
 
 /** Metres to the first body standing in the way of a round, or `reach`. */
 export function untilBody(enemies, from, along, reach) {
@@ -89,7 +95,16 @@ export class TeammateView {
     const { run, view } = this.context,
       effects = view.combatEffects;
     if (!effects) return;
-    eye.copy(model.position).setY(p.ty ?? 1.7);
+    eye
+      .copy(model.position)
+      .setY(
+        (p.ty ?? EYES) -
+          (p.flags & FLAGS.DOWN
+            ? CRAWLING
+            : p.flags & FLAGS.CROUCH
+              ? CROUCHED
+              : 0),
+      );
     const reach = 60,
       spread = (def.hipSpread ?? def.spread) * 0.8;
     for (let i = 0; i < Math.min(def.pellets, effects.mobile ? 3 : 8); i++) {
@@ -111,20 +126,25 @@ export class TeammateView {
     }
   }
   /** Heard where they are: right behind you, sometimes. */
-  teammateSounds(p, { position, userData }) {
-    const { world } = this.context.run,
-      { x, z } = position,
+  teammateSounds(p, { position, rotation, userData }) {
+    const { run: state, view } = this.context,
+      { world } = state,
+      { x, y: level, z } = position,
       { landed, run } = userData.motion,
       down = !!(p.flags & FLAGS.DOWN);
     const say = (name, gain, rate, y) =>
       world.noises.push({
         name,
-        position: new T.Vector3(x, y, z),
+        position: new T.Vector3(x, level + y, z),
         gain,
         rate,
         echo: 0.4,
       });
-    if (landed)
+    if (landed && down) {
+      // An elbow after the other, and what the wound leaves behind.
+      say("drag", 0.7, 0.9 + Math.random() * 0.2, 0.1);
+      view.combatEffects?.blood.trail(position, rotation.y - Math.PI);
+    } else if (landed)
       say(
         { earth: "mud", wet: "wade" }[world.site?.underfoot(x, z)] || "foot",
         p.flags & FLAGS.CROUCH ? 0.2 : run > 0.5 ? 1 : 0.6,
@@ -140,42 +160,86 @@ export class TeammateView {
       color = TEAM_COLORS[Math.max(0, seat) % TEAM_COLORS.length];
     const model = survivorModel(color);
     setSurfaceQuality(model, this.context.run.settings.quality);
-    model.position.set(p.tx, 0, p.tz);
+    model.position.set(p.tx, p.ty - EYES, p.tz);
     this.context.view.scene.add(model);
     p.model = model;
+    // Heaps are felt by each foot; the top of a tomb is flat.
+    p.perch = { level: 0, height: () => p.perch.level };
     p.light = new TeammateLight(this.context, model);
     p.tag = new TeammateName(p, color);
   }
   removePlayerModel(p) {
     if (!p.model) return;
+    p.burial?.dispose();
+    p.burial = null;
     p.light.dispose();
     this.context.view.scene.remove(p.model);
     releaseSurvivor(p.model);
-    p.model = p.gun = p.light = p.tag = null;
+    p.model = p.gun = p.light = p.tag = p.perch = null;
     this.context.emit?.("mates", this.plates());
   }
   /** What the interface writes over each of them. */
   plates() {
     return [...this.players.values()].flatMap((p) => p.tag?.plate || []);
   }
+  /**
+   * Whoever lies at the bottom of an open grave is taken by it, until they
+   * come to beside it. Returns whether it has them.
+   */
+  updateBurial(p, dt) {
+    const g = this.context,
+      held = sunken(p.ty) && !(p.flags & (FLAGS.DOWN | FLAGS.DEAD));
+    if (held && !p.burial) {
+      const pit = g.run.world.ground?.pitAt(p.tx, p.tz, 0.2);
+      if (pit) p.burial = new TeammateBurial(g, pit, p.tyaw);
+    }
+    if (!p.burial) return false;
+    if (held) {
+      p.burial.update(dt, p.model);
+      return true;
+    }
+    const { model } = p;
+    model.position.set(p.tx, p.ty - EYES, p.tz);
+    model.rotation.y = p.tyaw + Math.PI;
+    model.userData.motion.shown = false;
+    p.burial.release(model.position);
+    p.burial.dispose();
+    p.burial = null;
+    return false;
+  }
+  /** Goes to where a teammate is, and tells what is under their feet. */
+  followPlayer(p, dt) {
+    const { position: at, rotation } = p.model,
+      { world } = this.context.run,
+      ground = world.ground || FLAT;
+    at.x = T.MathUtils.damp(at.x, p.tx, 14, dt);
+    at.y = T.MathUtils.damp(at.y, p.ty - EYES, 14, dt);
+    at.z = T.MathUtils.damp(at.z, p.tz, 14, dt);
+    // Character faces +Z; the first-person camera looks down -Z.
+    let delta = p.tyaw + Math.PI - rotation.y;
+    delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+    rotation.y += delta * Math.min(1, dt * 14);
+    const { height, top } = footholdAt(
+      ground,
+      world.obstacles,
+      at.x,
+      at.z,
+      at.y + 0.3,
+    );
+    p.perch.level = height;
+    return {
+      flying: at.y > height + 0.12,
+      ground: top ? p.perch : ground,
+    };
+  }
   updateRemotePlayers(dt) {
     const g = this.context;
     for (const p of this.players.values()) {
       this.ensurePlayerModel(p);
       if (!p.model) continue;
-      const m = p.model;
-      m.position.x = T.MathUtils.damp(m.position.x, p.tx, 14, dt);
-      m.position.z = T.MathUtils.damp(m.position.z, p.tz, 14, dt);
-      m.position.y = T.MathUtils.damp(
-        m.position.y,
-        Math.max(0, p.ty - 1.7),
-        14,
-        dt,
-      );
-      // Character faces +Z; the first-person camera looks down -Z.
-      let delta = p.tyaw + Math.PI - m.rotation.y;
-      delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-      m.rotation.y += delta * Math.min(1, dt * 14);
+      const m = p.model,
+        held = this.updateBurial(p, dt),
+        footing = held ? null : this.followPlayer(p, dt);
       const down = !!(p.flags & FLAGS.DOWN),
         dead = !!(p.flags & FLAGS.DEAD),
         crouch = !!(p.flags & FLAGS.CROUCH);
@@ -183,7 +247,7 @@ export class TeammateView {
       p.tag.update(
         g,
         m.position,
-        down ? 0.7 : crouch ? 1.62 : 2.02,
+        down || held ? 0.8 : crouch ? 1.62 : 2.02,
         { dead, call: down ? (rescue?.remaining ?? 45) : null },
         dt,
       );
@@ -202,7 +266,10 @@ export class TeammateView {
         raised: !!(p.flags & FLAGS.AIM) || g.run.time - (p.firedAt ?? -9) < 1.4,
         down,
         dead,
+        held,
+        healing: !!(p.flags & FLAGS.HEALING),
         reviving: !!(p.flags & FLAGS.REVIVING),
+        ...footing,
       });
       if (gun) this.teammateFire(p, gun, m, dt);
       this.teammateSounds(p, m);
@@ -210,6 +277,7 @@ export class TeammateView {
         {
           down,
           dead,
+          grave: p.burial?.grave,
           shotAge: p.shotAge ?? 1,
           muzzle: gun?.visible
             ? gun.userData.flash.getWorldPosition(muzzle)

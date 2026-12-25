@@ -265,10 +265,12 @@ fn grains(p:vec2f)->vec3f{
 // closes over the centre, and nothing lights it any more.
 fn buried(c:vec3f,p:vec2f,earth:f32)->vec3f{
  let warp=vec2f(stains(p*8.),stains(p*8.+19.))-.5;
- let q=vec2f(.82*p.x+.57*p.y,.82*p.y-.57*p.x)+.09*warp;
+ // The clods are out of shape, the grains they are made of are not.
+ let g=vec2f(.82*p.x+.57*p.y,.82*p.y-.57*p.x);
+ let q=g+.09*warp;
  let clod=grains(q*3.6);
  let lump=grains(q*10.+.2*vec2f(stains(q*26.),stains(q*26.+7.)));
- let grit=stains(q*58.)*.5+stains(q.yx*131.+3.)*.32+stains(q*263.)*.18;
+ let grit=stains(g*58.)*.42+stains(g.yx*131.+3.)*.34+stains(g*263.)*.24;
  let far=smoothstep(.05,1.,length(p));
  let due=earth*1.18;
  let a=smoothstep(0.,.16,due-(1.-far)*.5-clod.z*.5);

@@ -56,8 +56,9 @@ export class Ground {
   /** `reliefs`: `{x, y, z, yaw, scale, map}`; `pits`: `{x, z, yaw, w, d}`. */
   constructor({ reliefs = [], pits = [] } = {}) {
     this.tiles = new Map();
-    this.pits = pits.map((pit) => ({
+    this.pits = pits.map((pit, index) => ({
       ...pit,
+      index,
       c: Math.cos(pit.yaw),
       s: Math.sin(pit.yaw),
     }));

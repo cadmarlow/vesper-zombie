@@ -7,7 +7,8 @@
 // markings and bare fingers are painted out, and the night is painted on it.
 // Motion: walks and runs captured at Carnegie Mellon, through the tools of the
 // horde but without an injury; the rest from the Quaternius Universal Animation
-// Library 1 and 2 (CC0). The arms and the aim belong to the game.
+// Library 1 (CC0). The arms and the aim belong to the game, which borrows the
+// crawl of a teammate from the clips of the horde.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -34,7 +35,7 @@ import {
   readTargetSkeleton,
   retarget,
 } from "../horde/retarget.mjs";
-import { UAL_MAP, UE_MAP } from "../horde/sources.mjs";
+import { UAL_MAP } from "../horde/sources.mjs";
 import { rasterizeUV } from "../horde/uvraster.mjs";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname),
@@ -304,16 +305,11 @@ const CLIPS = {
   Crouch: { library: 1, clip: "Crouch_Idle_Loop", loop: true },
   Kneel: { library: 1, clip: "Fixing_Kneeling", loop: true },
   Fall: { library: 1, clip: "Death01" },
-  Rise: { library: 2, clip: "LayToIdle" },
 };
 const LIBRARIES = {
   1: {
     file: "quaternius/ual1/Animation Library[Standard]/Godot/AnimationLibrary_Godot_Standard.glb",
     map: UAL_MAP,
-  },
-  2: {
-    file: "quaternius/ual2/Universal Animation Library 2 [Standard]/Unreal-Godot/UAL2_Standard.glb",
-    map: UE_MAP,
   },
 };
 

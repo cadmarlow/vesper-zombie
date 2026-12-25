@@ -236,9 +236,10 @@ export const cinematicShader = {
       return vec3(near,next-near,own);
     }
     vec3 buried(vec3 c,vec2 p,float earth){
-      vec2 q=mat2(.82,-.57,.57,.82)*p+.09*(vec2(stains(p*8.),stains(p*8.+19.))-.5);
+      // The clods are out of shape, the grains they are made of are not.
+      vec2 g=mat2(.82,-.57,.57,.82)*p,q=g+.09*(vec2(stains(p*8.),stains(p*8.+19.))-.5);
       vec3 clod=grains(q*3.6),lump=grains(q*10.+.2*vec2(stains(q*26.),stains(q*26.+7.)));
-      float grit=stains(q*58.)*.5+stains(q.yx*131.+3.)*.32+stains(q*263.)*.18;
+      float grit=stains(g*58.)*.42+stains(g.yx*131.+3.)*.34+stains(g*263.)*.24;
       float far=smoothstep(.05,1.,length(p)),due=earth*1.18;
       float a=smoothstep(0.,.16,due-(1.-far)*.5-clod.z*.5);
       float b=smoothstep(0.,.1,due-(1.-far)*.45-lump.z*.5-.02);

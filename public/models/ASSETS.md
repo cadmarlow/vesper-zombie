@@ -2,7 +2,7 @@
 
 `survivor.glb` is the teammate of co-op games, new in version 7.0.0. It is a modified [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) avatar, Professions/Police_Male_02 (MIT license, © 2020 Microsoft; notice in `public/licenses/ROCKETBOX-MIT.txt`): markings painted out, clothes darkened, hands closed on a weapon. The helmet lamp, the chest camera, the light sticks and the arm bands are original models. `scripts/survivor/build.mjs` builds it.
 
-Walks and runs come from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, funded by NSF EIA-0196217), trials 132_18, 35_18 and 104_37. Idles, falls and rises come from the Quaternius Universal Animation Library 1 and 2 (CC0 1.0). The aim, the grip of both hands and the feet are computed in game.
+Walks and runs come from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, funded by NSF EIA-0196217), trials 132_18, 35_18 and 104_37. Idles, the kneel and the fall come from the Quaternius Universal Animation Library 1 (CC0 1.0); on the ground a teammate borrows the clips of the horde. The aim, the grip of both hands and the feet are computed in game.
 
 The Mixamo character used until version 6.2.0 is no longer shipped. Keep the asset part of the game; do not redistribute it as a standalone asset library.
 

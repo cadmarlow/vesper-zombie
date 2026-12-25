@@ -240,9 +240,8 @@ const CAST = [
 const NEAREST = 4;
 
 export class Keepers {
-  /** `serial`: tells apart the graves of a level, and who comes out of them. */
-  constructor({ run, view, sound }, grave, serial = 0) {
-    Object.assign(this, { run, view, sound, grave, serial });
+  constructor({ run, view, sound }, grave) {
+    Object.assign(this, { run, view, sound, grave });
     this.parts = run.touch ? CAST.slice(0, NEAREST) : CAST;
     this.bodies = [];
     /** Metres between the lens and the nearest face. */
@@ -259,7 +258,9 @@ export class Keepers {
   dig() {
     const i = this.bodies.length,
       part = this.parts[i],
-      model = zombieModel(part.type, this.detail, 9100 + this.serial * 17 + i);
+      // Each grave of a level has its own, the same for everybody.
+      seed = 9100 + (this.grave.pit.index ?? 0) * 17 + i,
+      model = zombieModel(part.type, this.detail, seed);
     setSurfaceQuality(
       model,
       this.view.surfaceQuality ?? this.run.settings.quality,

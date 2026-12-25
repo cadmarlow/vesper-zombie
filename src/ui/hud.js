@@ -8,6 +8,17 @@ const BLEEDOUT = 45;
 const timecode = (t) =>
   `${String(Math.floor(t / 3600)).padStart(2, "0")}:${formatTime(t % 3600)}`;
 
+/** What a teammate is up to, in the words of the list. */
+function conditionOf(p, ward) {
+  if (p.away) return "ABSENT · PLACE GARDÉE";
+  if (p.dead) return `ÉLIMINÉ · PROCHAIN${ward ? " OBJECTIF" : "E VAGUE"}`;
+  if (p.down)
+    return `À TERRE · ${Math.ceil(p.rescue?.remaining ?? BLEEDOUT)} S`;
+  if (p.buried) return "DANS LA FOSSE";
+  if (p.paused) return "EN PAUSE";
+  return p.healing ? "SE SOIGNE" : p.weapon;
+}
+
 /** Receives serializable HUD data; never reaches into the game or Three.js. */
 export function createHUD() {
   const reliquary = createReliquaryHUD();
@@ -89,7 +100,7 @@ export function createHUD() {
       (h.team || [])
         .map(
           (p) =>
-            `<div class="${p.away ? "away" : p.down ? "down" : p.paused ? "paused" : ""}"><span>${escapeHtml(p.name)}</span><i><b style="width:${Math.max(0, Math.min(100, (p.health / p.maxHealth) * 100))}%"></b></i><small>${p.away ? "ABSENT · PLACE GARDÉE" : p.dead ? (ward ? "ÉLIMINÉ · PROCHAIN OBJECTIF" : "ÉLIMINÉ · PROCHAINE VAGUE") : p.down ? `À TERRE · ${Math.ceil(p.rescue?.remaining ?? BLEEDOUT)} S · ${p.distance} M` : p.paused ? "EN PAUSE" : p.weapon}</small></div>`,
+            `<div class="${p.away ? "away" : p.down || p.buried ? "down" : p.paused ? "paused" : ""}"><span>${escapeHtml(p.name)}</span><i><b style="width:${Math.max(0, Math.min(100, (p.health / p.maxHealth) * 100))}%"></b></i><small>${conditionOf(p, ward)}</small></div>`,
         )
         .join(""),
     );
@@ -201,7 +212,7 @@ export function createHUD() {
       $("#boss-fill").style.width =
         `${(h.boss.reduce((a, b) => a + b.health, 0) / h.boss.reduce((a, b) => a + b.max, 0)) * 100}%`;
     }
-    $("#interaction").classList.toggle("hidden", !h.interaction);
+    $("#interaction").classList.toggle("hidden", !h.interaction || rescuing);
     $("#interaction kbd").textContent = h.gamepad ? "X" : "E";
     $("#interaction span").textContent = h.interaction || "";
     $("#reload-bar").classList.toggle("hidden", h.reload === null);

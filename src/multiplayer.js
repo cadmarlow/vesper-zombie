@@ -23,7 +23,7 @@ import { REMEDY } from "./content/services.js";
 import { beginAssaultWave } from "./game/assault-director.js";
 import { deathDuration } from "./game/enemy-presentation.js";
 import { armed, aside, running } from "./game/condition.js";
-import { EYES } from "./game/footing.js";
+import { EYES, sunken } from "./game/footing.js";
 import { aimHeld, fireHeld } from "./game/input.js";
 import { releaseZombie } from "./creatures.js";
 
@@ -202,7 +202,11 @@ export class Session {
       {
         id: this.id,
         position: g.run.player.position,
-        alive: !g.run.downed && g.run.player.health > 0 && !aside(g.run),
+        alive:
+          !g.run.downed &&
+          !g.run.burial &&
+          g.run.player.health > 0 &&
+          !aside(g.run),
         local: true,
         crouched: g.run.player.crouched,
         sprinting: g.run.player.sprinting,
@@ -212,7 +216,7 @@ export class Session {
       list.push({
         id: p.id,
         position: new T.Vector3(p.tx, p.ty, p.tz),
-        alive: this.standing(p) && !this.absent(p),
+        alive: this.standing(p) && !this.absent(p) && !sunken(p.ty),
         local: false,
         yaw: p.tyaw,
         pitch: p.pitch,
@@ -507,6 +511,8 @@ export class Session {
       maxHealth: p.maxHealth,
       down: !!(p.flags & FLAGS.DOWN),
       dead: !!(p.flags & FLAGS.DEAD),
+      buried: this.standing(p) && sunken(p.ty),
+      healing: !!(p.flags & FLAGS.HEALING),
       away: this.lost(p),
       paused: !!(p.flags & FLAGS.PAUSED) && !this.lost(p),
       rescue: this.rescue?.status(p.id),

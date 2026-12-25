@@ -97,7 +97,7 @@ export class BurialSystem {
     view.viewModel?.stop();
     view.viewModel?.holster(0.42);
     this.release();
-    this.keepers = new Keepers(this, grave, run.world.pits.indexOf(pit) + 1);
+    this.keepers = new Keepers(this, grave);
     this.sound.place?.play("gasp", { gain: 0.55, rate: 1.15, echo: 0 });
     this.commands.updateHUD();
   }
@@ -227,9 +227,19 @@ export class BurialSystem {
       { edge, grave } = run.burial;
     this.cancel();
     if (!run.session) return this.commands.end(false, { cause: "grave" });
-    const { obstacles, ground, spawn } = run.world;
-    const place = besidePit(grave.pit, edge, ground, obstacles) || spawn;
-    this.commands.stand(place.x, place.z);
+    const { obstacles, ground, spawn } = run.world,
+      others = run.session.everyone().filter((p) => !p.local);
+    const place = besidePit(
+      grave.pit,
+      edge,
+      ground,
+      obstacles,
+      others.map((p) => p.position),
+    );
+    const { x, z } = place || spawn;
+    this.commands.stand(x, z);
+    // Their legs towards the hole they crawled out of.
+    if (place) this.input.yaw = place.yaw;
     this.input.pitch = 0;
     this.commands.down({
       title: "La fosse vous a recraché",
