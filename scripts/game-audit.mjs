@@ -75,9 +75,15 @@ export async function openGameAudit(
       return start.apply(this, args);
     };
     if (!blind) return;
-    const { loop } = Game.prototype;
+    const { loop } = Game.prototype,
+      blinded = new WeakSet();
     Game.prototype.loop = function (now) {
-      this.view.composer.render = () => {};
+      const { composer } = this.view;
+      // Once: a check may count the pictures that would have been drawn.
+      if (!blinded.has(composer)) {
+        blinded.add(composer);
+        composer.render = () => {};
+      }
       return loop.call(this, now);
     };
   }, !!process.env.VESPER_BLIND);

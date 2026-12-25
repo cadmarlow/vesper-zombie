@@ -208,9 +208,12 @@ try {
         const file = `${out}/${profile}-${map}-${kind}-${n}.png`;
         await page.screenshot({ path: file });
         report.views.push({ profile, map, kind, file, ...view });
-        // Nobody wired the Reliquary: no pilot, and a light that breathes.
+        // Nobody wired the Reliquary: no pilot, and a light that breathes. The
+        // serum posts live on a battery: their lamp says that they work.
         const powered =
-          kind === "box" ? view.level > 0.2 : view.level > 0.5 && view.pilot;
+          kind === "box"
+            ? view.level > 0.2
+            : view.level > 0.5 && view.pilot === (kind !== "serum");
         if (!captureOnly)
           check(
             `${profile}/${map}/${kind} ${n}: physical machine is powered`,

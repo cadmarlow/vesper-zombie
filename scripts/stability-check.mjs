@@ -216,7 +216,7 @@ try {
       { act } = p.model.userData.motion;
     return (
       p.model.visible &&
-      act?.name === "Fall" &&
+      ["Drop", "Prone"].includes(act?.name) &&
       act.time > 0.5 &&
       document.querySelector("#team-list").textContent.includes("À TERRE")
     );

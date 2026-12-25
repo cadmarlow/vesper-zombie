@@ -3,6 +3,52 @@
 // are also published in version.json so an open game can announce them.
 export const RELEASES = [
   {
+    version: "7.0.0",
+    date: "2026-12-25",
+    title: "La terre s’ouvre",
+    tagline: "Sautez par-dessus les tombes. Ou restez-y.",
+    art: "/art/abbey.webp",
+    highlights: [
+      "On saute les tombes ouvertes, on marche sur la terre remuée, on passe par-dessus les pierres",
+      "En coopération, le jeu ne s’arrête que si toute l’équipe est en pause",
+    ],
+    sections: [
+      {
+        title: "Le cimetière",
+        items: [
+          "Les tombes ouvertes sont de vrais trous, profonds d’un homme. Un saut les franchit, en marchant comme en courant.",
+          "Tombez dedans, et vous saurez pourquoi elles sont ouvertes.",
+          "Les tombes fermées, les dalles et les tas de terre se montent à pied. Les stèles, les bancs et les charrettes se passent d’un saut.",
+          "Le corps contourne les angles au lieu de s’y accrocher. Le Pavillon 13 suit les mêmes règles.",
+        ],
+      },
+      {
+        title: "Chaque balle laisse sa trace",
+        items: [
+          "Pierre, plâtre, bois, métal, terre, os ou tissu : chaque matière casse à sa façon, et chaque arme y laisse son propre trou.",
+          "Les impacts sont creux. Approchez la lampe et regardez dedans.",
+          "Les murs de l’ossuaire sont faits de vrais crânes, du sol à la voûte.",
+        ],
+      },
+      {
+        title: "Se soigner, ramasser",
+        items: [
+          "Des postes de secours vendent une dose de sérum, trois à l’Abbaye et deux au Pavillon 13. L’aiguille, c’est pour vous.",
+          "Premiers secours, munitions, essences et mort subite flottent au-dessus du sol. Chacun a sa lumière et son nom.",
+          "Les premiers secours rendent maintenant toute la santé.",
+        ],
+      },
+      {
+        title: "À plusieurs",
+        items: [
+          "La pause d’un joueur n’arrête plus les autres. Un joueur absent est vite oublié par la horde.",
+          "À terre, vous rampez et vous pouvez vider un dernier chargeur en attendant de l’aide.",
+          "Une tombe rend sa victime à terre, sur le bord : un coéquipier peut encore la relever.",
+        ],
+      },
+    ],
+  },
+  {
     version: "6.3.1",
     date: "2026-12-24",
     title: "Le téléphone tient la cadence",

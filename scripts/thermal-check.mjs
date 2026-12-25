@@ -168,6 +168,8 @@ try {
     await page.waitForTimeout(250);
     await page.evaluate(() => window.__vesper.pause());
     await page.waitForTimeout(180);
+    // Nothing to compare where nothing is drawn.
+    if (process.env.VESPER_BLIND) continue;
     const pixels = await page.evaluate(() => {
       const g = window.__vesper,
         ao = g.ao,

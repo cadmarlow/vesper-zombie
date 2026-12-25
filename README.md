@@ -1,6 +1,6 @@
 # NÉCROSE
 
-FPS de survie jouable dans le navigateur sur ordinateur et mobile. La version 6.3 propose deux modes indépendants. Choisissez un mode, puis sa difficulté. Chaque mode garde son dernier réglage tant que la page reste ouverte. Le bouton **Changer de mode** ou la touche **Échap** ramène à la sélection.
+FPS de survie jouable dans le navigateur sur ordinateur et mobile. La version 7.0 propose deux modes indépendants. Choisissez un mode, puis sa difficulté. Chaque mode garde son dernier réglage tant que la page reste ouverte. Le bouton **Changer de mode** ou la touche **Échap** ramène à la sélection.
 
 | Mode | Carte | Joueurs | Objectif |
 | --- | --- | --- | --- |
@@ -9,13 +9,21 @@ FPS de survie jouable dans le navigateur sur ordinateur et mobile. La version 6.
 
 Les sauvegardes locales des versions précédentes restent lisibles. Seuls les records des deux cartes jouables sont affichés dans les archives.
 
+## Se déplacer, se soigner
+
+Ces règles valent sur les deux cartes.
+
+- On monte à pied sur ce qu’un genou peut lever : tombes fermées, dalles, tas de terre, marches, gravats. **Maj** fait passer par-dessus ce qui est plus haut (stèle, banc, charrette, lit). Rien ne se franchit au-delà de 1,36 m.
+- Une tombe ouverte se saute. En marchant, on vacille un instant au bord avant de tomber : reculez. Au fond, personne ne remonte. En solo, la partie est perdue ; en coopération, la terre rend le joueur au bord du trou, à terre, et un coéquipier peut le relever.
+- Les **postes de secours**, des armoires blanches à croix rouge, vendent une dose de sérum : 500 essences à l’Abbaye (trois postes), 300 au Pavillon 13 (deux postes). Elle rend toute la santé en deux secondes et demie et réduit les coups d’un tiers pendant 20 secondes. L’injection dure 3,2 secondes, les deux mains prises ; un coup reçu ne l’arrête pas, une mise à terre la rembourse si l’aiguille n’a rien donné.
+
 ## Pavillon 13
 
 Choisissez **Survival**, réglez la difficulté puis cliquez sur **Jouer solo**. Suivez les panneaux vers les deux disjoncteurs, rétablissez le courant puis cherchez le badge dans la chambre froide. Le premier circuit déclenche le confinement des ailes. Repassez par l’accueil pour atteindre l’autre aile. Au retour, attendez le voyant vert et actionnez la sortie.
 
 - Un infecté au repos peut réagir à votre lampe, à un sprint ou à un coup de feu. Avancez accroupi, lampe éteinte, pour rester discret. Un casque aide à repérer les pas derrière une porte.
 - Décalez-vous dès que le coureur se ramasse. En cas de saisie, frappez vite au couteau avec **V**, le clic du stick droit ou la touche tactile du couteau.
-- La santé ne se régénère pas. Les armoires murales à usage unique donnent 50 PV ou 12 cartouches.
+- La santé ne se régénère pas. Les armoires murales à usage unique donnent 50 PV ou 12 cartouches ; les postes de secours se paient.
 - Le niveau de difficulté change les réserves de départ, la pression de la horde et la durée de l’alarme. Comptez 12 secondes en Éclaireur, 18 en Survivant et 24 en Cauchemar.
 - Les secousses de caméra se désactivent dans les paramètres. Le pavillon contient des éclairages intermittents et des sons soudains.
 
@@ -54,6 +62,7 @@ Le relais écoute sur le port 8787. Choisir un mode, puis **Coop 2–4**, créer
 | Déplacement / caméra            | ZQSD ou WASD / souris    | Stick gauche / stick droit         |
 | Visée / tir                     | Clic droit / clic gauche | LT / RT                            |
 | Course / accroupissement / saut | Espace / C / Maj         | Clic stick gauche / B / A          |
+| Franchir un obstacle            | Maj, face à lui          | A, face à lui                      |
 | Recharger / interagir           | R / E                    | X selon le contexte                |
 | Réanimer un allié               | Maintenir E              | Maintenir X                        |
 | Changer d’arme                  | 1, 2 ou molette          | Y                                  |
@@ -65,7 +74,9 @@ Le relais écoute sur le port 8787. Choisir un mode, puis **Coop 2–4**, créer
 
 Pour jouer à la manette, connectez-la au Mac, lancez une partie puis appuyez sur un bouton avec l’onglet du jeu au premier plan. Le guide intégré détaille aussi les commandes tactiles.
 
-Les réglages et records sont enregistrés dans le navigateur. Chaque joueur a ses armes, atouts et essences. L’équipe partage les portes, le courant, le Reliquaire et l’extraction. Un joueur à terre revient à la vague suivante. La partie se termine si toute l’équipe tombe.
+Les réglages et records sont enregistrés dans le navigateur. Chaque joueur a ses armes, atouts et essences. L’équipe partage les portes, le courant, le Reliquaire et l’extraction. Un joueur éliminé revient à la vague suivante. La partie se termine si toute l’équipe tombe.
+
+En coopération, la pause n’appartient qu’à celui qui l’ouvre : les autres continuent, et le jeu ne s’arrête que lorsque toute l’équipe est en pause. La horde oublie en trois secondes un joueur resté derrière son menu. S’il ne reste que lui debout, elle revient au bout de 25 secondes, et la partie est perdue 90 secondes plus tard sans personne aux commandes.
 
 ## Version 5.4 — Ateliers et Rituels
 
@@ -75,7 +86,7 @@ Acheter un atout déclenche un rituel de 2,75 secondes : arme abaissée, bouteil
 
 Le **Reliquaire — Projet IX** est un coffre creux en bois patiné et métal, avec couvercle voûté, doubles verrous et chambre d’induction. Son tirage de 4,8 secondes passe de l’éveil au défilement puis au ralentissement final. Lumière, particules et accord sonore suivent la rareté du résultat. Une fiche contextuelle indique les statistiques, l’arme remplacée et les 18 secondes disponibles ; le sceau au sol se vide et l’arme redescend à l’approche de l’expiration. Prix : 950 essences. Le tirage et la récupération restent décidés par l’hôte en coopération. Vérification dédiée : `npm run test:reliquary` (Abbaye, bureau et mobile, captures dans `artifacts/reliquary/`).
 
-Les quatre bonus au sol sont des objets 3D : trousse médicale, caisse de cartouches, médaillons ×2 et crâne dans son reliquaire. Chaque distributeur d’atout possède sa carrosserie, son emblème, ses instruments et ses plaques de prix. Les vitrines et témoins suivent le courant. Les modèles disposent de versions allégées sur mobile et sont également utilisés en coopération.
+Les bonus laissés par les morts ont été refaits pour la 7.0 : trousse de secours, caisse de cartouches, médaillons ×2 et crâne. Ils flottent au-dessus du sol sous leur propre lumière (rouge, orange, bleu, vert), et leur nom s’affiche à l’approche. Chaque distributeur d’atout possède sa carrosserie, son emblème, ses instruments et ses plaques de prix. Les vitrines et témoins suivent le courant. Les modèles disposent de versions allégées sur mobile et sont également utilisés en coopération.
 
 Les assauts arrivent par groupes, avec des poussées frontales, des pinces et du harcèlement à partir de la manche 4. Certains Affamés anticipent brièvement votre trajectoire : changer de direction peut les tromper. Les Rémanents débordent et les Porte-peste prennent temporairement position. Les bonds et crachats s’espacent, les cibles sont plus stables en coopération et les nouvelles actions spéciales laissent un court répit après des dégâts ou une mise à terre.
 
@@ -124,7 +135,7 @@ Le client est un site statique : `npm ci`, `npm run build`, publier `dist/`. La 
 
 La coopération nécessite un relais WebSocket distinct. `railway.json` et `nixpacks.toml` lancent `node server/index.js`, avec le port fourni par `PORT`. Le dossier `server/` peut également être déployé seul. La route HTTP `/` donne l’état du relais. Définir **`VITE_RELAY_URL=wss://adresse-du-relais` avant le build du client**. Sans cette variable, la coopération distante n’est pas configurée ; le solo reste disponible.
 
-Pour la version 6.3, publier le client et le relais ensemble : tous deux utilisent le protocole **5**. Le relais accepte les deux cartes et reprend les choix de l’hôte. Le relais garde ses salons en mémoire : un redémarrage les ferme, parties en cours comprises. Il héberge la communication ; la simulation reste sur le navigateur de l’hôte. Les essais locaux ne mesurent pas la capacité d’une infrastructure déployée ni les performances d’un téléphone physique.
+Pour la version 7.0, publier le client et le relais ensemble : tous deux utilisent le protocole **6**. Le relais accepte les deux cartes et reprend les choix de l’hôte. Le relais garde ses salons en mémoire : un redémarrage les ferme, parties en cours comprises. Il héberge la communication ; la simulation reste sur le navigateur de l’hôte. Les essais locaux ne mesurent pas la capacité d’une infrastructure déployée ni les performances d’un téléphone physique.
 
 ## L’armurerie — 5.0.0
 
@@ -179,6 +190,6 @@ L'état des membres est transmis aux invités en coopération (champ facultatif)
 
 ## Réanimation et bande-son
 
-En coopération, un joueur à terre reste visible et peut être réanimé pendant 45 secondes. Approchez-vous à moins de 2,5 m, puis maintenez **E** sur ordinateur ou le bouton de réanimation sur mobile pendant trois secondes. Relâcher, tirer, quitter la portée ou recevoir des dégâts interrompt la progression. Le joueur revient sur place avec la moitié de sa santé et trois secondes de protection. Après élimination, il revient à la prochaine vague, ou au prochain objectif au Pavillon 13, si son équipe survit.
+En coopération, un joueur à terre peut être réanimé pendant 45 secondes. En attendant, il rampe sur les coudes et tire : une seule arme, un seul chargeur. Relevé, il retrouve le reste de son équipement. Approchez-vous à moins de 2,5 m, puis maintenez **E** sur ordinateur ou le bouton de réanimation sur mobile pendant trois secondes. Relâcher, tirer, quitter la portée ou recevoir des dégâts interrompt la progression. Le joueur revient sur place avec la moitié de sa santé et trois secondes de protection. Après élimination, il revient à la prochaine vague, ou au prochain objectif au Pavillon 13, si son équipe survit.
 
 Les cinq morceaux originaux sont dans `public/music/`. Une nouvelle partie choisit aléatoirement un morceau différent du précédent. Le menu Réglages permet de choisir un titre et son volume pendant la partie ; un titre choisi reste sélectionné. La musique est diffusée par un seul lecteur, sans décoder les cinq morceaux en mémoire.
