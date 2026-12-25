@@ -66,7 +66,7 @@ export class Site {
     this.world = world;
     this.plan = plan;
     this.random = rng(world.definition.seed * 31 + 7);
-    this.ground = groundMap(plan, siteGround.size);
+    this.ground = groundMap(plan, siteGround.size, world.ground);
     setGround(this.ground);
     this.buildShell();
     this.decor = new DecorSet(world.root, kit, mobile);

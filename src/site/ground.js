@@ -1,3 +1,4 @@
+import { FLAT } from "../ground.js";
 import { clamp } from "../logic.js";
 
 /** Metres encoded by a full red channel. */
@@ -24,6 +25,8 @@ function lattice(random, n = 64) {
 
 const TALL = 2.2,
   CONTACT = 0.6;
+/** Dirt and shade at this distance from what touches the ground. */
+const contact = (distance) => Math.round((1 - smooth(0, 0.46, distance)) * 255);
 
 /** Shortest distance to a set of solids, over a window of the map. */
 function distances(map, solids, [c0, r0, c1, r1]) {
@@ -59,8 +62,52 @@ function distances(map, solids, [c0, r0, c1, r1]) {
       const i = (r - r0) * columns + c - c0,
         at = (r * map.size + c) * 4;
       map.data[at] = Math.round((far[i] / REACH) * 255);
-      map.data[at + 2] = Math.round((1 - smooth(0, 0.46, near[i])) * 255);
+      map.data[at + 2] = Math.max(contact(near[i]), map.heaped[at / 4]);
     }
+}
+
+/** What lies on the floor and raises it by this much gathers dirt too. */
+const HEAPED = 0.03;
+/**
+ * Contact of everything feet walk over: heaps, slabs, shrouds. None of it ever
+ * moves.
+ */
+function heapedOn({ cell, size, x: x1, z: z1 }, ground) {
+  const field = new Uint8Array(size * size),
+    around = Math.ceil(CONTACT / cell),
+    side = 2 * around + 1;
+  const spot = Uint8Array.from({ length: side * side }, (_, i) =>
+    contact(
+      Math.hypot((i % side) - around, Math.floor(i / side) - around) * cell,
+    ),
+  );
+  const within = (v) => clamp(v, around, size - 1 - around);
+  for (const { x, z, reach } of ground.heaps) {
+    const c0 = within(Math.floor((x - reach - x1) / cell) - 1),
+      r0 = within(Math.floor((z - reach - z1) / cell) - 1),
+      c1 = within(Math.ceil((x + reach - x1) / cell) + 1),
+      r1 = within(Math.ceil((z + reach - z1) / cell) + 1),
+      n = c1 - c0 + 1;
+    const raised = new Uint8Array(n * (r1 - r0 + 1));
+    for (let r = r0, i = 0; r <= r1; r++)
+      for (let c = c0; c <= c1; c++, i++)
+        raised[i] =
+          ground.height(x1 + (c + 0.5) * cell, z1 + (r + 0.5) * cell) > HEAPED;
+    for (let i = 0; i < raised.length; i++) {
+      // Its outline is enough: the rest hides the floor.
+      if (!raised[i]) continue;
+      if (raised[i - 1] && raised[i + 1] && raised[i - n] && raised[i + n])
+        continue;
+      const first =
+        (r0 + Math.floor(i / n) - around) * size + c0 + (i % n) - around;
+      for (let v = 0, k = 0; v < side; v++)
+        for (let u = 0; u < side; u++, k++) {
+          const at = first + v * size + u;
+          if (spot[k] > field[at]) field[at] = spot[k];
+        }
+    }
+  }
+  return field;
 }
 
 /**
@@ -69,10 +116,10 @@ function distances(map, solids, [c0, r0, c1, r1]) {
  *   R distance to the nearest tall obstacle (walls, piers), 0 to REACH metres:
  *     lamps march through it to cast shadows, corners darken with it
  *   G standing water, 0.5 at the shore
- *   B contact: dirt and shade along walls and under furniture
+ *   B contact: dirt and shade along walls, under furniture, around heaps
  *   A soaked or burnt ground, painted by the plan
  */
-export function groundMap(plan, size) {
+export function groundMap(plan, size, ground = FLAT) {
   const { x1, z1, x2, z2 } = plan.bounds;
   const cell = Math.max(x2 - x1, z2 - z1) / size;
   const map = {
@@ -82,6 +129,7 @@ export function groundMap(plan, size) {
     x: x1,
     z: z1,
   };
+  map.heaped = heapedOn(map, ground);
   distances(map, plan.solids, [0, 0, size - 1, size - 1]);
   const noise = lattice(plan.random);
   const blot = (channel, { x, z, rx, rz, depth }) => {

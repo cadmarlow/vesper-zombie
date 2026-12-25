@@ -12,6 +12,9 @@ const SQUARE = 0.1,
   STEP = 0.01;
 /** Side of the squares that tell which heaps lie around a point. */
 const TILE = 3;
+/** Metres between two looks along a shot: over bare ground, over a heap. */
+const BARE = 0.3,
+  CLOSE = 0.06;
 
 const maps = new Map();
 /** The bytes of a height map, read once however many times it is placed. */
@@ -21,7 +24,8 @@ function readMap(relief) {
     const heights = Uint8Array.from(atob(relief.heights), (c) =>
       c.charCodeAt(0),
     );
-    map = { ...relief, heights, d: heights.length / relief.w };
+    const peak = STEP * heights.reduce((a, b) => Math.max(a, b), 0);
+    map = { ...relief, heights, peak, d: heights.length / relief.w };
     maps.set(relief, map);
   }
   return map;
@@ -53,9 +57,15 @@ function within({ x, z, c, s }, px, pz) {
 }
 
 export class Ground {
-  /** `reliefs`: `{x, y, z, yaw, scale, map}`; `pits`: `{x, z, yaw, w, d}`. */
+  /**
+   * `reliefs`: `{x, y, z, yaw, scale, map}`; `pits`: `{x, z, yaw, w, d,
+   * depth}`.
+   */
   constructor({ reliefs = [], pits = [] } = {}) {
     this.tiles = new Map();
+    this.heaps = [];
+    /** Nothing rises higher. */
+    this.peak = 0;
     this.pits = pits.map((pit, index) => ({
       ...pit,
       index,
@@ -71,6 +81,7 @@ export class Ground {
         c: Math.cos(yaw),
         s: Math.sin(yaw),
       };
+      this.peak = Math.max(this.peak, heap.y + map.peak * scale);
       const reach =
         scale *
         Math.max(
@@ -79,6 +90,7 @@ export class Ground {
           Math.hypot(map.x, map.z + map.d * SQUARE),
           Math.hypot(map.x + map.w * SQUARE, map.z + map.d * SQUARE),
         );
+      this.heaps.push({ x: heap.x, z: heap.z, reach });
       const tile = (v) => Math.floor(v / TILE);
       for (let r = tile(heap.z - reach); r <= tile(heap.z + reach); r++)
         for (let c = tile(heap.x - reach); c <= tile(heap.x + reach); c++) {
@@ -88,11 +100,12 @@ export class Ground {
         }
     }
   }
+  heapsAt(x, z) {
+    return this.tiles.get(Math.floor(z / TILE) * 4096 + Math.floor(x / TILE));
+  }
   /** Height of the ground at a point; open graves are not looked at. */
   height(x, z) {
-    const heaps = this.tiles.get(
-      Math.floor(z / TILE) * 4096 + Math.floor(x / TILE),
-    );
+    const heaps = this.heapsAt(x, z);
     let height = 0;
     if (heaps)
       for (const heap of heaps) {
@@ -102,6 +115,40 @@ export class Ground {
         if (h > 0) height = Math.max(height, h + heap.y);
       }
     return height;
+  }
+  /**
+   * Metres that a shot goes before the ground stops it: the flat of the level,
+   * the side of a heap, or what closes an open grave. `most` when it is never
+   * reached.
+   */
+  until(from, way, most) {
+    if (way.y > -1e-3) return most;
+    const flat = -from.y / way.y,
+      end = Math.min(flat, most),
+      run = Math.hypot(way.x, way.z);
+    for (let t = Math.max(0, (this.peak - from.y) / way.y); t < end;) {
+      const x = from.x + way.x * t,
+        z = from.z + way.z * t,
+        heaps = this.heapsAt(x, z);
+      if (heaps && this.height(x, z) > from.y + way.y * t) return t;
+      t += (heaps ? CLOSE : BARE) / Math.max(run, -way.y);
+    }
+    if (flat > most) return most;
+    const x = from.x + way.x * flat,
+      z = from.z + way.z * flat,
+      pit = this.pitAt(x, z);
+    if (!pit) return flat;
+    // Down the hole: its bottom, or the first of its walls.
+    const [u, v] = within(pit, x, z),
+      along = [way.x * pit.c - way.z * pit.s, way.x * pit.s + way.z * pit.c];
+    let deeper = pit.depth / -way.y;
+    for (const [at, speed, half] of [
+      [u, along[0], pit.w / 2],
+      [v, along[1], pit.d / 2],
+    ])
+      if (Math.abs(speed) > 1e-6)
+        deeper = Math.min(deeper, (Math.sign(speed) * half - at) / speed);
+    return Math.min(most, flat + deeper);
   }
   /** The open grave under a point; `margin` widens its mouth. */
   pitAt(x, z, margin = 0) {

@@ -17,6 +17,7 @@ import { armed, standing } from "./condition.js";
 import { aimHeld } from "./input.js";
 
 import { WEAPONS, ENEMIES } from "../config.js";
+import { FLAT } from "../ground.js";
 import { along } from "../ground-squares.js";
 import { roundOf } from "../content/impacts.js";
 import { THROW } from "../content/rules.js";
@@ -544,12 +545,11 @@ export class CombatSystem {
       const origin = this.view.camera.position.clone();
       const impact = {};
       let distance = this.obstacleDistance(origin, direction, 90, impact);
-      if (direction.y < -0.001) {
-        const ground = -origin.y / direction.y;
-        if (ground < distance) {
-          distance = ground;
-          impact.normal = new T.Vector3(0, 1, 0);
-        }
+      const { ground = FLAT } = this.run.world,
+        until = ground.until(origin, direction, distance);
+      if (until < distance) {
+        distance = until;
+        impact.obstacle = null;
       }
       ray.set(origin, direction);
       // Every body the ray crosses before the wall, nearest first.

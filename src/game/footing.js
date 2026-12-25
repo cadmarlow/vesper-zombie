@@ -52,15 +52,72 @@ function free(x, z, from, obstacles, feet, step) {
   return true;
 }
 
-/** Moves along the ground and slides against whatever stops these feet. */
+/** What only catches a shoulder is walked around: metres to step aside. */
+const SHOULDER = 0.5;
+/**
+ * The step aside that takes a body stopped at (x, z) around the end of what
+ * stands there, 0 when it is too long. `across`: the body was going along x.
+ * `drift`: the way it already slides, that it keeps.
+ */
+function aside(x, z, from, across, drift, pace, obstacles, feet, step) {
+  let up = 0,
+    down = 0;
+  for (const o of near(obstacles, x, z, RADIUS)) {
+    if (!inside(x, z, o, RADIUS) || !stops(o, feet, step)) continue;
+    const off = across ? z - o.z : x - o.x,
+      half = (across ? o.d : o.w) / 2 + RADIUS + 1e-3;
+    up = Math.max(up, half - off);
+    down = Math.max(down, half + off);
+  }
+  const way = drift ? Math.sign(drift) : up <= down ? 1 : -1,
+    left = way > 0 ? up : down;
+  if (!left || left > SHOULDER) return 0;
+  // The less there is to clear, the less it slows down.
+  const s = way * Math.min(left, pace * (0.9 - left));
+  const clear = across
+    ? free(from.x, from.z + s, from, obstacles, feet, step)
+    : free(from.x + s, from.z, from, obstacles, feet, step);
+  return clear ? s : 0;
+}
+
+/**
+ * Moves along the ground, slides against whatever stops these feet, and goes
+ * around the corners that would only catch a shoulder.
+ */
 export function moveFeet(position, dx, dz, obstacles, feet, step) {
-  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.2));
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.2)),
+    sx = dx / steps,
+    sz = dz / steps;
   for (let i = 0; i < steps; i++) {
     const { x, z } = position;
-    if (free(x + dx / steps, z, position, obstacles, feet, step))
-      position.x += dx / steps;
-    if (free(position.x, z + dz / steps, position, obstacles, feet, step))
-      position.z += dz / steps;
+    const alongX = free(x + sx, z, position, obstacles, feet, step);
+    if (alongX) position.x += sx;
+    const alongZ = free(position.x, z + sz, position, obstacles, feet, step);
+    if (alongZ) position.z += sz;
+    if (!alongX && Math.abs(sx) > Math.abs(sz) * 2)
+      position.z += aside(
+        x + sx,
+        position.z,
+        position,
+        true,
+        alongZ ? sz : 0,
+        Math.abs(sx),
+        obstacles,
+        feet,
+        step,
+      );
+    else if (!alongZ && Math.abs(sz) > Math.abs(sx) * 2)
+      position.x += aside(
+        position.x,
+        z + sz,
+        position,
+        false,
+        alongX ? sx : 0,
+        Math.abs(sz),
+        obstacles,
+        feet,
+        step,
+      );
   }
   return position;
 }

@@ -299,6 +299,33 @@ test("a host behind another page is replaced, a guest is not", async (t) => {
   assert.equal((await replaced).id, guest.id);
 });
 
+test("a phone in a pocket hands the run over sooner than a computer", async (t) => {
+  const { room } = await open(t, { hostMs: 5000, phoneMs: 60 });
+  const start = async (phone) => {
+    const [host, guest] = await room("Alpha", "Bravo");
+    const started = [host, guest].map((net) => next(net, "start"));
+    host.start();
+    const [{ run }] = await Promise.all(started);
+    const gone = [host, guest].map((net) => next(net, "go"));
+    for (const net of [host, guest]) {
+      net.run = run;
+      net.ready(run, phone && net === host);
+    }
+    await Promise.all(gone);
+    return [host, guest];
+  };
+  const [phone, mate] = await start(true),
+    replaced = next(mate, "host");
+  phone.send({ t: "view", hidden: true });
+  assert.equal((await replaced).id, mate.id);
+  // A computer goes on behind another window: it is given its time.
+  const [computer, other] = await start(false),
+    heard = listen(other, "host");
+  computer.send({ t: "view", hidden: true });
+  await pause(200);
+  assert.deepEqual(heard, []);
+});
+
 test("a run played alone waits for a reload, until it is given up", async (t) => {
   const { page, run } = await open(t);
   const [host] = await run("Alpha");
