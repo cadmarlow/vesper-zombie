@@ -3,12 +3,14 @@ import {
   reliquaryCycle,
   reliquaryPhase,
 } from "../content/reliquary.js";
+import { REMEDY } from "../content/services.js";
 import { standing } from "./condition.js";
 import {
   interactionDistance,
   sharedInteractionCost,
 } from "./interaction-rules.js";
 import { belongings } from "./last-stand.js";
+import { whole } from "./serum.js";
 
 import * as T from "three";
 
@@ -47,6 +49,7 @@ export class InteractionSystem {
     if (this.run.session?.rescue?.nearby()) return;
     const i = this.nearInteraction();
     if (!i) return;
+    if (i.kind === REMEDY) return this.takeSerum(i);
     if (this.run.world.definition?.mission) {
       this.run.mapGameplay.interact(i);
       this.commands.updateHUD();
@@ -67,10 +70,7 @@ export class InteractionSystem {
       this.commands.updateHUD();
       return;
     }
-    const fail = (text) => {
-      this.emit("toast", { title: "Impossible pour le moment", text });
-      this.sound.click();
-    };
+    const fail = (text) => this.refuse(text);
     if (i.kind === "box" && i.busy) {
       if (i.offered) {
         if (this.run.session?.peer) {
@@ -192,6 +192,25 @@ export class InteractionSystem {
         if (this.commands.useTonic(i.kind, cost)) i.pulse = 1;
         else this.run.player.points += cost;
     }
+    this.commands.updateHUD();
+  }
+  refuse(text) {
+    this.emit("toast", { title: "Impossible pour le moment", text });
+    this.sound.click();
+  }
+  /** An aid post sells one dose at a time, in both modes: it is nobody else's
+   * business, so the host is not asked. */
+  takeSerum(i) {
+    const { player } = this.run,
+      cost = this.interactionCost(i);
+    if (this.run.meleeTimer > 0 || this.run.bodyCamera?.held) return;
+    if (whole(player)) return this.refuse("Vous n’êtes pas blessé.");
+    if (player.points < cost)
+      return this.refuse(`Il vous manque ${cost - player.points} essences.`);
+    if (!this.commands.useTonic(REMEDY, cost)) return;
+    player.points -= cost;
+    i.pulse = 1;
+    this.sound.purchase();
     this.commands.updateHUD();
   }
   /** Applies shared world rules identically for the local player and peers. */
@@ -318,6 +337,8 @@ export class InteractionSystem {
     if (i.kind === "map")
       return this.run.mapGameplay?.interactionText(i) || null;
     const cost = this.interactionCost(i);
+    if (i.kind === REMEDY)
+      return `${i.name} · ${whole(this.run.player) ? "Vous n’êtes pas blessé" : `${cost} essences`}`;
     let action = `${i.name} · ${cost ? `${cost} essences` : "Activer"}`;
     if (i.kind === "upgrade" && this.run.weapons[this.run.slot].level)
       action = `${i.name} ${UPGRADE.names[this.run.weapons[this.run.slot].level + 1] || ""} · ${cost} essences`;

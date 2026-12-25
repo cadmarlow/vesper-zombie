@@ -8,6 +8,7 @@ import { BRINK, Footwork } from "./footwork.js";
 import { SCENE } from "./grave.js";
 import { aimHeld, fireHeld } from "./input.js";
 import { drawLast, takeBack } from "./last-stand.js";
+import { felt, mend, wearOff } from "./serum.js";
 /** Steps a second, and how hard each one shakes the chest. */
 const GAITS = {
   crouch: [1.5, 0.42],
@@ -86,7 +87,8 @@ export class PlayerSystem {
     }
     this.run.player.health = Math.max(
       0,
-      this.run.player.health - amount * this.run.difficulty.damage,
+      this.run.player.health -
+        amount * this.run.difficulty.damage * felt(this.run),
     );
     this.run.player.lastHurt = this.run.time;
     this.run.player.invulnerable = this.run.time + 0.37;
@@ -122,6 +124,7 @@ export class PlayerSystem {
     run.meleePending = run.meleeSwing = run.throwPending = false;
     run.meleeTimer = run.throwTimer = 0;
     p.health = 0;
+    wearOff(p);
     p.crouched = p.sprinting = false;
     p.haul = 0;
     p.invulnerable = 1e9;
@@ -417,6 +420,7 @@ export class PlayerSystem {
       p.health < p.maxHealth
     )
       p.health = Math.min(p.maxHealth, p.health + dt * 9);
+    if (standing(this.run)) mend(this.run, dt);
     this.run.recoil = Math.max(0, this.run.recoil - dt * 0.65);
     this.recoverRecoil(dt, definition, length, sprint);
     this.run.lastHurtEffect = Math.max(0, this.run.lastHurtEffect - dt * 1.1);

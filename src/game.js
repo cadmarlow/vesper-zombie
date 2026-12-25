@@ -28,6 +28,8 @@ import { InteractionSystem } from "./game/interactions.js";
 import { EffectsSystem } from "./game/effects.js";
 import { SurvivalMode } from "./game/survival.js";
 import { running, standing } from "./game/condition.js";
+import { numbness } from "./game/serum.js";
+import { REMEDY } from "./content/services.js";
 import { HiddenClock } from "./game/hidden-clock.js";
 const MELEE_DURATION = 0.78,
   MELEE_CONTACT = 0.3;
@@ -460,6 +462,7 @@ export class Game {
   }
   updateHUD() {
     if (!this.run.player) return;
+    const near = this.nearInteraction();
     this.emit("hud", {
       map: this.run.map,
       sector: this.run.world.sectorAt?.(this.run.player.position),
@@ -484,10 +487,12 @@ export class Game {
         this.run.reloadTime > 0
           ? 1 - this.run.reloadTime / this.run.reloadDuration
           : null,
-      interaction: standing(this.run)
-        ? this.run.session?.rescue.prompt() ||
-          this.interactionText(this.nearInteraction())
-        : null,
+      // Nothing to offer to hands that are full.
+      interaction:
+        standing(this.run) && !this.run.tonic
+          ? this.run.session?.rescue.prompt() || this.interactionText(near)
+          : null,
+      priced: near?.kind === REMEDY,
       obstacle: standing(this.run) ? this.player.obstacle : null,
       buried: !!this.run.burial,
       reliquary: this.interactions.reliquaryHUD(),
@@ -510,6 +515,8 @@ export class Game {
         : null,
       double: Math.max(0, Math.ceil(this.run.powerups.double - this.run.time)),
       insta: Math.max(0, Math.ceil(this.run.powerups.insta - this.run.time)),
+      numb: numbness(this.run),
+      mending: this.run.player.mending > 0,
       time: this.run.time,
       slots: this.run.weapons.map((w) => ({ ...w })),
       slot: this.run.slot,

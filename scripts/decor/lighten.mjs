@@ -51,8 +51,9 @@ function lightenPart(document, mesh, primitive, scale, fine) {
   for (const [key, name] of Object.entries(NAMES))
     part[key] = primitive.getAttribute(name)?.getArray();
   part.position = Float32Array.from(part.position, (v) => v * scale);
-  // Filaments and flames are tiny, and each flame moves as a whole.
-  const lists = /^bulb/.test(primitive.getMaterial().getName())
+  // Filaments and flames are tiny, and each flame moves as a whole. What soils
+  // a lit pane is in its vertices.
+  const lists = /^(bulb|opal)/.test(primitive.getMaterial().getName())
     ? [index]
     : simplify(part, index, fine);
   let last = Infinity;

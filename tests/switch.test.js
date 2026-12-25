@@ -108,11 +108,11 @@ test("a model that cannot be read leaves its place to the stand-in", () => {
 test("a weapon received during a drink waits for the hands", () => {
   const { vm, arrive, wait, receive } = player();
   arrive("requiem");
-  vm.tonicView = { request: {}, recovered: false };
+  vm.gesture = { request: {}, recovered: false };
   receive("requiem");
   wait(1);
   assert.equal(vm.id, "vigil");
-  vm.tonicView.recovered = true;
+  vm.gesture.recovered = true;
   wait(2 * FRAME);
   assert.equal(vm.id, "requiem");
 });

@@ -1,6 +1,6 @@
 import * as T from "three";
-import { DROPS } from "../content/drops.js";
 import { MACHINES } from "../content/machines.js";
+import { REMEDY } from "../content/services.js";
 import { createReliquary, updateReliquary } from "../reliquary.js";
 import { updateBeacon } from "./beacon.js";
 import { point, surge } from "./motion.js";
@@ -25,12 +25,18 @@ export function dressed(plan, placed) {
   return { ...look, ...twins[kin.indexOf(placed) % twins.length] };
 }
 
+/** An aid post, its back to a wall: (x, z) is on it, `yaw` is where it looks. */
+export const aidPost = (plan, x, z, yaw) =>
+  plan.machine(REMEDY, x, z, yaw, { size: [0.84, 0.72, 2.1] });
+
 /**
  * Adds to a plan what its machines are made of. Fixed bodies are drawn with
- * the rest of the decor, so they must be there before the level is built.
+ * the rest of the decor, so they must be there before the level is built. A
+ * map may have others that it builds itself (src/maps/ward/layout.js).
  */
 export function furnish(plan) {
   for (const machine of plan.machines) {
+    if (!MACHINES[machine.kind]) continue;
     const look = dressed(plan, machine),
       { x, z, yaw } = machine;
     plan.prop(look.body, x, z, {
@@ -68,8 +74,6 @@ export function furnish(plan) {
     }
     plan.parts.push(...Object.values(look.parts).map(([prop]) => prop));
   }
-  // Only machines hand out supplies, and the dead of the same maps.
-  plan.parts.push(...Object.values(DROPS).map(({ prop }) => prop));
 }
 
 /** The moving parts and lamps of one `placed` machine of the plan. */
@@ -118,7 +122,9 @@ export function createMachine(world, placed, root) {
 
 const PILOT_COLOR = new T.Color(1, 0.16, 0.05),
   READY = new T.Color(0.35, 1, 0.3),
-  SPARK = new T.Color(0.62, 0.72, 1);
+  SPARK = new T.Color(0.62, 0.72, 1),
+  RED = new T.Color(1, 0.004, 0.002),
+  AMBER = new T.Color(1, 0.52, 0.09);
 
 /** Bulbs that have not burnt for years: they catch, die, and catch again. */
 function strike(age, seed) {
@@ -149,6 +155,16 @@ function crackle({ parts, state }, dt, time, power = 1) {
 /** The switch: how far it hangs open, the seconds it takes to go home. */
 const OPEN = 1.95,
   THROW = 0.26;
+
+/**
+ * An aid post, in seconds since a dose was paid for: the hand takes the one
+ * that lies there, the wheel gives up the next, and it falls into the tray.
+ */
+const DOSE = { taken: 0.32, turns: 1.05, stops: 1.62, falls: 1.7, lands: 1.88 },
+  /** What it falls from. Clips on the wheel, teeth of the ratchet to a clip. */
+  CHUTE = 0.15,
+  CLIPS = 8,
+  TEETH = 3;
 
 /**
  * How each machine moves. `live`: the current it gets, 0 to 1. `since`: the
@@ -417,6 +433,58 @@ const MOTION = {
     state.open = damp(state.open ?? 0, open, blink ? 45 : 7, dt);
     parts.upper.rotation.x = lean - 0.9 * state.open;
     parts.lower.rotation.set(lean + 0.72 * state.open, 0, Math.PI);
+  },
+  /** One dose always lies in the tray. The wheel has never been empty. */
+  serum({ parts, state }, { since, dt, time, decor, say }) {
+    const { wheel, cross, dose } = parts;
+    if (since === 0) {
+      state.given = (state.given ?? 0) + 1;
+      state.tooth = 0;
+    }
+    // A ratchet: each tooth resists, then lets go at once.
+    const t = Math.min(since, 9),
+      turned =
+        TEETH * clamp((t - DOSE.turns) / (DOSE.stops - DOSE.turns), 0, 1),
+      tooth = Math.floor(turned);
+    if (tooth > (state.tooth ?? TEETH)) {
+      state.tooth = tooth;
+      say("gear", { gain: 0.3, rate: 1.5 + 0.12 * tooth, echo: 0.3 });
+    }
+    const notches =
+      (state.given ?? 0) - 1 + (tooth + (turned - tooth) ** 4) / TEETH;
+    wheel.rotation.z = (notches * -2 * Math.PI) / CLIPS;
+    // Glass on tin: it bounces twice, then lies still.
+    const [, , rest] = MACHINES.serum.parts.dose,
+      fall = clamp((t - DOSE.falls) / (DOSE.lands - DOSE.falls), 0, 1),
+      after = t - DOSE.lands,
+      settling = after > 0 ? Math.exp(-after * 8) : 0;
+    dose.visible = t < DOSE.taken || fall > 0;
+    dose.position.y =
+      rest +
+      (fall > 0 ? CHUTE * (1 - fall ** 2) : 0) +
+      0.014 * settling * Math.abs(Math.sin(after * 21));
+    dose.rotation.z = 0.16 * settling * Math.sin(after * 34);
+    if (state.down !== after > 0) {
+      state.down = after > 0;
+      if (state.down && after < 0.5) {
+        say("tinkle", { gain: 0.4, rate: 1.35, echo: 0.25 });
+        say("knock", { gain: 0.16, rate: 2.1, echo: 0.2 });
+      }
+    }
+    // Its accumulators are old: every now and then the light thinks twice.
+    if (time > (state.next ?? 0)) {
+      state.next = time + 4 + Math.random() * 9;
+      state.fault = 0.12 + Math.random() * 0.3;
+    }
+    state.fault = Math.max(0, (state.fault ?? 0) - dt);
+    const lit =
+      state.fault > 0 && Math.sin(time * 61) + Math.sin(time * 37) > 0.1
+        ? 0.42
+        : 1;
+    state.gain = damp(state.gain ?? 1, lit, 38, dt);
+    decor.glow(cross, RED, 0.8 * state.gain);
+    decor.glow(wheel, AMBER, 1.4 * state.gain);
+    decor.glow(dose, AMBER, 0.5);
   },
 };
 

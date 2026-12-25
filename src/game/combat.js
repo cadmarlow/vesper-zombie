@@ -140,7 +140,7 @@ export class CombatSystem {
     run.shellReload = null;
     run.shotTimer = 0.52;
     // A bottle has lowered it already.
-    if (vm.drinking) run.pendingDraw = 0.01;
+    if (vm.handsFull) run.pendingDraw = 0.01;
     else {
       run.pendingDraw = 0.17;
       vm.holster(0.17, first);
@@ -164,7 +164,7 @@ export class CombatSystem {
   /** A lowered weapon has left the view: the free hands raise the next one. */
   updateDraw(dt) {
     const { run } = this;
-    if (!(run.pendingDraw > 0) || this.view.viewModel?.drinking) return;
+    if (!(run.pendingDraw > 0) || this.view.viewModel?.handsFull) return;
     run.pendingDraw = Math.max(0, run.pendingDraw - dt);
     if (run.pendingDraw === 0) this.setGun({ draw: "quick" });
   }

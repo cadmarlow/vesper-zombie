@@ -70,6 +70,9 @@ export function sampleHand(track, t, out = {}) {
 }
 
 const DIGITS = ["index", "middle", "ring", "pinky", "thumb"];
+/** How far each finger is turned aside, whichever way it is written. */
+const fanned = (pose, i) =>
+  pose?.fan?.[i] ?? (pose?.spread ?? 0) * (1.5 - i) * 0.12;
 /** Blend two finger poses (objects of arrays); `out` is reused as given. */
 export function blendPose(a, b, k, out = {}) {
   for (const key of DIGITS) {
@@ -87,5 +90,10 @@ export function blendPose(a, b, k, out = {}) {
       blend[j] = x[j] + ((y[j] ?? x[j]) - x[j]) * k;
   }
   out.spread = (a?.spread ?? 0) + ((b?.spread ?? 0) - (a?.spread ?? 0)) * k;
+  if (a?.fan || b?.fan) {
+    out.fan ||= [0, 0, 0, 0];
+    for (let i = 0; i < 4; i++)
+      out.fan[i] = fanned(a, i) + (fanned(b, i) - fanned(a, i)) * k;
+  } else out.fan = undefined;
   return out;
 }

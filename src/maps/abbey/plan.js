@@ -1,7 +1,8 @@
 import { KITS } from "../../content/decor/index.js";
+import { DROPS } from "../../content/drops.js";
 import { GRAVE } from "../../content/graves.js";
 import { EAST, NORTH, Plan, SOUTH, WEST } from "../../site/plan.js";
-import { furnish } from "../machines.js";
+import { aidPost, furnish } from "../machines.js";
 
 // L'Abbaye des Cendres. The dead of the epidemic were carried here once the
 // cemeteries were full. From south to north: the churchyard, the nave, the
@@ -1210,8 +1211,15 @@ export function abbeyPlan() {
   p.machine("focus", 9.1, -18.5, WEST, { size: CABINET });
   // The churchyard is a long way back from the far end of the abbey.
   p.machine("ammo", -19, -30.15, SOUTH, { size: CABINET });
+  // Aid posts, each seen from afar: by the porch, behind the altar, at the far
+  // end of the cloister.
+  aidPost(p, -4.46, 16.14, SOUTH);
+  aidPost(p, 2.5, -30.7, SOUTH);
+  aidPost(p, 30.25, 2.4, WEST);
   p.dust = { wind: 0.16, sink: 0.09, size: 1.5 };
   seep(p);
   furnish(p);
+  // What the dead let go of.
+  p.parts.push(...Object.values(DROPS).map(({ prop }) => prop));
   return p;
 }

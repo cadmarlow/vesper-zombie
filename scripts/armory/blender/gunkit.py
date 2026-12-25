@@ -224,10 +224,11 @@ def corners(objects, size):
     return out, np.arange(len(out["uv"])).reshape(-1, 3), finishes
 
 
-def bake_surface(objects, size, alone=(), reach=0.02, close=0.004, wide=0.0026, samples=64):
+def bake_surface(objects, size, alone=(), reach=0.02, close=0.004, wide=0.0026, samples=64, gone=()):
     """Rounded normals (each piece's own radius, then a wide one for the wear)
     and occlusion (far and close range). Parts named in `alone` leave the
-    weapon in the game: they are shaded by themselves."""
+    weapon in the game: they are shaded by themselves. Those named in `gone`
+    as well are off it most of the time: they leave no shade on the rest."""
     scene = bpy.context.scene
     scene.world = scene.world or bpy.data.worlds.new("bake")
     slots = [(slot, slot.material) for ob in objects for slot in ob.material_slots]
@@ -261,7 +262,8 @@ def bake_surface(objects, size, alone=(), reach=0.02, close=0.004, wide=0.0026, 
     away = {name: [ob for ob in objects if ob.parent and ob.parent.name == name] for name in alone}
     taken = [ob for group in away.values() for ob in group]
     groups = [(ob_list, [o for o in objects if o not in ob_list]) for ob_list in away.values() if ob_list]
-    groups.append(([ob for ob in objects if ob not in taken and ob not in clear], clear))
+    off = [ob for name in gone for ob in away.get(name, ())]
+    groups.append(([ob for ob in objects if ob not in taken and ob not in clear], clear + off))
     if clear:
         groups.append((clear, []))
     for name, distance in (("ao", reach), ("near", close)):

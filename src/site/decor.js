@@ -10,7 +10,9 @@ import {
 } from "./material.js";
 
 const GLASS = new Set(Object.keys(GLAZING)),
-  LIGHT = new Set(["bulb", "flame"]);
+  LIGHT = new Set(["bulb", "opal", "flame"]);
+const lightMaterial = (kind) =>
+  kind === "flame" ? flameMaterial() : bulbMaterial(kind === "opal");
 // A dead tube is still a pale tube.
 const DEAD = new T.Color(0.012, 0.012, 0.011);
 const position = new T.Vector3(),
@@ -77,13 +79,11 @@ export class DecorSet {
     if (!this.materials.has(key))
       this.materials.set(
         key,
-        kind === "bulb"
-          ? bulbMaterial()
-          : kind === "flame"
-            ? flameMaterial()
-            : GLASS.has(kind)
-              ? glassMaterial(kind)
-              : decorMaterial(kind, loose),
+        LIGHT.has(kind)
+          ? lightMaterial(kind)
+          : GLASS.has(kind)
+            ? glassMaterial(kind)
+            : decorMaterial(kind, loose),
       );
     return this.materials.get(key);
   }
@@ -195,9 +195,7 @@ export class DecorSet {
       let material;
       // Lamps of a moving part burn on their own.
       if (!lit) material = this.material(kind, true);
-      else
-        material = group.userData.light ||=
-          kind === "bulb" ? bulbMaterial() : flameMaterial();
+      else material = group.userData.light ||= lightMaterial(kind);
       const mesh = new T.Mesh(geometry, material);
       mesh.userData.flame = kind === "flame";
       mesh.visible = !mesh.userData.flame;

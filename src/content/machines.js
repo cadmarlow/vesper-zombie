@@ -1,7 +1,8 @@
 /**
- * What the machines of a wave map are made of. Places are metres from the
- * middle of the foot: x to the right of whoever faces the machine, y up, z
- * toward him. They repeat the pivots drawn in scripts/decor/machines/.
+ * What the machines of a wave map are made of, and the aid posts of every map.
+ * Places are metres from the middle of the foot: x to the right of whoever
+ * faces the machine, y up, z toward him. They repeat the pivots drawn in
+ * scripts/decor/machines/ and scripts/decor/relief/infirmary.py.
  *
  * parts: name → [prop, x, y, z], everything that moves or burns on its own.
  * pilot: the small lamp that still burns without current. lamp: where the
@@ -276,5 +277,35 @@ export const MACHINES = {
       coat: "teal",
     },
     marks: [["leak-b", 0.356, 0.72, -0.1, 0.42, 0, 0.9, 1]],
+  },
+  serum: {
+    body: "poste-serum",
+    battery: true,
+    parts: {
+      wheel: ["serum-roue", 0, 1.47, 0.143],
+      pane: ["serum-fond", 0, 1.47, 0.062],
+      cross: ["serum-croix", 0, 1.856, 0.2305],
+      dose: ["serum-dose", 0.012, 1.0575, 0.292],
+    },
+    lamp: [0, 1.5, 1.05],
+    light: 0xcfeadd,
+    dim: 0.62,
+    halo: 0.005,
+    reach: 5,
+    glow: [0.5, 0.62],
+    plate: {
+      text: "SÉRUM",
+      at: [0, 2.052, 0.2],
+      width: 0.46,
+      coat: "red",
+    },
+    marks: [
+      ["hand-c", 0.265, 1.33, 0.2275, 0.72, -0.35, 0.8],
+      ["drip-b", -0.13, 0.985, 0.2275, 0.3, 0, 0.75],
+      ["leak-d", 0.19, 0.985, 0.2275, 0.3, 0, 0.7],
+      // Many a hand was wiped on the way out.
+      ["smear-a", 0.62, 1.05, 0.004, 0.55, 0.25, 0.6],
+      ["pool-b", 0.12, 0, 0.62, 0.42, 0.4, 0.4, null],
+    ],
   },
 };

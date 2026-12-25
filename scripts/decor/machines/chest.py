@@ -25,6 +25,7 @@ P.PALETTE.update({
     "plaster.raw": ((0.330, 0.235, 0.145), 0.95, 2),
     "mud.grave": ((0.250, 0.200, 0.155), 0.95, 1.2),
     "flesh.heart": ((0.120, 0.042, 0.030), 0.9, 0.4),
+    "glass.vial": ((0.020, 0.018, 0.015), 0.1, 1.0),
     "plaster.stencil": ((0.330, 0.315, 0.260), 0.95, 2),
     "plaster.gold": ((0.400, 0.270, 0.090), 0.8, 2),
     # What is left of its colours.

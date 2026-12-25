@@ -1,5 +1,6 @@
 import * as T from "three";
 import { PERKS, UPGRADE } from "../config.js";
+import { REMEDY } from "../content/services.js";
 import { WEAPONS } from "../content/weapons.js";
 import { Lamp } from "../light-pool.js";
 import { createMachine, updateMachine } from "./machines.js";
@@ -11,7 +12,9 @@ const NAMES = {
   power: "Générateur",
   upgrade: "La Transfiguration",
   extract: "Balise d’extraction",
+  [REMEDY]: "Sérum",
 };
+/** What costs the same everywhere; the rest is in the definition of the map. */
 const COSTS = {
   box: 950,
   ammo: 350,
@@ -37,34 +40,39 @@ export function buildServices(world) {
     world.doors.push(door);
     world.interactions.push(door);
   }
-  for (const placed of world.plan.machines) {
-    const { kind, x, z, yaw } = placed;
-    const root = new T.Group();
-    root.position.set(x, 0, z);
-    root.rotation.y = yaw;
-    world.root.add(root);
-    const machine = createMachine(world, placed, root),
-      { home } = machine;
-    world.interactions.push({
-      kind,
-      root,
-      position: new T.Vector3(x, 1, z),
-      name: PERKS[kind]?.name || NAMES[kind],
-      cost: PERKS[kind]?.cost ?? COSTS[kind],
-      machine,
-      // Dark until the generator runs.
-      powered: !machine.battery,
-      lamp: world.pool.add(
-        new Lamp(home.x, home.y, home.z, {
-          color: machine.light,
-          intensity: 0,
-          distance: machine.reach,
-          halo: machine.halo,
-          standby: machine.standby,
-        }),
-      ),
-    });
-  }
+  for (const placed of world.plan.machines) install(world, placed);
+}
+
+/** Puts one machine of the plan where it stands: what it sells, and its lamp. */
+export function install(world, placed) {
+  const { kind, x, z, yaw } = placed;
+  const root = new T.Group();
+  root.position.set(x, 0, z);
+  root.rotation.y = yaw;
+  world.root.add(root);
+  const machine = createMachine(world, placed, root),
+    { home } = machine;
+  world.interactions.push({
+    kind,
+    root,
+    position: new T.Vector3(x, 1, z),
+    name: PERKS[kind]?.name || NAMES[kind],
+    cost: PERKS[kind]?.cost ?? COSTS[kind] ?? world.definition.prices[kind],
+    machine,
+    // A mission may ask for others: this one is never a goal.
+    supply: true,
+    // Dark until the generator runs.
+    powered: !machine.battery,
+    lamp: world.pool.add(
+      new Lamp(home.x, home.y, home.z, {
+        color: machine.light,
+        intensity: 0,
+        distance: machine.reach,
+        halo: machine.halo,
+        standby: machine.standby,
+      }),
+    ),
+  });
 }
 
 export function updateServices(world, dt, time) {

@@ -24,6 +24,7 @@ import { warm } from "../armory/warmup.js";
 import { ViewEffects } from "../armory/effects.js";
 import { RIGS } from "../armory/catalog.js";
 import { gearTextures } from "../armory/gear.js";
+import { loadSyringe } from "../armory/syringe.js";
 import { loadTonic } from "../armory/tonic.js";
 import { BodyCamera } from "./body-camera.js";
 import { Dread } from "./dread.js";
@@ -132,6 +133,7 @@ export class RunLifecycle {
       ),
       // Bonuses, vending machines and bottles only exist in the waves.
       mission ? null : loadTonic(touch),
+      loadSyringe(touch),
       (this.sound.horde ||= new HordeAudio(this.sound, touch))
         .load()
         .catch((error) => console.warn("Horde sounds unavailable", error)),
@@ -142,7 +144,7 @@ export class RunLifecycle {
         console.warn("Ambience unavailable", error),
       ),
     ]);
-    if (!mission) this.view.viewModel?.prepareTonics();
+    this.view.viewModel?.prepareGestures();
     checkpoint();
     this.run.map = map;
     this.sound.armory?.setRoom(theme);
@@ -348,11 +350,11 @@ export class RunLifecycle {
       this.view.scene,
     );
     checkpoint();
-    const tonics = this.view.viewModel?.tonicView;
-    tonics?.expose();
+    const gestures = this.view.viewModel?.gestures || [];
+    for (const gesture of gestures) gesture.expose();
     await this.view.compile(this.view.viewScene, this.view.viewCamera);
     checkpoint();
-    tonics?.stop();
+    for (const gesture of gestures) gesture.stop();
     this.run.bodyCamera = new BodyCamera(
       {
         run: this.run,

@@ -114,15 +114,15 @@ export function bindModeMenu() {
     for (const [level, rules] of Object.entries(DIFFICULTIES)) {
       const hint = $("#challenge-hint-" + level);
       if (id === "ward") {
-        const { reserve, grenades, alarm } = WARD_DIFFICULTY[level];
-        hint.textContent =
-          reserve +
-          " balles en réserve · " +
-          grenades +
-          (grenades === 1 ? " grenade" : " grenades") +
-          " · Alarme de " +
-          alarm +
-          " s";
+        const { reserve, grenades, alarm, essences } = WARD_DIFFICULTY[level];
+        hint.textContent = [
+          `${reserve} balles en réserve`,
+          `${grenades} grenade${grenades > 1 ? "s" : ""}`,
+          essences && `${essences} essences`,
+          `Alarme de ${alarm} s`,
+        ]
+          .filter(Boolean)
+          .join(" · ");
       } else hint.textContent = rules.desc;
     }
     chooseDifficulty(difficulty());

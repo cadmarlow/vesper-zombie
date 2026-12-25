@@ -1,5 +1,6 @@
 import { KITS } from "../../content/decor/index.js";
 import { EAST, NORTH, Plan, SOUTH, WEST } from "../../site/plan.js";
+import { aidPost, furnish } from "../machines.js";
 
 // Pavillon 13. A surgical and psychiatric wing built in 1935, refitted in 1970,
 // sealed with its patients. One long spine runs from the reception, south, to
@@ -1457,5 +1458,9 @@ export function wardPlan() {
     [19.6, -24],
   ])
     p.anchor(x, z);
+  // Aid posts: half way up the spine, and before the door of the cold room.
+  aidPost(p, -2.28, -1.2, EAST);
+  aidPost(p, 3.3, -17.82, SOUTH);
+  furnish(p);
   return p;
 }

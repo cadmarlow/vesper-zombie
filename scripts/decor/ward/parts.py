@@ -91,7 +91,7 @@ PALETTE = {
 def M(slot):
     tint, rough, tile = PALETTE[slot]
     base = slot.split(".")[0]
-    return f.mat(slot, tint, rough, tile=tile, glow=3.0 if base == "bulb" else 0.0,
+    return f.mat(slot, tint, rough, tile=tile, glow=3.0 if base in ("bulb", "opal") else 0.0,
                  alpha=0.34 if base == "glass" else 1.0)
 
 

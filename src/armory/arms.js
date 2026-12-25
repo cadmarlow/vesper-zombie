@@ -365,10 +365,12 @@ export class Arms {
         joint.bone.quaternion
           .copy(joint.rest)
           .multiply(q1.setFromAxisAngle(joint.lateral, -m * (curls[i] || 0)));
-        // Slight fan: outer fingers splay away from the middle one.
-        if (i === 0 && spread)
+        // Slight fan: outer fingers splay away from the middle one. What
+        // passes between two of them asks for an angle of their own.
+        const fan = pose.fan?.[f - 1] ?? spread * (2.5 - f) * 0.12;
+        if (i === 0 && fan)
           joint.bone.quaternion.multiply(
-            q2.setFromAxisAngle(joint.palm, m * spread * (2.5 - f) * 0.12),
+            q2.setFromAxisAngle(joint.palm, m * fan),
           );
       }
     }

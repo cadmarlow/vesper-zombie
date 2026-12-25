@@ -135,10 +135,11 @@ test("abbey: whatever the doors, a giant follows a man into every room", () => {
   }
 });
 
-test("abbey: the churchyard offers a weapon, ammunition and nothing more", () => {
+test("abbey: the churchyard offers a weapon, ammunition, serum and nothing more", () => {
   const plan = abbeyPlan(),
     { front } = walk(plan, "all");
-  for (const kind of ["box", "ammo", "extract"]) assert(front(kind), kind);
+  for (const kind of ["box", "ammo", "extract", "serum"])
+    assert(front(kind), kind);
   for (const kind of ["power", "upgrade", "health", "speed", "rate", "focus"])
     assert(!front(kind), kind + " before the portal");
   assert.equal(plan.doors[0].id, "portal");

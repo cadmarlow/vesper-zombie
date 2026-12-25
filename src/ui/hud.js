@@ -99,6 +99,7 @@ export function createHUD() {
     $("#health-fill").style.width = `${(h.health / h.maxHealth) * 100}%`;
     $("#health-fill").classList.toggle("low", low);
     $("#health").classList.toggle("hurt", low);
+    $("#health").classList.toggle("mending", !!h.mending);
     $("#stamina-fill").style.width =
       h.stamina > 99 && !h.sprinting ? "0" : h.stamina + "%";
     $("#movement-state").textContent = h.crouched
@@ -130,6 +131,8 @@ export function createHUD() {
     $("#mobile-interact").classList.toggle("hidden", !h.interaction);
     $("#mobile-interact span").textContent = h.interaction || "";
     $("#points-value").textContent = h.points.toLocaleString("fr-FR");
+    // In the ward they only buy serum: shown when they change, or are asked.
+    if (ward) settle("#essences", h.priced ? h.time : h.points, 4, h.time);
     setHtml(
       "#weapon-name",
       h.definition.name +
@@ -217,6 +220,7 @@ export function createHUD() {
       [
         h.double ? `<span>×2 ESSENCES <b>${h.double}s</b></span>` : "",
         h.insta ? `<span>MORT SUBITE <b>${h.insta}s</b></span>` : "",
+        h.numb ? `<span>SÉRUM <b>${h.numb}s</b></span>` : "",
       ].join(""),
     );
     $("#quick-controls").classList.toggle("faded", h.time > 24);

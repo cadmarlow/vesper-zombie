@@ -1,4 +1,5 @@
 import * as T from "three";
+import { felt } from "./serum.js";
 
 const dir = new T.Vector3(),
   offset = new T.Vector3(),
@@ -26,7 +27,7 @@ export class BodyCamera {
     this.nextPulse = 0;
     this.nextBreath = 5;
     this.flickerUntil = 0;
-    this.jolt = 0;
+    this.jolt = this.surge = 0;
     /** The infected holding the player, when a mission allows it. */
     this.held = null;
     view.viewScene.environmentIntensity = 0.2;
@@ -53,6 +54,7 @@ export class BodyCamera {
   update(dt) {
     this.watch();
     this.impact = Math.max(0, this.impact - dt * 1.9);
+    this.surge = damp(this.surge, 0, 1.1, dt);
     this.view.film.uniforms.impact.value = this.run.settings.shake
       ? this.impact
       : 0;
@@ -96,7 +98,7 @@ export class BodyCamera {
             1 - p.health / p.maxHealth,
             (1 - p.stamina / 100) * 0.8,
             1 - Math.min(1, this.threat / 9),
-          );
+          ) * felt(run);
     this.panic = damp(this.panic, panic, panic > this.panic ? 3.4 : 0.7, dt);
     const { place } = sound;
     if (t >= this.nextPulse && this.panic > 0.29) {
@@ -124,6 +126,15 @@ export class BodyCamera {
     this.nextPulse = this.run.time + 0.18;
     this.nextBreath = this.run.time + 0.7;
     this.jolt = force;
+  }
+  /** A needle: the body flinches, and the lens with it. */
+  sting() {
+    this.startle(0.55);
+    this.impact = Math.max(this.impact, 0.34);
+  }
+  /** What it carried goes round: the pupils open wide, then settle. */
+  rush() {
+    this.surge = 1;
   }
   move(dt) {
     const { run, view, input } = this,
@@ -227,7 +238,8 @@ export class BodyCamera {
       ? Math.max(0.3, grave.clearance(cam.position, this.beam))
       : Math.min(this.metered ?? 12, Math.max(0.4, plane));
     this.range = damp(this.range, hit, 11, dt);
-    const strong = world.torchPower ?? 1;
+    const strong = world.torchPower ?? 1,
+      open = 1 + this.surge * 0.4;
     // A strong lamp is dimmed from further away, or pale stone burns out.
     const close = smoothstep(this.nearest, 0.84, strong > 1 ? 4.4 : 3.75);
     let power = this.lightOn ? 1 : 0;
@@ -268,7 +280,7 @@ export class BodyCamera {
         power * lerp(9, 27 * strong, close) * (1 - this.impact * 0.36);
       view.renderer.toneMappingExposure = damp(
         view.renderer.toneMappingExposure,
-        (world.exposure ?? 1) * (this.lightOn ? 1 : 1.25),
+        (world.exposure ?? 1) * open * (this.lightOn ? 1 : 1.25),
         3,
         dt,
       );
@@ -284,7 +296,7 @@ export class BodyCamera {
         : 1.62 + gain;
       view.renderer.toneMappingExposure = damp(
         view.renderer.toneMappingExposure,
-        exposure * (world.exposure ?? 1),
+        exposure * open * (world.exposure ?? 1),
         glare > 0.4 ? 9 : 2.4,
         dt,
       );

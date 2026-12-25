@@ -1,12 +1,12 @@
 // Builds what the hands bring out besides the weapons, into
-// public/models/armory/: the combat knife, the fragmentation grenade and the
-// bottle of the tonics. Same tools as build-weapons.mjs (Blender models the
-// piece, relief.py paints its maps), but the pieces are small: their maps are
-// halved, what moves as one is joined by finish, and they may carry pictures of
-// their own (fresh blood). The labels of the bottle are set by tonic-labels.mjs
-// in typefaces of macOS.
+// public/models/armory/: the combat knife, the fragmentation grenade, the
+// bottle of the tonics and the syringe of the aid posts. Same tools as
+// build-weapons.mjs (Blender models the piece, relief.py paints its maps), but
+// the pieces are small: their maps are halved, what moves as one is joined by
+// finish, and they may carry pictures of their own (fresh blood). The labels of
+// the bottle are set by tonic-labels.mjs in typefaces of macOS.
 //
-//   node scripts/armory/build-gear.mjs [knife] [grenade] [tonic] [--surface | --pack]
+//   node scripts/armory/build-gear.mjs [knife] [grenade] [tonic] [syringe] [--surface | --pack]
 //
 // --surface repaints the last build, --pack only encodes it again.
 // GEAR_WORK and GEAR_OUT move the intermediate files and the result.
@@ -63,6 +63,10 @@ const GEAR = {
   tonic: {
     normal: { ...NORMAL, quality: 62, sizes: [1024, 768] },
     wear: { ...WEAR, quality: 40, alphaQuality: 40, sizes: [1024, 768] },
+  },
+  syringe: {
+    normal: { ...NORMAL, quality: 70, sizes: [1024, 512] },
+    wear: { ...WEAR, quality: 44, alphaQuality: 60, sizes: [1024, 512] },
   },
 };
 

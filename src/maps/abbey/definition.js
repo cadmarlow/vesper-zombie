@@ -10,6 +10,8 @@ export default {
   vanguard: ["civilian-08", "civilian-f08", "business-01", "runner-10"],
   theme: "abbey",
   seed: 37,
+  /** In essences, by kind of machine. */
+  prices: { serum: 500 },
   cold: 0,
   /** Ambience, and the part of the file that repeats, in seconds. */
   bed: { file: "/audio/abbey.mp3", gain: 0.5, loop: [1, 41] },

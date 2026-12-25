@@ -4,7 +4,7 @@ import { Color, Group, SRGBColorSpace, Vector3 } from "three";
 import { DROPS, LIFE } from "../src/content/drops.js";
 import { MACHINES } from "../src/content/machines.js";
 import { RELIQUARY, reliquaryCycle } from "../src/content/reliquary.js";
-import kit from "../src/content/decor/machines.js";
+import machines from "../src/content/decor/machines.js";
 import relief from "../src/content/decor/relief.js";
 import { Ground } from "../src/ground.js";
 import { Lamp, LightPool } from "../src/light-pool.js";
@@ -18,6 +18,7 @@ import {
   restingPlace,
 } from "../src/maps/drops.js";
 
+const kit = { ...relief, ...machines };
 /** Half of the ground a machine takes, and how low and high it may be. */
 const ROOM = { x: 0.8, z: 0.75, low: 1.2, high: 2.73 },
   ROOMS = {

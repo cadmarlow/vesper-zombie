@@ -269,6 +269,34 @@ export class Sound {
       place.play("glass", { gain: 0.55, position, echo: 0.5 });
     }
   }
+  /** A syringe out of its clip, the rubber off, the air chased, the needle, the
+   * push, the way out, and the glass that breaks where it lands. */
+  serumCue(cue) {
+    const { place } = this,
+      say = (name, how) => place?.play(name, { echo: 0.06, ...how });
+    if (cue === "unclip") say("unclip", { gain: 0.42 });
+    else if (cue === "uncap") say("uncap", { gain: 0.5 });
+    else if (cue === "purge") {
+      this.noise(0.07, 0.03, 5200);
+      say("drip", { gain: 0.16, rate: 1.7, delay: 0.16 });
+    } else if (cue === "prick") {
+      say("prick", { gain: 0.62 });
+      say("gasp", { gain: 0.26, rate: 1.12, delay: 0.05 });
+    } else if (cue === "push") {
+      say("plunge", { gain: 0.5 });
+      say("heart", { gain: 0.75, rate: 0.9, delay: 0.35, echo: 0 });
+      say("heart", { gain: 0.6, rate: 0.96, delay: 1.05, echo: 0 });
+    } else if (cue === "pull") {
+      say("prick", { gain: 0.24, rate: 1.4 });
+      say("breath", { gain: 0.4, rate: 0.9, delay: 0.12 });
+    } else if (cue === "toss" && place) {
+      // On the right, against the wall.
+      const { camera } = place,
+        position = camera.position.clone().set(2.4, -1.5, -2);
+      camera.localToWorld(position);
+      say("tinkle", { gain: 0.5, position, echo: 0.5 });
+    }
+  }
   /** Essence is what is left of the dead: spending it is heard. */
   purchase() {
     if (this.place?.play("whisper", { gain: 0.34, rate: 1.22, echo: 0.9 })) {

@@ -14,7 +14,7 @@ const kits = new Map();
 /** Family drawn together: "painted.green" and "painted.cream" are one. */
 export const family = (slot) => {
   const [base, tint] = slot.split(".");
-  if (base === "bulb") return "bulb";
+  if (base === "bulb" || base === "opal") return base;
   if (base === "glass")
     return tint in GLAZING ? tint : tint ? "stained" : "glass";
   // The dead, whatever stuff their kit was modelled with.
@@ -65,12 +65,19 @@ function dress(mesh) {
     else wear.set([255, 0, 0, 0], i * 4);
     tint.set(stamp, i * 4);
   }
+  // Whatever soils a lit pane takes its light, the blue of it first.
+  const soot = kind === "opal" && new Uint8Array(count * 3);
+  for (let i = 0; soot && i < count; i++)
+    [1, 1.5, 2.2].forEach((power, k) => {
+      soot[i * 3 + k] = Math.round((1 - wear[i * 4 + 2] / 255) ** power * 255);
+    });
   const clean = new T.BufferGeometry();
   clean.setAttribute("position", new T.BufferAttribute(position, 3));
   clean.setAttribute("normal", new T.BufferAttribute(normal, 3));
   clean.setAttribute("uv", new T.BufferAttribute(uv, 2));
   clean.setAttribute("wear", new T.BufferAttribute(wear, 4, true));
   clean.setAttribute("tint", new T.BufferAttribute(tint, 4, true));
+  if (soot) clean.setAttribute("color", new T.BufferAttribute(soot, 3, true));
   const index = geometry.index
     ? Uint32Array.from(geometry.index.array)
     : Uint32Array.from({ length: count }, (_, i) => i);

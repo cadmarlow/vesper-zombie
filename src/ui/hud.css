@@ -238,7 +238,6 @@
   margin-top: 16px;
 }
 .ward-run .wave-line,
-.ward-run .essence-row,
 .ward-run .perk-slots,
 .ward-run .weapon-slots {
   display: none;
@@ -434,6 +433,13 @@
   gap: 8px;
   margin-bottom: 12px;
 }
+/* The ward only sells serum: they show when they change, or at an aid post. */
+.ward-run .essence-row {
+  transition: opacity 0.35s;
+}
+.ward-run .essence-row.quiet {
+  opacity: 0;
+}
 .essence-row strong {
   font-family: var(--mono);
   font-size: 27px;
@@ -511,6 +517,14 @@
 }
 .health.hurt strong {
   color: #ff7461;
+}
+/* The serum at work: the line fills up in its colour. */
+.health.mending .health-track > span {
+  background: #e6c46a;
+  box-shadow: 0 0 9px #e6c46a99;
+}
+.health.mending strong {
+  color: #f0d58a;
 }
 .stamina-track {
   height: 1px;

@@ -22,6 +22,7 @@ import { DULL } from "../dull.js";
 import { CLOUD } from "../effects/clouds.js";
 import { FADING } from "../effects/fading.js";
 import { afloat } from "./afloat.js";
+import { seeDose } from "./dose.js";
 import { seeThrough } from "./glass.js";
 import { HOLES } from "../site/holes.js";
 import { translateEffect } from "./effects.js";
@@ -216,6 +217,7 @@ export function installSurfaces(renderer) {
       node.roughnessNode = finish.a;
       if (material.userData.vessel) node.emissiveNode = vesselGlow(weapon);
       if (material.userData.bottle) seeThrough(node, finish, weapon);
+      if (material.userData.dose) seeDose(node, finish, weapon);
     }
     if (kind === 2) {
       // Standing water is level: it hides the grain of the slab below.

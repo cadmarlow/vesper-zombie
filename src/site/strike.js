@@ -16,7 +16,7 @@ const MATTER = new Map(
     earth: "mud earth",
     // A winding sheet is never empty.
     flesh: "flesh skin shroud",
-    glass: "glass stained filth vial soot bulb flame",
+    glass: "glass stained filth vial soot bulb opal flame",
   }).flatMap(([matter, names]) =>
     names.split(" ").map((name) => [name, matter]),
   ),

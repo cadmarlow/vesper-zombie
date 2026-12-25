@@ -1,7 +1,9 @@
 import * as T from "three";
 import { KITS } from "../../content/decor/index.js";
+import { REMEDY } from "../../content/services.js";
 import { Lamp } from "../../light-pool.js";
 import { Climate } from "../../site/climate.js";
+import { install, updateServices } from "../services.js";
 
 const { damp, smoothstep } = T.MathUtils;
 
@@ -89,7 +91,12 @@ export function buildWard(world) {
   );
   world.bulkhead = { obstacle: bulkhead.solid, open: 0 };
 
-  for (const { kind, id, x, z, yaw } of plan.machines) {
+  for (const placed of plan.machines) {
+    const { kind, id, x, z, yaw } = placed;
+    if (kind === REMEDY) {
+      install(world, placed);
+      continue;
+    }
     const supply = /^(aid|ammo)/.test(kind),
       { prop, color, power, y } = MACHINES[supply ? kind.slice(0, -1) : kind];
     const ahead = (d, h) =>
@@ -267,8 +274,10 @@ export function buildWard(world) {
         boards.position.x -= 0.35 * smoothstep(age, 0, 0.5);
         boards.position.y += 0.06 * fall;
       }
+      updateServices(world, dt, t);
       for (const i of world.interactions) {
         const { signal } = i;
+        if (!signal) continue;
         i.shine = damp(i.shine, signal.level, 6, dt);
         const beat =
           i.id === "exit" && world.alarm ? (Math.sin(t * 9) > 0 ? 1 : 0.1) : 1;

@@ -44,7 +44,7 @@ else:
         kit.box_uv(ob, info.get("uv_tile", 0.04))
     say("charts")
     images = gunkit.bake_surface(meshes, size, info.get("alone", ("magazine",)), info.get("ao", 0.02),
-                                 samples=64 if size > 1024 else 24)
+                                 samples=64 if size > 1024 else 24, gone=info.get("gone", ()))
     say("bakes")
     corners, triangles, finishes = gunkit.corners(meshes, size)
     pieces = [ob.name for ob in meshes]

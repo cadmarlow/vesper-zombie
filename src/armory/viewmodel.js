@@ -1,6 +1,7 @@
 import * as T from "three";
+import { SyringeView } from "./syringe.js";
 import { TonicView } from "./tonic.js";
-import { TONIC } from "../content/services.js";
+import { REMEDY, SERUM, TONIC } from "../content/services.js";
 import { RIGS } from "./catalog.js";
 import { createWeapon, resetParts } from "./models.js";
 import { disposeModel } from "../resources.js";
@@ -98,6 +99,9 @@ export class ViewModel {
     this.rig = null;
     this.arms = null;
     this.armsLoading = null;
+    /** What both hands can do without a weapon, and which one they are at. */
+    this.gestures = [];
+    this.gesture = null;
     this.sway = new Spring3(80, 12);
     this.swayPos = new Spring3(95, 14);
     this.kickPos = new Spring3(240, 19);
@@ -149,6 +153,8 @@ export class ViewModel {
       this.root.add(arms.root);
       arms.root.visible = false;
       this.tonicView = new TonicView(this);
+      this.syringeView = new SyringeView(this);
+      this.gestures.push(this.tonicView, this.syringeView);
       return arms;
     });
     return this.armsLoading;
@@ -278,8 +284,9 @@ export class ViewModel {
     return s.getWorldPosition(target);
   }
 
-  prepareTonics() {
-    this.tonicView?.prepare();
+  /** The bottle and the syringe go in the hands once both are loaded. */
+  prepareGestures() {
+    for (const gesture of this.gestures) gesture.prepare();
   }
   startTonic(state) {
     this.stop();
@@ -287,20 +294,25 @@ export class ViewModel {
     this.fireAge = 1;
     this.kickPos.reset();
     this.kickRot.reset();
-    this.tonicView?.start(state);
-    this.holster(TONIC.lower);
+    this.gesture?.stop();
+    const serum = state.kind === REMEDY;
+    this.gesture = (serum ? this.syringeView : this.tonicView) ?? null;
+    this.gesture?.start(state);
+    this.holster((serum ? SERUM : TONIC).lower);
   }
-  /** True while a bottle keeps both hands from the weapon. */
-  get drinking() {
-    return !!this.tonicView?.request && !this.tonicView.recovered;
+  /** True while a bottle or a syringe keeps both hands from the weapon. */
+  get handsFull() {
+    return !!this.gesture && !this.gesture.recovered;
   }
   finishTonic() {
-    const { drinking } = this;
-    this.tonicView?.stop();
-    if (drinking) this.draw(false);
+    const { handsFull } = this;
+    this.gesture?.stop();
+    this.gesture = null;
+    if (handsFull) this.draw(false);
   }
   hide() {
-    this.tonicView?.stop();
+    this.gesture?.stop();
+    this.gesture = null;
     if (this.weapon) this.weapon.visible = false;
     if (this.arms) this.arms.root.visible = false;
     this.weapon = null;
@@ -397,7 +409,7 @@ export class ViewModel {
   get blocksAim() {
     return !!(
       this.switching?.down ||
-      this.tonicView?.request ||
+      this.gesture ||
       this.action?.def.unaim ||
       this.pendingCycle?.unaim
     );
@@ -411,7 +423,7 @@ export class ViewModel {
 
   /** Name of the running action, if any. */
   get busy() {
-    return this.tonicView?.request ? "tonic" : this.action?.name || null;
+    return this.gesture ? "tonic" : this.action?.name || null;
   }
 
   stop() {
@@ -457,8 +469,8 @@ export class ViewModel {
     tickArmory(s.time);
     if (!this.arms) return;
     if (s.tonic) {
-      if (this.tonicView.request !== s.tonic) this.startTonic(s.tonic);
-      if (this.tonicView.draw(s)) {
+      if (this.gesture?.request !== s.tonic) this.startTonic(s.tonic);
+      if (this.gesture.draw(s)) {
         this.fireAge += dt;
         this.lean.copy(this.heft.rest(dt));
         return;
@@ -983,7 +995,7 @@ export class ViewModel {
 
   dispose() {
     this.root.removeFromParent();
-    this.tonicView?.dispose();
+    for (const gesture of this.gestures) gesture.dispose();
     this.offhand?.dispose();
     this.arms?.dispose();
     this.cache.clear();

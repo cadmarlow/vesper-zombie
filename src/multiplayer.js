@@ -19,6 +19,7 @@ import {
 import * as T from "three";
 import { animatePickup } from "./maps/drops.js";
 import { LIFE } from "./content/drops.js";
+import { REMEDY } from "./content/services.js";
 import { beginAssaultWave } from "./game/assault-director.js";
 import { deathDuration } from "./game/enemy-presentation.js";
 import { armed, aside, running } from "./game/condition.js";
@@ -435,7 +436,7 @@ export class Session {
       (g.run.bodyCamera?.lightOn ? FLAGS.LIGHT : 0) |
       (g.run.state === "paused" ? FLAGS.PAUSED : 0) |
       (aside(g.run) ? FLAGS.AWAY : 0) |
-      (g.run.remedy ? FLAGS.HEALING : 0);
+      (g.run.tonic?.kind === REMEDY ? FLAGS.HEALING : 0);
     return {
       x: +p.position.x.toFixed(2),
       y: +p.position.y.toFixed(2),

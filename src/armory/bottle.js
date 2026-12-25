@@ -190,6 +190,41 @@ const inverse = new T.Quaternion(),
   colour = new T.Color();
 const STIFF = 420;
 
+/** The lights of the scene, seen from what is held: `at` its place, `inverse`
+ * its rotation, inverted. */
+export function catchLights(lights, at, inverse) {
+  const found = [];
+  for (const light of lights) {
+    if (light.isHemisphereLight) {
+      const { bottleSky: sky, bottleGround: ground } = inside;
+      sky.value.setFromColor(light.color).multiplyScalar(light.intensity);
+      ground.value
+        .setFromColor(light.groundColor)
+        .multiplyScalar(light.intensity);
+    } else if (light.isDirectionalLight || light.isPointLight) {
+      light.getWorldPosition(way);
+      let power = light.intensity;
+      if (light.isPointLight)
+        power /= Math.max(way.distanceTo(at), 0.1) ** light.decay;
+      colour.copy(light.color).multiplyScalar(power);
+      found.push({
+        power: colour.r + colour.g + colour.b,
+        colour: new T.Vector3().setFromColor(colour),
+        way: (light.isPointLight ? way.sub(at) : way)
+          .clone()
+          .normalize()
+          .applyQuaternion(inverse),
+      });
+    }
+  }
+  found.sort((a, b) => b.power - a.power);
+  for (const [i, name] of ["bottleKey", "bottleRim"].entries()) {
+    if (!found[i]) continue;
+    inside[name].value.copy(found[i].colour);
+    inside[name + "Way"].value.copy(found[i].way);
+  }
+}
+
 /** The liquid of the bottle in hand: it has weight, it lags, it clings. */
 export class Draught {
   constructor(mobile = false) {
@@ -265,41 +300,8 @@ export class Draught {
       (y > 0 ? 8 : 143) * y - 28.6 * Math.hypot(x, z),
       0,
     );
-    this.light(lights);
+    catchLights(lights, world, inverse);
     this.fresh = false;
-  }
-  /** The lights of the scene, seen from the bottle. */
-  light(lights) {
-    const found = [];
-    for (const light of lights) {
-      if (light.isHemisphereLight) {
-        const { bottleSky: sky, bottleGround: ground } = inside;
-        sky.value.setFromColor(light.color).multiplyScalar(light.intensity);
-        ground.value
-          .setFromColor(light.groundColor)
-          .multiplyScalar(light.intensity);
-      } else if (light.isDirectionalLight || light.isPointLight) {
-        light.getWorldPosition(way);
-        let power = light.intensity;
-        if (light.isPointLight)
-          power /= Math.max(way.distanceTo(world), 0.1) ** light.decay;
-        colour.copy(light.color).multiplyScalar(power);
-        found.push({
-          power: colour.r + colour.g + colour.b,
-          colour: new T.Vector3().setFromColor(colour),
-          way: (light.isPointLight ? way.sub(world) : way)
-            .clone()
-            .normalize()
-            .applyQuaternion(inverse),
-        });
-      }
-    }
-    found.sort((a, b) => b.power - a.power);
-    for (const [i, name] of ["bottleKey", "bottleRim"].entries()) {
-      if (!found[i]) continue;
-      inside[name].value.copy(found[i].colour);
-      inside[name + "Way"].value.copy(found[i].way);
-    }
   }
 }
 

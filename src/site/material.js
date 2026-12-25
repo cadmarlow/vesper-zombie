@@ -311,10 +311,17 @@ export function flameMaterial() {
   return m;
 }
 
-/** Filaments and tubes: nothing but light, in linear values. */
-export function bulbMaterial() {
-  const m = new T.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-  m.name = "decor-bulb";
+/**
+ * Filaments and tubes: nothing but light, in linear values. `soiled`: a pane
+ * with a lamp behind it, darker where its vertices say so.
+ */
+export function bulbMaterial(soiled = false) {
+  const m = new T.MeshBasicMaterial({
+    color: 0xffffff,
+    vertexColors: soiled,
+    toneMapped: false,
+  });
+  m.name = soiled ? "decor-opal" : "decor-bulb";
   return m;
 }
 

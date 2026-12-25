@@ -5,8 +5,8 @@ import { FINISHES, armoryMaterial, prepareArmoryMaps } from "./material.js";
 import { loadModel } from "../model-file.js";
 
 // What the hands bring out besides the weapons: the combat knife, the
-// fragmentation grenade and the bottle of the tonics (bottle.js), built by
-// scripts/armory/build-gear.mjs. They wear finishes like the weapons, each
+// fragmentation grenade, the bottle of the tonics (bottle.js) and the syringe
+// of the aid posts (dose.js), built by scripts/armory/build-gear.mjs. They wear finishes like the weapons, each
 // with maps of its own.
 
 Object.assign(FINISHES, {
@@ -79,7 +79,12 @@ FINISHES.cast_iron_world = {
 
 const FOLDER = "/models/armory";
 // Width of the maps, on desktop and on phones.
-const SIZES = { knife: [1024, 512], grenade: [704, 352], tonic: [1024, 768] };
+const SIZES = {
+  knife: [1024, 512],
+  grenade: [704, 352],
+  tonic: [1024, 768],
+  syringe: [1024, 512],
+};
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const loading = new Map(),
   loaded = new Map();

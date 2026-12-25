@@ -120,6 +120,7 @@ export class WardMission {
     run.phaseTimer = 0;
     const loadout = WARD_DIFFICULTY[run.difficultyId];
     run.player.grenades = loadout.grenades;
+    run.player.points = loadout.essences;
     run.weapons[0].reserve = loadout.reserve;
     this.body = run.bodyCamera;
     this.leapReach = 0.71;
