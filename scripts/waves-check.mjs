@@ -73,7 +73,16 @@ try {
         // An open grave is a hole in the way: whoever wakes up in one is meant
         // to be there, and has to climb out of it.
         const buried = ({ x, z }) =>
-          g.world.pits?.some((pit) => Math.hypot(pit.x - x, pit.z - z) < 0.1);
+          g.world.pits?.some((pit) => {
+            const c = Math.cos(pit.yaw),
+              s = Math.sin(pit.yaw),
+              dx = x - pit.x,
+              dz = z - pit.z;
+            return (
+              Math.abs(dx * c - dz * s) <= pit.w / 2 &&
+              Math.abs(dx * s + dz * c) <= pit.d / 2
+            );
+          });
         let stalled = false;
         // Independent 100-second no-kill watchdog to detect stalls.
         for (let frame = 0; frame < 42000; frame++) {
