@@ -216,7 +216,7 @@ export function createHUD() {
       "#powerup-row",
       [
         h.double ? `<span>×2 ESSENCES <b>${h.double}s</b></span>` : "",
-        h.insta ? `<span>MORT INSTANTANÉE <b>${h.insta}s</b></span>` : "",
+        h.insta ? `<span>MORT SUBITE <b>${h.insta}s</b></span>` : "",
       ].join(""),
     );
     $("#quick-controls").classList.toggle("faded", h.time > 24);

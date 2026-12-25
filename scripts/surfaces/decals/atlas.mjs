@@ -1,22 +1,27 @@
-// Paints every decal, packs them into one square atlas and writes the table
-// the game reads (src/content/decals.js).
+// Paints every decal, packs them into a square atlas and writes the table the
+// game reads: the marks of the place (src/content/decals.js) and the holes of
+// a fight (src/content/holes.js).
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { normals, occlusion, shrink, toSRGB } from "../bake.mjs";
 import { Sheet, clamp, random, step } from "../sheet.mjs";
 import { CELLS } from "./cells.mjs";
+import { HOLES } from "./holes.mjs";
 
-const GUTTER = 4;
+const GUTTER = 4,
+  /** Millimetres under the wall that the deepest shade of a relief stands for. */
+  DEEP = 48;
 
 // One decal at `factor` times its size in the atlas, then shrunk: channels
-// r, g, b (linear), alpha, normal x y z, occlusion, roughness.
-export async function paint(name, scale = 1, factor = 2) {
-  const { size, density, paint: recipe, options, open } = CELLS[name];
+// r, g, b (linear), alpha, normal x y z, then `arm`: occlusion, roughness, and
+// for a hole its depth, where the bare matter shows, and where metal does.
+export async function paint(cell, scale = 1, factor = 2) {
+  const { size, density, paint: recipe, options, open } = cell;
   const [w, h] = size.map((v) => Math.round((v * density * scale) / 4) * 4);
   const s = new Sheet(w * factor, size[0], h / w, true);
   const layers = await recipe(s, random(options.seed), options);
-  const { alpha, color, rough, height } = layers;
+  const { alpha, color, rough, height, raw, metal } = layers;
   // Nothing may touch the border, or the neighbour would show in the mips.
   const margin = 0.035 * Math.min(s.w, s.h),
     far = 1e6;
@@ -31,12 +36,21 @@ export async function paint(name, scale = 1, factor = 2) {
     return 0;
   });
   const [nx, ny, nz] = normals(s, height, layers.gain ?? 1);
-  const ao =
-    layers.ao ??
-    occlusion(s, height, layers.reach ?? 6, layers.strength ?? 0.6);
+  const { reach = 6, strength = 0.6 } = layers,
+    ao = layers.ao ?? occlusion(s, height, reach, strength);
+  if (raw) {
+    // The lamp hangs beside the lens: it leaves a hollow no shadow to be read
+    // by. What the room cannot reach is therefore darker than it should be.
+    const wide = occlusion(s, height, reach * 3.2, strength);
+    s.field((i) => {
+      ao[i] = clamp((ao[i] * wide[i]) ** 1.25 * (0.52 + 0.48 * nz[i]));
+      return 0;
+    });
+  }
   const weigh = (f) => f.map((v, i) => v * alpha[i]);
   const small = (f) => shrink(f, s.w, s.h, factor);
-  const a = small(alpha);
+  const a = small(alpha),
+    depth = raw && height.map((v) => clamp(-v / DEEP));
   const out = {
     w,
     h,
@@ -44,7 +58,9 @@ export async function paint(name, scale = 1, factor = 2) {
     color: color.map((f) => small(weigh(f))),
     // Relief fades with the mark: outside, the wall keeps its own.
     normal: [small(weigh(nx)), small(weigh(ny)), small(weigh(nz))],
-    arm: [small(weigh(ao)), small(weigh(rough))],
+    arm: [ao, rough, ...(raw ? [depth, raw, metal] : [])].map((f) =>
+      small(weigh(f)),
+    ),
   };
   // Back to plain values, carried outward under the transparent part so that
   // filtering never picks a foreign colour at the edge.
@@ -55,6 +71,8 @@ export async function paint(name, scale = 1, factor = 2) {
     out.normal[0][i] *= 1 - flat;
     out.normal[1][i] *= 1 - flat;
   }
+  // The level around a hole is not sunk: only what was painted is.
+  if (raw) out.arm[2] = small(depth.map((v, i) => v * step(0, 0.5, alpha[i])));
   return out;
 }
 
@@ -138,11 +156,11 @@ function pack(sizes, side) {
 }
 
 // The largest common scale at which everything fits, over many orders.
-function arrange(side) {
-  const names = Object.keys(CELLS);
-  for (let scale = 1.12; scale > 0.5; scale -= 0.01) {
+function arrange(side, cells, most) {
+  const names = Object.keys(cells);
+  for (let scale = most; scale > 0.5; scale -= 0.01) {
     const sizes = names.map((name) => {
-      const { size, density } = CELLS[name];
+      const { size, density } = cells[name];
       const [w, h] = size.map(
         (v) => Math.round((v * density * scale) / 4) * 4 + GUTTER * 2,
       );
@@ -161,8 +179,9 @@ function arrange(side) {
   throw new Error("The decals do not fit the atlas");
 }
 
-export async function buildDecals({ out, table, side = 2048 }) {
-  const { scale, placed } = arrange(side);
+/** Every cell painted at its place on one sheet of `side` pixels. */
+async function compose(cells, side, most = 1.12) {
+  const { scale, placed } = arrange(side, cells, most);
   const n = side * side,
     color = [0, 1, 2].map(() => new Float32Array(n).fill(0.04)),
     alpha = new Float32Array(n),
@@ -171,10 +190,10 @@ export async function buildDecals({ out, table, side = 2048 }) {
       new Float32Array(n),
       new Float32Array(n).fill(1),
     ],
-    arm = [new Float32Array(n).fill(1), new Float32Array(n).fill(0.8)];
+    arm = [1, 0.8, 0, 1, 0].map((v) => new Float32Array(n).fill(v));
   const entries = [];
   for (const [name, [x, y]] of Object.entries(placed)) {
-    const p = await paint(name, scale);
+    const p = await paint(cells[name], scale);
     for (let j = -GUTTER; j < p.h + GUTTER; j++)
       for (let i = -GUTTER; i < p.w + GUTTER; i++) {
         const from = clamp(j, 0, p.h - 1) * p.w + clamp(i, 0, p.w - 1),
@@ -184,8 +203,7 @@ export async function buildDecals({ out, table, side = 2048 }) {
           color[c][to] = p.color[c][from];
           normal[c][to] = p.normal[c][from];
         }
-        arm[0][to] = p.arm[0][from];
-        arm[1][to] = p.arm[1][from];
+        p.arm.forEach((f, k) => (arm[k][to] = f[from]));
       }
     const round = (v) => Math.round(v * 1e5) / 1e5;
     const u0 = x + GUTTER,
@@ -195,10 +213,15 @@ export async function buildDecals({ out, table, side = 2048 }) {
       [u0 / side, 1 - (v1 + p.h) / side, (u0 + p.w) / side, 1 - v1 / side].map(
         round,
       ),
-      CELLS[name].size,
+      cells[name].size,
     ]);
   }
-  fs.mkdirSync(out, { recursive: true });
+  return { scale, color, alpha, normal, arm, entries };
+}
+
+/** Three pictures, at two sizes. `pack(k)`: what each texel of them holds. */
+async function write({ color, alpha, normal, arm }, side, file, pack) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   const report = [];
   for (const size of [side, side / 2]) {
     const factor = side / size,
@@ -211,7 +234,7 @@ export async function buildDecals({ out, table, side = 2048 }) {
       return sum.map((v, i) => v / (a[i] + 1e-3));
     });
     const [nx, ny, nz] = normal.map(small),
-      [ao, rough] = arm.map(small);
+      rest = arm.map(small);
     const rgba = Buffer.alloc(m * 4),
       bump = Buffer.alloc(m * 3),
       gloss = Buffer.alloc(m * 3);
@@ -219,12 +242,15 @@ export async function buildDecals({ out, table, side = 2048 }) {
       for (let c = 0; c < 3; c++)
         rgba[i * 4 + c] = clamp(toSRGB(Math.max(0, tint[c][i]))) * 255 + 0.5;
       rgba[i * 4 + 3] = clamp(a[i]) * 255 + 0.5;
-      const l = Math.hypot(nx[i], ny[i], nz[i]) || 1;
+      const l = Math.hypot(nx[i], ny[i], nz[i]) || 1,
+        [tall, ...matter] = pack(
+          nz[i] / l,
+          rest.map((f) => f[i]),
+        );
       bump[i * 3] = (nx[i] / l) * 127.5 + 128;
       bump[i * 3 + 1] = (ny[i] / l) * 127.5 + 128;
-      bump[i * 3 + 2] = (nz[i] / l) * 127.5 + 128;
-      gloss[i * 3] = clamp(ao[i]) * 255 + 0.5;
-      gloss[i * 3 + 1] = clamp(rough[i], 0.04, 1) * 255 + 0.5;
+      bump[i * 3 + 2] = tall * 127.5 + 128;
+      matter.forEach((v, c) => (gloss[i * 3 + c] = clamp(v) * 255 + 0.5));
     }
     for (const [channel, data, channels, quality] of [
       ["color", rgba, 4, 86],
@@ -242,31 +268,68 @@ export async function buildDecals({ out, table, side = 2048 }) {
           smartSubsample: true,
           exact: true,
         })
-        .toFile(path.join(out, `site-${channel}-${size}.webp`));
+        .toFile(`${file}-${channel}-${size}.webp`);
       report.push(`${channel}-${size} ${Math.round(info.size / 1024)}K`);
     }
   }
-  if (table) {
-    const order = Object.keys(CELLS);
-    entries.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
-    // Broken where Prettier would: a rebuild must not leave a difference.
-    const lines = entries.map(([name, uv, size]) => {
-      const parts = [`uv: [${uv.join(", ")}]`, `size: [${size.join(", ")}]`],
-        line = `  "${name}": { ${parts.join(", ")} },`;
-      return line.length > 80
-        ? `  "${name}": {\n    ${parts.join(",\n    ")},\n  },`
-        : line;
-    });
-    fs.writeFileSync(
-      table,
-      `// Generated by scripts/surfaces/build.mjs decals. Do not edit.
-// Cells of textures/decals/site-*.webp: uv [u0, v0, u1, v1] with v upwards,
+  return report.join("  ");
+}
+
+/** The table of the cells, `file`-*.webp being the pictures they lie on. */
+function tabulate(table, cells, entries, name, file) {
+  const order = Object.keys(cells);
+  entries.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  // Broken where Prettier would: a rebuild must not leave a difference.
+  const lines = entries.map(([cell, uv, size]) => {
+    const parts = [`uv: [${uv.join(", ")}]`, `size: [${size.join(", ")}]`],
+      line = `  "${cell}": { ${parts.join(", ")} },`;
+    return line.length > 80
+      ? `  "${cell}": {\n    ${parts.join(",\n    ")},\n  },`
+      : line;
+  });
+  fs.writeFileSync(
+    table,
+    `// Generated by scripts/surfaces/build.mjs ${name}. Do not edit.
+// Cells of textures/decals/${file}-*.webp: uv [u0, v0, u1, v1] with v upwards,
 // size [width, height] in metres.
 export default {
 ${lines.join("\n")}
 };
 `,
-    );
-  }
-  return `decals: ${entries.length} cells at ${scale.toFixed(2)}  ${report.join("  ")}`;
+  );
+}
+
+export async function buildDecals({ out, table, side = 2048 }) {
+  const sheet = await compose(CELLS, side);
+  const report = await write(
+    sheet,
+    side,
+    path.join(out, "site"),
+    (nz, [ao, rough]) => [nz, ao, Math.max(0.04, rough), 0],
+  );
+  tabulate(table, CELLS, sheet.entries, "decals", "site");
+  return `decals: ${sheet.entries.length} cells at ${sheet.scale.toFixed(2)}  ${report}`;
+}
+
+/** What is left of a colour at the bottom of a hole. */
+export const shade = (open) => 0.1 + 0.9 * open;
+
+/**
+ * The holes have a depth, which the game reads to look into them: it takes the
+ * place of the third part of the normals. In the last picture: where the bare
+ * matter shows, how rough it is, where it is metal. Their shade is painted in.
+ */
+export async function buildHoles({ out, table, side = 1536 }) {
+  const sheet = await compose(HOLES, side, 1.6),
+    { color, arm } = sheet;
+  for (const f of color)
+    for (let i = 0; i < f.length; i++) f[i] *= shade(arm[0][i]);
+  const report = await write(
+    sheet,
+    side,
+    path.join(out, "holes"),
+    (_, [, rough, depth, raw, metal]) => [depth * 2 - 1, raw, rough, metal],
+  );
+  tabulate(table, HOLES, sheet.entries, "holes", "holes");
+  return `holes: ${sheet.entries.length} cells at ${sheet.scale.toFixed(2)}  ${report}`;
 }

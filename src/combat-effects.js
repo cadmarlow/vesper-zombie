@@ -1,98 +1,28 @@
 import * as T from "three";
 import { BloodEffects } from "./blood-effects.js";
+import HOLES from "./content/holes.js";
+import { MATTERS, ROUNDS } from "./content/impacts.js";
+import { Beacons } from "./effects/beacons.js";
 import { Beams } from "./effects/beams.js";
 import { caseGeometry, hullGeometry } from "./effects/cartridges.js";
 import { Clouds } from "./effects/clouds.js";
 import { Debris } from "./effects/debris.js";
 import { Discharge } from "./effects/discharge.js";
+import { Impacts, cut } from "./effects/impacts.js";
 import { Incident } from "./effects/incident.js";
 import { Marks } from "./effects/marks.js";
-import { between, pick, spread } from "./effects/random.js";
+import { between, spread } from "./effects/random.js";
 import { Streaks } from "./effects/streaks.js";
 import { puffTexture } from "./effects/textures.js";
+import { holeMaterial } from "./site/holes.js";
 
 const UP = new T.Vector3(0, 1, 0),
   DOWN = new T.Vector3(0, -1, 0);
-const CUTS = ["scratch-a", "scratch-b"];
 const SPARK = [15, 8, 3.2],
   PLASMA = [0.6, 9, 7.6],
   ELECTRIC = [5, 9, 16],
   BILE = [0.075, 0.066, 0.02],
   BILE_MIST = [0.16, 0.155, 0.075];
-
-/**
- * What each matter answers to a round. `marks`: cells of the decal atlas.
- * `cut`: false where a blade leaves nothing. `dust`: colour of its powder, `cloud`: how much of it. `chips`: how many
- * pieces, their colour, their half size, their cut.
- */
-const REPLIES = {
-  plaster: {
-    marks: ["bullet-a", "bullet-b"],
-    dust: [0.56, 0.51, 0.43],
-    cloud: 1,
-    chips: [9, 0x8f8470, 0.0065, "plate"],
-  },
-  ceramic: {
-    marks: ["shard-a", "shard-b"],
-    dust: [0.52, 0.49, 0.42],
-    cloud: 0.7,
-    chips: [9, 0x99957f, 0.0075, "plate"],
-    sparks: 1,
-  },
-  stone: {
-    marks: ["spall-a", "spall-b"],
-    dust: [0.46, 0.43, 0.38],
-    cloud: 0.85,
-    chips: [8, 0x6f6a5b, 0.0075],
-    sparks: 4,
-  },
-  metal: {
-    marks: ["dent-a", "dent-b"],
-    dust: [0.35, 0.34, 0.32],
-    cloud: 0.24,
-    chips: [1, 0x55524c, 0.005, "plate"],
-    sparks: 15,
-  },
-  wood: {
-    marks: ["splinter-a", "splinter-b"],
-    // The cells tear along a vertical grain.
-    upright: true,
-    dust: [0.5, 0.4, 0.28],
-    cloud: 0.55,
-    chips: [9, 0x8f6c46, 0.0085, "splinter"],
-  },
-  cloth: { marks: ["fray-a"], dust: [0.5, 0.47, 0.42], cloud: 0.35 },
-  earth: {
-    marks: ["churn-a"],
-    scale: 0.13,
-    dust: [0.17, 0.13, 0.09],
-    cloud: 0.8,
-    chips: [10, 0x2e241a, 0.011],
-  },
-  water: { dust: [0.5, 0.55, 0.58], cloud: 0.4, drops: 22, cut: false },
-  flesh: {
-    marks: ["splat-b"],
-    scale: 0.32,
-    dust: [0.3, 0.02, 0.018],
-    cloud: 0.3,
-    chips: [3, 0x4a0d0c, 0.007],
-  },
-  glass: {
-    marks: ["star-a"],
-    dust: [0.6, 0.65, 0.65],
-    cloud: 0.3,
-    chips: [10, 0xaab8b6, 0.009, "plate"],
-  },
-};
-/** Half extents of a piece of about `size`, as its matter breaks. */
-const cut = (kind, size) => {
-  const s = size * between(0.55, 1.5);
-  return kind === "splinter"
-    ? [s * 0.22, s * between(1.2, 2.6), s * 0.18]
-    : kind === "plate"
-      ? [s, s * 0.22, s * between(0.5, 1)]
-      : s;
-};
 
 /**
  * Everything a fight throws in the air and leaves on the level. Pools of a
@@ -115,16 +45,21 @@ export class CombatEffects {
     // Fire is measured for a lens that closes in front of it (WebGPU).
     this.heat = view.gpu ? 1 : 0.3;
     this.marks = new Marks(root, this.strikes, mobile ? 1500 : 4500);
+    this.holes = new Marks(root, this.strikes, mobile ? 1200 : 4500, {
+      cells: HOLES,
+      material: this.strikes && holeMaterial(),
+      order: 3,
+    });
     this.smoke = new Clouds(root, mobile ? 40 : 110, puffTexture());
     this.sparks = new Streaks(root, mobile ? 70 : 180, {
       burning: true,
       floor,
     });
-    this.drops = new Streaks(root, mobile ? 110 : 280, {
+    this.drops = new Streaks(root, mobile ? 120 : 420, {
       floor,
       onLand: (p, v, size) => this.blood.stain(p, UP, size),
     });
-    this.chips = new Debris(root, mobile ? 90 : 240, {
+    this.chips = new Debris(root, mobile ? 90 : 320, {
       floor,
       material: new T.MeshStandardMaterial({ roughness: 0.92 }),
     });
@@ -142,18 +77,17 @@ export class CombatEffects {
       }),
     });
     this.beams = new Beams(root, mobile ? 60 : 180);
+    this.beacons = new Beacons(root);
     this.discharge = new Discharge(
       this.beams,
       (wait, act) => this.after(wait, act),
       { mobile, heat: this.heat },
     );
     this.blood = new BloodEffects(this, mobile);
-    /** Rounds whose landing point is still to be found. */
-    this.queue = [];
-    /** Things that happen a little after a blast. */
+    this.impacts = new Impacts(this);
+    /** Things that happen a little later. */
     this.later = [];
     this.time = 0;
-    this.heard = -1;
     this.flare = null;
     this.muzzle = view.flash && {
       color: view.flash.color.clone(),
@@ -172,136 +106,15 @@ export class CombatEffects {
     return pit ? -pit.depth : ground.height(x, z);
   }
 
+  /** Right under a point, on whatever is there to land on. */
+  under(point) {
+    return this.way.set(point.x, this.floorAt(point), point.z).clone();
+  }
+
   // ------------------------------------------------------------------ rounds
-  /**
-   * A round that no body stopped: marks whatever is drawn on its way.
-   * `muzzle()`: where the arc of the wonder weapon starts. `blade`: a cut
-   * instead of a hole. `fragment`: one of many, thrown by a blast.
-   * `shield`: { t, normal } of a machine, which the level does not hold.
-   */
-  strike(origin, direction, { reach = 90, power = 1, ...how } = {}) {
-    if (this.queue.length < 48)
-      this.queue.push({
-        origin: origin.clone(),
-        direction: direction.clone(),
-        reach,
-        power,
-        ...how,
-      });
-  }
-  land({ origin, direction, reach, power, muzzle, shield, ...how }) {
-    let hit = this.strikes?.cast(origin, direction, reach);
-    if (shield && (!hit || shield.t < hit.t))
-      hit = {
-        t: shield.t,
-        point: origin.clone().addScaledVector(direction, shield.t),
-        normal: shield.normal,
-        matter: "metal",
-        bare: true,
-      };
-    if (muzzle)
-      this.discharge.strike(
-        muzzle,
-        hit?.point || origin.clone().addScaledVector(direction, reach),
-      );
-    if (!hit) return;
-    if (muzzle) this.plasma(hit.point, hit.normal, hit);
-    else this.answer(hit, direction, power, how);
-  }
-  answer(hit, direction, power, { blade, fragment }) {
-    const { point, normal, matter, thing, bare } = hit,
-      { share, smoke, sparks, chips } = this,
-      reply = REPLIES[matter];
-    if (blade) {
-      if (reply.cut !== false && !bare)
-        this.marks.add(pick(CUTS), point, normal, {
-          scale: between(0.42, 0.6),
-          thing,
-        });
-    } else if (reply.marks && !bare)
-      this.marks.add(pick(reply.marks), point, normal, {
-        scale: (reply.scale ?? 1) * between(0.85, 1.2) * (0.6 + 0.4 * power),
-        turn: reply.upright ? spread(0.07) : undefined,
-        thing,
-      });
-    const at = this.at.copy(point).addScaledVector(normal, 0.03),
-      { dust } = reply,
-      cloud = reply.cloud * power;
-    // A jet out of the hole, then the powder that hangs in the lamp.
-    for (let i = 0; i < (this.mobile || fragment ? 1 : 3); i++) {
-      const speed = between(0.7, 2.4);
-      smoke.add(at, {
-        vx: normal.x * speed + spread(0.4),
-        vy: normal.y * speed + spread(0.4),
-        vz: normal.z * speed + spread(0.4),
-        from: 0.035,
-        to: between(0.2, 0.42) * (0.5 + 0.5 * cloud),
-        life: between(0.4, 0.85),
-        alpha: 0.55 * Math.min(1, cloud),
-        tint: dust,
-        drag: 4.5,
-        rise: -0.2,
-        onset: 0.012,
-      });
-    }
-    if (!fragment)
-      smoke.add(at, {
-        vx: normal.x * 0.4 + spread(0.08),
-        vy: normal.y * 0.4 + 0.05,
-        vz: normal.z * 0.4 + spread(0.08),
-        from: 0.09,
-        to: 0.45 + 0.4 * cloud,
-        life: between(1.4, 2.4),
-        alpha: 0.17 * Math.min(1, cloud),
-        tint: dust,
-        drag: 1.6,
-        rise: 0.02,
-      });
-    const [count = 0, color, size, kind] = reply.chips || [];
-    for (let i = 0; i < count * share * power; i++) {
-      const speed = between(0.5, 3.2);
-      chips.add(
-        at,
-        normal.x * speed + spread(1.1),
-        normal.y * speed + spread(1.1) + 0.5,
-        normal.z * speed + spread(1.1),
-        { size: cut(kind, size), color, flat: kind === "splinter" },
-      );
-    }
-    // Sparks leave along the path the round would have bounced on.
-    const away = this.way
-      .copy(direction)
-      .addScaledVector(normal, -2 * direction.dot(normal));
-    for (let i = 0; i < (reply.sparks || 0) * share; i++) {
-      const speed = between(2, 9.5);
-      sparks.add(
-        at,
-        (away.x * 0.6 + normal.x * 0.5) * speed + spread(speed * 0.34),
-        (away.y * 0.6 + normal.y * 0.5) * speed + spread(speed * 0.34),
-        (away.z * 0.6 + normal.z * 0.5) * speed + spread(speed * 0.34),
-        {
-          size: between(0.003, 0.007),
-          life: between(0.09, 0.42),
-          color: SPARK,
-          drag: 1.6,
-          bounce: 0.35,
-        },
-      );
-    }
-    for (let i = 0; i < (reply.drops || 0) * share; i++)
-      this.drops.add(at, spread(1.1), between(0.8, 3.4), spread(1.1), {
-        size: between(0.003, 0.008),
-        life: 1.2,
-        color: [0.5, 0.56, 0.58],
-      });
-    if (!blade && !fragment && this.time - this.heard > 0.028) {
-      this.heard = this.time;
-      this.sound?.place?.play("hit-" + matter, {
-        position: point,
-        gain: 0.7 * power,
-        echo: 0.35,
-      });
-    }
+  /** See Impacts.strike. */
+  strike(origin, direction, how) {
+    this.impacts.strike(origin, direction, how);
   }
   /** Where the wonder weapon burns: teal vapour and a scorched ring. */
   plasma(point, normal, hit = null) {
@@ -406,6 +219,58 @@ export class CombatEffects {
 
   // ------------------------------------------------------------------ blasts
   /** A light that dies in a fraction of a second. It borrows the muzzle's. */
+  /**
+   * Somebody took what hung at `point`: its light leaves it and runs into
+   * them, over everything around for an instant.
+   */
+  gather(point, color, toward) {
+    const { sparks, smoke } = this,
+      tint = [color.r, color.g, color.b],
+      hot = tint.map((v) => 0.5 + v * 11);
+    this.shine(point.clone(), { color: tint, power: 13, reach: 7, life: 0.6 });
+    for (let i = 0; i < (this.mobile ? 14 : 34); i++) {
+      const life = between(0.2, 0.46),
+        from = this.at.set(
+          point.x + spread(0.2),
+          point.y + spread(0.2),
+          point.z + spread(0.2),
+        );
+      sparks.add(
+        from,
+        (toward.x + spread(0.16) - from.x) / life,
+        (toward.y - 0.42 + spread(0.2) - from.y) / life,
+        (toward.z + spread(0.16) - from.z) / life,
+        { size: between(0.004, 0.011), life, color: hot, drag: 0, weight: 0 },
+      );
+    }
+    for (let i = 0; i < 3; i++)
+      smoke.add(point, {
+        vx: spread(0.3),
+        vy: between(0.1, 0.5),
+        vz: spread(0.3),
+        from: 0.18,
+        to: between(0.6, 1),
+        life: between(0.5, 0.9),
+        alpha: 0.075,
+        tint: tint.map((v) => 0.06 + v * 0.3),
+        fire: tint.map((v) => v * 0.9),
+        burn: 0.4,
+      });
+  }
+  /** Nobody came: it falls to dust with the last of its light. */
+  crumbleAway(point) {
+    for (let i = 0; i < 5; i++)
+      this.smoke.add(point, {
+        vx: spread(0.35),
+        vy: between(0, 0.3),
+        vz: spread(0.35),
+        from: 0.22,
+        to: between(0.6, 1),
+        life: between(0.9, 1.6),
+        alpha: 0.32,
+        tint: [0.16, 0.15, 0.14],
+      });
+  }
   shine(position, { color, power, reach, life }) {
     if (!this.muzzle || (this.flare && this.flare.power > power)) return;
     this.flare = { position: position.clone(), color, power, reach, life };
@@ -430,7 +295,7 @@ export class CombatEffects {
     flash.intensity = flare.power * k ** 4;
   }
   after(wait, act) {
-    if (this.later.length < 60) this.later.push({ wait, act });
+    if (this.later.length < 90) this.later.push({ wait, act });
   }
   /**
    * A grenade: one blinding frame, then the dust of the room itself. What it
@@ -441,7 +306,7 @@ export class CombatEffects {
     const centre = position.clone(),
       sky = this.moonlight(centre),
       ground = strikes?.cast(centre, DOWN, 1.8),
-      reply = REPLIES[ground?.matter] || REPLIES.stone,
+      reply = MATTERS[ground?.matter] || MATTERS.stone,
       { dust } = reply;
     this.shine(centre, {
       color: [1, 0.74, 0.46],
@@ -525,7 +390,7 @@ export class CombatEffects {
         },
       );
     }
-    const [, color, size, kind] = reply.chips || REPLIES.stone.chips;
+    const [, color, size, kind] = reply.chips || MATTERS.stone.chips;
     for (let i = 0; i < 46 * share; i++) {
       const speed = between(1.5, 7.5),
         a = Math.random() * 6.28;
@@ -559,7 +424,7 @@ export class CombatEffects {
           .set(spread(1), between(-0.25, 0.8), spread(1))
           .normalize()
           .clone(),
-        { reach: 14, power: 0.55, fragment: true },
+        { reach: 14, round: ROUNDS.fragment, fragment: true },
       );
     if (world?.ceiling) this.rain(centre, world.ceiling);
   }
@@ -578,7 +443,7 @@ export class CombatEffects {
           to: between(0.5, 0.9),
           life: between(1.4, 2.3),
           alpha: 0.32,
-          tint: REPLIES.plaster.dust,
+          tint: MATTERS.plaster.dust,
           drag: 0.7,
           rise: -0.9,
         });
@@ -622,7 +487,7 @@ export class CombatEffects {
   // ------------------------------------------------------------------ bodies
   /** Ground broken from below, at three depths of the climb (0 to 2). */
   soil(position, stage, scale = 1) {
-    const [, color, size] = REPLIES.earth.chips,
+    const [, color, size] = MATTERS.earth.chips,
       at = this.at.copy(position).setY(0.05);
     if (!stage) {
       const under = this.strikes?.cast(
@@ -652,7 +517,7 @@ export class CombatEffects {
         to: between(0.8, 1.3) * scale,
         life: between(1, 1.8),
         alpha: 0.4,
-        tint: REPLIES.earth.dust,
+        tint: MATTERS.earth.dust,
         drag: 2.6,
       });
   }
@@ -661,7 +526,7 @@ export class CombatEffects {
     const {
         dust,
         chips: [, color, size],
-      } = REPLIES.earth,
+      } = MATTERS.earth,
       at = this.at.copy(point).addScaledVector(normal, 0.04);
     for (let i = 0; i < 30 * this.share * power; i++) {
       const speed = between(0.4, 3.4);
@@ -698,7 +563,7 @@ export class CombatEffects {
     const {
       dust,
       chips: [, color, size],
-    } = REPLIES.earth;
+    } = MATTERS.earth;
     for (let i = 0; i < count * (this.mobile ? 0.6 : 1); i++) {
       const from = new T.Vector3(
         point.x + spread(0.22),
@@ -825,18 +690,17 @@ export class CombatEffects {
         .map((slot) => slot.light),
       view.flash,
     );
-    for (let n = this.mobile ? 2 : 4; n && this.queue.length; n--)
-      this.land(this.queue.shift());
+    this.impacts.update(dt);
     for (const { power = 1, fragment, ...hit } of this.world?.bursts ?? [])
-      this.answer(
+      this.impacts.answer(
         { matter: "earth", normal: UP, bare: true, ...hit },
         DOWN,
-        power,
-        { fragment },
+        { round: { ...ROUNDS.fragment, force: power }, fragment },
       );
     for (let i = this.later.length - 1; i >= 0; i--)
       if ((this.later[i].wait -= dt) <= 0) this.later.splice(i, 1)[0].act();
     this.marks.update(dt);
+    this.holes.update(dt);
     this.blood.update(dt, camera, light);
     this.smoke.update(dt, camera, light);
     this.sparks.update(dt, camera, light);
@@ -847,7 +711,8 @@ export class CombatEffects {
     this.hulls.update(dt);
   }
   dispose() {
-    this.queue.length = this.later.length = 0;
+    this.later.length = 0;
+    this.impacts.dispose();
     if (this.flare) {
       this.flare.age = this.flare.life;
       this.glare(0);

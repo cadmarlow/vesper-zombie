@@ -35,6 +35,8 @@ export const icon = (name, cls = "") => {
       '<path d="M5 16C0 7 6 2 12 2s12 5 7 14l-3 1v5H8v-5z"/><path d="m8 10 2 2-3 1zm8 0-2 2 3 1zM10 18v4m4-4v4"/>',
     bolt: '<path d="m14 2-9 12h6l-1 8 9-12h-6z"/>',
     cross: '<path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>',
+    double:
+      '<path stroke-width="2" d="m2 9 8 9m0-9-8 9M13.500 8.500C13.500 3 21.500 3 21.500 8c0 4-5.500 6-8 10h8.500"/>',
     target:
       '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/>',
     chevron: '<path d="m9 5 7 7-7 7"/>',

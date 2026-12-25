@@ -540,6 +540,7 @@ export class Session {
         ) {
           this.send(p.id, { k: "collect", type: pickup.type });
           pickup.life = 0;
+          pickup.taken = true;
           break;
         }
       }

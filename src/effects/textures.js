@@ -110,3 +110,19 @@ export const sprayTexture = once("spray", () => {
 export const beamTexture = once("beam", () =>
   picture(32, (i, x) => [1, (1 - soft(0, 0.5, Math.abs(x))) ** 2]),
 );
+
+/** A column of light in the haze: from the ground up, thinner and fainter. */
+export const shaftTexture = once("shaft", () => {
+  const n = 128,
+    haze = field(n, 7, rng(4127)),
+    streaks = field(n, 23, rng(911));
+  return picture(n, (i, x, y) => {
+    const up = y + 0.5,
+      off = Math.abs(x) / (0.5 - 0.17 * up),
+      // Rays run upward: one line of the noise, all along the column.
+      ray = streaks[i % n];
+    const body = Math.max(0, 1 - off) ** 1.7,
+      fade = soft(0, 0.05, up) * Math.max(0, 1 - up) ** 1.55;
+    return [1, body * fade * (0.62 + 0.22 * ray + 0.3 * haze[i])];
+  });
+});

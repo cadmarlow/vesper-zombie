@@ -23,7 +23,15 @@ const FOLDER = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../public/models/decor",
 );
-export const KITS = ["abbey", "yard", "remains", "machines", "ward", "annex"];
+export const KITS = [
+  "abbey",
+  "yard",
+  "remains",
+  "relief",
+  "machines",
+  "ward",
+  "annex",
+];
 
 /** The front of the abbey is looked at from across the churchyard. */
 const LANDMARKS = /^(portal|rose|facade|wall-(blind|window|door|breach))/;

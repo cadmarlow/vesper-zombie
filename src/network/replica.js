@@ -26,6 +26,7 @@ import {
   followGrenade,
   fuseSmoke,
 } from "../effects/grenade.js";
+import { LIFE } from "../content/drops.js";
 import { createPickup } from "../maps/drops.js";
 import {
   enemyActionFromSnapshot,
@@ -368,8 +369,8 @@ export class WorldReplica {
     }
     for (const [id, p] of this.remotePickups)
       if (!pickupsSeen.has(id)) {
-        g.view.scene.remove(p.mesh);
-        disposeModel(p.mesh);
+        const { born } = p.mesh.userData.pickup;
+        g.commands.release(p.mesh, g.run.time - born > LIFE - 0.6);
         this.remotePickups.delete(id);
       }
     // projectiles

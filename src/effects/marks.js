@@ -8,20 +8,28 @@ const up = new T.Vector3(),
   turning = new T.Quaternion();
 
 /**
- * What the fight leaves on the level: holes, soot, blood. One mesh, cut out of
- * the real surfaces (src/site/strike.js) and lit like them. The oldest mark
- * goes when room is needed, so a room remembers a whole fight.
+ * What the fight leaves on the level: soot and blood, or the holes. One mesh,
+ * cut out of the real surfaces (src/site/strike.js) and lit like them. The
+ * oldest mark goes when room is needed, so a room remembers a whole fight.
  */
 export class Marks {
-  /** `most`: triangles kept at once. */
-  constructor(parent, strikes, most) {
+  /**
+   * `most`: triangles kept at once. `cells`: table of the atlas that the
+   * `material` shows.
+   */
+  constructor(
+    parent,
+    strikes,
+    most,
+    { cells = DECALS, material = strikes && markMaterial(), order = 2 } = {},
+  ) {
     this.strikes = strikes;
     this.most = most;
+    this.cells = cells;
     /** Oldest first: { first, count, point, thing, place, growth }. */
     this.kept = [];
     this.head = this.serial = this.used = 0;
-    const material = strikes && markMaterial();
-    if (!material) return;
+    if (!strikes || !material) return;
     const geometry = new T.BufferGeometry();
     for (const [name, size] of [
       ["position", 3],
@@ -42,7 +50,7 @@ export class Marks {
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = true;
     // Over the marks that were there before.
-    this.mesh.renderOrder = 2;
+    this.mesh.renderOrder = order;
     parent.add(this.mesh);
   }
   /** Tells the renderer which vertices changed, and only those. */
@@ -80,9 +88,12 @@ export class Marks {
     return first;
   }
   /**
-   * Presses cell `name` of the atlas on the level at `point`. `turn`: radians
-   * around the normal. `depth`: how far it reaches behind and in front.
-   * `grow`: seconds it takes to spread. Returns false where nothing is drawn.
+   * Presses cell `name` of the atlas on the level at `point`. `along`: where
+   * the top of the picture points, upwards by default. `turn`: radians around
+   * the normal, from there. `scale`: one number, or one for each side. `tone`:
+   * a shade, or a linear colour. `depth`: how far it reaches behind and in
+   * front. `grow`: seconds it takes to spread. Returns false where nothing is
+   * drawn.
    */
   add(
     name,
@@ -90,17 +101,19 @@ export class Marks {
     normal,
     {
       scale = 1,
-      turn = Math.random() * 6.28,
+      along = null,
+      turn = along ? 0 : Math.random() * 6.28,
       tone = 1,
       depth = null,
       thing = null,
       grow = 0,
     } = {},
   ) {
-    const cell = DECALS[name];
+    const cell = this.cells[name];
     if (!this.mesh || !cell) return false;
-    const [width, height] = cell.size.map((v) => v * scale);
-    if (Math.abs(normal.y) > 0.8) up.set(0, 0, -1);
+    const [width, height] = cell.size.map((v, i) => v * (scale[i] ?? scale));
+    if (along && Math.abs(along.dot(normal)) < 0.98) up.copy(along);
+    else if (Math.abs(normal.y) > 0.8) up.set(0, 0, -1);
     else up.set(0, 1, 0);
     up.addScaledVector(normal, -up.dot(normal)).normalize();
     turning.setFromAxisAngle(normal, turn);
@@ -131,7 +144,7 @@ export class Marks {
         const n = page.normal[i * 3 + k];
         position.array[o + k] = page.position[i * 3 + k] + n * lift;
         normals.array[o + k] = n;
-        color.array[o + k] = tone;
+        color.array[o + k] = tone[k] ?? tone;
       }
       uv.array[w] = u0 + (u1 - u0) * page.uv[i * 2];
       uv.array[w + 1] = v0 + (v1 - v0) * page.uv[i * 2 + 1];

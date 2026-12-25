@@ -28,7 +28,7 @@ import {
 } from "./strikes.mjs";
 import { text } from "./writing.mjs";
 
-const cell = (size, density, paint, options, open = "") => ({
+export const cell = (size, density, paint, options, open = "") => ({
   size,
   density,
   paint,

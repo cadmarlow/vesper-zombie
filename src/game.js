@@ -87,6 +87,7 @@ export class Game {
       creditKill: (...args) => this.creditKill(...args),
       restReward: (...args) => this.restReward(...args),
       collect: (...args) => this.collect(...args),
+      release: (...args) => this.effects.release(...args),
       receiveWeapon: (...args) => this.receiveWeapon(...args),
       updateHUD: (...args) => this.updateHUD(...args),
       wake: () => this.wake(),
@@ -141,6 +142,7 @@ export class Game {
     this.effects = new EffectsSystem(context, {
       hurt: (...args) => this.hurt(...args),
       explode: (...args) => this.explode(...args),
+      obstacleDistance: (...args) => this.obstacleDistance(...args),
     });
     this.survival = new SurvivalMode(context, {
       respawn: (...args) => this.respawn(...args),
@@ -424,6 +426,7 @@ export class Game {
       if (!running(this.run)) return;
       this.interactions.update(dt);
     }
+    this.effects.showDrops(dt);
     this.updateAmbience(dt);
   }
   updateAmbience(dt) {

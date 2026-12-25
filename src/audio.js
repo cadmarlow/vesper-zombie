@@ -327,10 +327,28 @@ export class Sound {
       tone(48, 0.3, 0.09, "sine", 25, 0.25);
     }
   }
-  pickup() {
-    if (this.weaponCue("raise", "vigil")) return;
-    this.tone(650, 0.12, 0.08);
-    this.tone(980, 0.23, 0.06, "sine", 0, 0.1);
+  /** Something hung in the air, and was taken. Each kind sounds like itself. */
+  pickup(type) {
+    const { place } = this;
+    if (!place?.play("gather", { gain: 0.8, echo: 0.5 })) {
+      this.tone(650, 0.12, 0.08);
+      this.tone(980, 0.23, 0.06, "sine", 0, 0.1);
+      return;
+    }
+    if (type === "health") {
+      place.play("gasp", { gain: 0.42, rate: 0.94, delay: 0.3, echo: 0.1 });
+      place.play("heart", { gain: 0.7, rate: 0.9, delay: 0.34, echo: 0.2 });
+    } else if (type === "ammo") {
+      place.play("hit-metal", { gain: 0.5, rate: 0.7, delay: 0.27, echo: 0.3 });
+      place.play("slam", { gain: 0.4, rate: 2.1, delay: 0.42, echo: 0.3 });
+      this.weaponCue("raise", "vigil");
+    } else if (type === "double") {
+      place.play("tinkle", { gain: 0.6, rate: 1.2, delay: 0.26, echo: 0.7 });
+      place.play("whisper", { gain: 0.32, rate: 1.25, delay: 0.3, echo: 0.9 });
+    } else if (type === "insta") {
+      place.play("bell", { gain: 0.42, rate: 0.62, delay: 0.26, echo: 0.8 });
+      place.play("whisper", { gain: 0.5, rate: 0.72, delay: 0.3, echo: 0.9 });
+    }
   }
   /** A grenade at `position`. `near`: 1 at the wearer's feet, 0 far away. */
   explosion(position = null, near = 0) {

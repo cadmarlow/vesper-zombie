@@ -12,6 +12,7 @@ import {
 import { bindModeMenu } from "./ui/menu.js";
 import { mountShell } from "./ui/shell.js";
 import { createHUD } from "./ui/hud.js";
+import { announceDrop, createDropLabels } from "./ui/droplabels.js";
 import { createNameplates } from "./ui/nameplates.js";
 import { $, $$, icon, escapeHtml } from "./ui/dom.js";
 
@@ -102,6 +103,7 @@ $("#version-button").onclick = () => openPanel("changelog");
 $("#pause-version").onclick = () => openPanel("changelog");
 const renderHUD = createHUD();
 const renderNameplates = createNameplates();
+const renderDropLabels = createDropLabels();
 
 const formatTime = (s) =>
   `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -246,6 +248,12 @@ function onEvent(type, payload) {
       break;
     case "mates":
       renderNameplates(payload);
+      break;
+    case "drops":
+      renderDropLabels(payload);
+      break;
+    case "bonus":
+      announceDrop(payload.type);
       break;
     case "toast":
       toast(payload);

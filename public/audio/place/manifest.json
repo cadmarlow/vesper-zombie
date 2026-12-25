@@ -207,5 +207,55 @@
  ],
  "bury": [
   "bury-1.mp3"
+ ],
+ "ricochet": [
+  "ricochet-1.mp3",
+  "ricochet-2.mp3",
+  "ricochet-3.mp3",
+  "ricochet-4.mp3",
+  "ricochet-5.mp3"
+ ],
+ "patter": [
+  "patter-1.mp3",
+  "patter-2.mp3",
+  "patter-3.mp3",
+  "patter-4.mp3"
+ ],
+ "hit-bone": [
+  "hit-bone-1.mp3",
+  "hit-bone-2.mp3",
+  "hit-bone-3.mp3"
+ ],
+ "crumble": [
+  "crumble-1.mp3",
+  "crumble-2.mp3",
+  "crumble-3.mp3"
+ ],
+ "rise": [
+  "rise-1.mp3",
+  "rise-2.mp3"
+ ],
+ "hover": [
+  "hover-1.mp3",
+  "hover-2.mp3"
+ ],
+ "gather": [
+  "gather-1.mp3",
+  "gather-2.mp3"
+ ],
+ "unclip": [
+  "unclip-1.mp3",
+  "unclip-2.mp3"
+ ],
+ "uncap": [
+  "uncap-1.mp3"
+ ],
+ "prick": [
+  "prick-1.mp3",
+  "prick-2.mp3"
+ ],
+ "plunge": [
+  "plunge-1.mp3",
+  "plunge-2.mp3"
  ]
 }

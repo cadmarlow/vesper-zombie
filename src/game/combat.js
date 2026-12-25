@@ -18,6 +18,7 @@ import { aimHeld } from "./input.js";
 
 import { WEAPONS, ENEMIES } from "../config.js";
 import { along } from "../ground-squares.js";
+import { roundOf } from "../content/impacts.js";
 import { THROW } from "../content/rules.js";
 import { createGrenade, throwSound, worldPlace } from "../effects/grenade.js";
 import {
@@ -658,7 +659,7 @@ export class CombatSystem {
       } else
         effects.strike(origin, direction, {
           muzzle,
-          power: d.pellets > 1 ? 0.55 : 1,
+          round: roundOf(w.id, w.level),
           // The level knows the shape of everything but its machines.
           shield: impact.obstacle?.machine && {
             t: distance,
@@ -970,7 +971,6 @@ export class CombatSystem {
       if (wall < 1.7) {
         this.view.combatEffects.strike(this.view.camera.position, dir, {
           reach: 1.9,
-          power: 0.4,
           blade: true,
         });
         this.sound.knifeImpact(true);

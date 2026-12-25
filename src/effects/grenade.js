@@ -1,5 +1,6 @@
 import * as T from "three";
 import { gear, looseParts } from "../armory/gear.js";
+import { soundOf } from "../content/impacts.js";
 import { inside } from "../logic.js";
 
 // The fragmentation grenade out of the hand: the same iron the player held,
@@ -24,6 +25,7 @@ const HARD = [0.35, 0.72],
     ceramic: [0.4, 0.78],
     metal: [0.42, 0.75],
     wood: [0.3, 0.7],
+    bark: [0.3, 0.7],
     cloth: [0.14, 0.5],
     earth: [0.13, 0.5],
     flesh: [0.1, 0.4],
@@ -267,7 +269,7 @@ export function clank(sound, position, knock) {
     rate: 0.78,
     echo: 0.4,
   });
-  place?.play("hit-" + knock.matter, {
+  place?.play("hit-" + soundOf(knock.matter), {
     position,
     gain: 0.55 * gain,
     rate: 0.88,

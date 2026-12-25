@@ -159,11 +159,9 @@ test("a mark follows a turned and scaled prop", () => {
 
 test("every surface of the levels has a matter", async () => {
   const { FINISHES, SURFACES } = await import("../src/site/surfaces.js");
-  const known = new Set(
-    "plaster ceramic stone metal wood cloth earth flesh glass".split(" "),
-  );
+  const { MATTERS } = await import("../src/content/impacts.js");
   for (const name of [...Object.keys(FINISHES), ...Object.keys(SURFACES)])
-    assert(known.has(matterOf(name)), name);
+    assert(MATTERS[matterOf(name)], name);
   assert.equal(matterOf("paint"), "plaster");
   assert.equal(matterOf("tilefloor"), "ceramic");
 });

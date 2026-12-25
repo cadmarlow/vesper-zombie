@@ -23,7 +23,9 @@ import { CLOUD } from "../effects/clouds.js";
 import { FADING } from "../effects/fading.js";
 import { afloat } from "./afloat.js";
 import { seeThrough } from "./glass.js";
+import { HOLES } from "../site/holes.js";
 import { translateEffect } from "./effects.js";
+import { translateHoles } from "./holes.js";
 import { metal } from "./metal.js";
 import { patina } from "./noise.js";
 import { anyBatch, ownTexture } from "./own.js";
@@ -181,6 +183,7 @@ export function installSurfaces(renderer) {
     if (material.userData.flame) return translateFlame(node);
     const key = material.customProgramCacheKey();
     if (key === DULL) return dulled(node);
+    if (key === HOLES) return dulled(translateHoles(node, material));
     const kind = { "ward-wall": 1, "ward-floor": 2, "ward-ceiling": 3 }[key];
     const weapon = material.userData.armory?.uniforms;
     let layer;

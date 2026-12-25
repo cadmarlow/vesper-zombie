@@ -28,10 +28,9 @@ function burst(out, random, at, level, fall, hz, band = 0) {
   });
 }
 /** A round that leaves again, tumbling: its whistle falls as it goes away. */
-function whine(out, random, at, level) {
+function whine(out, random, at, level, seconds = random.range(0.36, 0.62)) {
   const high = random.range(2500, 3800),
     low = high * random.range(0.3, 0.46),
-    seconds = random.range(0.36, 0.62),
     spin = random.range(36, 60),
     start = Math.floor(at * RATE);
   let phase = 0;
@@ -119,26 +118,24 @@ export const COMBAT = {
   "hit-stone": {
     takes: 4,
     peak: 0.8,
-    make(random, take) {
+    make(random) {
       const out = tape(0.95);
       burst(out, random, 0, 1.4, 230, 5200);
       burst(out, random, 0.002, 0.6, 44, 480);
       strike(out, 0, body(random, 300, 3600, 12, 0.035, 1.6), 0.55, random);
       grit(out, random, 24, 0.55, 0.13, [1400, 4600]);
-      if (take === 1) whine(out, random, 0.012, 0.17);
       return out;
     },
   },
   "hit-metal": {
     takes: 4,
     peak: 0.8,
-    make(random, take) {
+    make(random) {
       const out = tape(1.3),
         sheet = body(random, random.range(330, 520), 6800, 22, 0.42, 1.8);
       burst(out, random, 0, 1, 280, 8000);
       strike(out, 0, sheet, 0.42, random);
       strike(out, random.range(0.03, 0.06), sheet, 0.09, random);
-      if (take === 1) whine(out, random, 0.015, 0.2);
       return out;
     },
   },
@@ -308,6 +305,90 @@ export const COMBAT = {
         );
       }
       grit(out, random, 110, 2.4, 0.16, [1200, 5200]);
+      return out;
+    },
+  },
+};
+
+/** What follows a round: heard on top of the blow itself. */
+export const AFTERMATH = {
+  // It leaves again, flattened, and whistles past.
+  ricochet: {
+    takes: 5,
+    peak: 0.7,
+    make(random, take) {
+      const seconds = random.range(0.5, 1.05),
+        out = tape(seconds + 0.25);
+      burst(out, random, 0, 0.5, 420, 8600);
+      strike(out, 0, body(random, 1900, 7800, 7, 0.09, 2), 0.18, random);
+      whine(out, random, 0.004, 0.55, seconds);
+      // Some come apart: a second splinter follows, higher.
+      if (take % 2) whine(out, random, 0.03, 0.2, seconds * 0.6);
+      return out;
+    },
+  },
+  // Crumbs that reach the floor at the foot of the wall.
+  patter: {
+    takes: 4,
+    peak: 0.6,
+    make(random) {
+      const out = tape(1.1);
+      shards(out, random, 13, 0.8, 0.22, [900, 4800], 0.022);
+      shards(out, random, 4, 0.45, 0.4, [420, 2400], 0.035);
+      grit(out, random, 40, 0.95, 0.12, [1800, 5600]);
+      return out;
+    },
+  },
+  // Dry and hollow: a skull is a box.
+  "hit-bone": {
+    takes: 3,
+    peak: 0.8,
+    make(random) {
+      const out = tape(0.7);
+      burst(out, random, 0, 1, 210, 4600);
+      strike(out, 0, body(random, 420, 3400, 9, 0.05, 1.9), 0.95, random);
+      strike(
+        out,
+        random.range(0.018, 0.034),
+        body(random, 640, 4200, 6, 0.035, 2),
+        0.4,
+        random,
+      );
+      shards(out, random, 9, 0.5, 0.17, [1300, 5200], 0.03);
+      grit(out, random, 16, 0.4, 0.1, [2100, 5400]);
+      return out;
+    },
+  },
+  // A slab lets go, slides down the wall and breaks on the floor.
+  crumble: {
+    takes: 3,
+    peak: 0.82,
+    make(random) {
+      const out = tape(2.3),
+        fall = random.range(0.36, 0.52),
+        slide = wander(random, 30);
+      burst(out, random, 0, 0.9, 60, 900);
+      air(out, random, {
+        seconds: fall + 0.15,
+        kind: "band",
+        q: 0.9,
+        level: (t) => 0.34 * ramp(t, 0, 0.08) * (0.35 + slide(t)),
+        hz: (t) => 2100 - 1500 * t,
+      });
+      strike(out, fall, body(random, 95, 900, 10, 0.09), 0.9, random);
+      burst(out, random, fall, 1.3, 42, 1500);
+      burst(out, random, fall + 0.05, 0.5, 24, 520);
+      for (let i = 0; i < 24; i++) {
+        const at = fall + random() ** 1.6 * 1.3;
+        strike(
+          out,
+          at,
+          body(random, random.range(320, 1500), 4600, 5, 0.035, 1.7),
+          random.range(0.08, 0.36) * (1 - (at - fall) / 1.6),
+          random,
+        );
+      }
+      grit(out, random, 90, 1.9, 0.17, [1300, 5200]);
       return out;
     },
   },

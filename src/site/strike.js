@@ -4,12 +4,14 @@ const CELL = 2;
 /** How a surface answers a blow, whatever its look (see surfaces.js). */
 const MATTER = new Map(
   Object.entries({
-    plaster:
-      "paint render panels plaster concrete formwork screed bone ossuary skulls wax",
+    plaster: "paint render panels plaster wax",
     ceramic: "tiles tilefloor ceramic",
     stone: "slate cobble masonry ashlar limestone stone",
+    concrete: "concrete formwork screed",
     metal: "painted steel iron rust brass metal",
-    wood: "boards wood oldwood varnish bark",
+    wood: "boards wood oldwood varnish",
+    bark: "bark",
+    bone: "bone ossuary skulls",
     cloth: "lino linen ticking leather burlap cloth paper rubber plastic",
     earth: "mud earth",
     // A winding sheet is never empty.
@@ -24,6 +26,9 @@ export const matterOf = (name) => MATTER.get(name) || "plaster";
 const THIN = new Set(
   "linen shroud burlap cloth paper glass stained filth vial soot".split(" "),
 );
+
+/** Matters with a grain: it runs along v in all their pictures. */
+const GRAINED = new Set(["wood", "bark"]);
 
 const inverse = new Matrix4(),
   edge = new Vector3(),
@@ -141,7 +146,7 @@ function cut(count, axis, side, limit) {
  */
 export class Strikes {
   /**
-   * `sheets`: [{ finish, position, normal, index }] of the built shell.
+   * `sheets`: [{ finish, position, normal, uv, index }] of the built shell.
    * `copies`: fixed props of a DecorSet. `loose`: its moving parts.
    * `wet(x, z)`: does water stand there?
    */
@@ -189,6 +194,7 @@ export class Strikes {
     const sum = (key) => sheets.reduce((n, sheet) => n + sheet[key].length, 0);
     const position = new Float32Array(sum("position")),
       normal = new Float32Array(position.length),
+      uv = new Float32Array((position.length / 3) * 2),
       index = new Uint32Array(sum("index")),
       finish = new Uint16Array(index.length / 3);
     let v = 0,
@@ -196,13 +202,14 @@ export class Strikes {
     sheets.forEach((sheet, order) => {
       position.set(sheet.position, v);
       normal.set(sheet.normal, v);
+      if (sheet.uv) uv.set(sheet.uv, (v / 3) * 2);
       for (let k = 0; k < sheet.index.length; k++)
         index[i + k] = sheet.index[k] + v / 3;
       finish.fill(order, i / 3, (i + sheet.index.length) / 3);
       v += sheet.position.length;
       i += sheet.index.length;
     });
-    this.shell = { position, normal, index, finish, thin: false };
+    this.shell = { position, normal, uv, index, finish, thin: false };
     this.finishes = sheets.map((sheet) => sheet.finish);
   }
   frame() {
@@ -284,6 +291,7 @@ export class Strikes {
       mesh = {
         position: geometry.attributes.position.array,
         normal: geometry.attributes.normal.array,
+        uv: geometry.attributes.uv?.array,
         index: geometry.index.array,
         thin: THIN.has(kind),
       };
@@ -292,8 +300,10 @@ export class Strikes {
     return mesh;
   }
   /**
-   * First surface on a ray: { t, point, normal, matter, thing } or null.
-   * `thing` is the moving part that was hit, if any.
+   * First surface on a ray: { t, point, normal, matter, name, grain, thing }
+   * or null. `name`: what it is made of (see surfaces.js), `grain`: the way
+   * its fibres run, null without any. `thing` is the moving part that was hit,
+   * if any.
    */
   cast(origin, direction, reach = 60) {
     const ray = [
@@ -400,7 +410,37 @@ export class Strikes {
     let matter = matterOf(struck.name);
     if (normal.y > 0.7 && point.y < 0.12 && this.wet(point.x, point.z))
       matter = "water";
-    return { t: best.t, point, normal, matter, thing: struck.thing };
+    return {
+      t: best.t,
+      point,
+      normal,
+      matter,
+      name: struck.name,
+      grain: GRAINED.has(matter) ? this.grain(struck) : null,
+      thing: struck.thing,
+    };
+  }
+  /** Where v grows on a struck triangle, in world space. */
+  grain({ mesh, face, place }) {
+    const { position: p, uv, index } = mesh;
+    if (!uv) return null;
+    const [a, b, c] = [0, 1, 2].map((k) => index[face * 3 + k]),
+      ub = uv[b * 2] - uv[a * 2],
+      vb = uv[b * 2 + 1] - uv[a * 2 + 1],
+      uc = uv[c * 2] - uv[a * 2],
+      vc = uv[c * 2 + 1] - uv[a * 2 + 1],
+      area = ub * vc - uc * vb;
+    if (Math.abs(area) < 1e-12) return null;
+    const way = new Vector3().fromArray(
+      [0, 1, 2].map(
+        (k) =>
+          (ub * (p[c * 3 + k] - p[a * 3 + k]) -
+            uc * (p[b * 3 + k] - p[a * 3 + k])) /
+          area,
+      ),
+    );
+    if (place) way.transformDirection(place);
+    return way.lengthSq() > 1e-12 ? way.normalize() : null;
   }
   /** Plane of a struck triangle, in world space. */
   facing({ mesh, face, place }) {

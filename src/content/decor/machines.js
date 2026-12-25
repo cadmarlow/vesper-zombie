@@ -100,26 +100,6 @@ export default {
     min: [-0.25, -0.102, 0],
     max: [0.25, 0.102, 0.009],
   },
-  "drop-health": {
-    triangles: 1742,
-    min: [-0.263, 0, -0.344],
-    max: [0.263, 0.141, 0.344],
-  },
-  "drop-ammo": {
-    triangles: 1921,
-    min: [-0.288, 0, -0.159],
-    max: [0.288, 0.379, 0.159],
-  },
-  "drop-double": {
-    triangles: 1942,
-    min: [-0.17, 0, -0.108],
-    max: [0.17, 0.187, 0.108],
-  },
-  "drop-insta": {
-    triangles: 1676,
-    min: [-0.096, -0.002, -0.141],
-    max: [0.096, 0.174, 0.141],
-  },
   "groupe-electrogene": {
     triangles: 8763,
     min: [-0.798, -0.003, -0.744],

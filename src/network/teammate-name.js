@@ -1,5 +1,5 @@
 import * as T from "three";
-import { BARREL, throughLens } from "../lens.js";
+import { onPicture } from "../lens.js";
 
 const { clamp, damp, smoothstep } = T.MathUtils;
 /** The names keep off the borders of the picture, and off the rest of the HUD. */
@@ -44,17 +44,7 @@ export class TeammateName {
         commands.obstacleDistance(camera.position, way, plate.distance) >
           plate.distance - 0.5;
     }
-    head.applyMatrix4(camera.matrixWorldInverse);
-    const ahead = head.z < -0.1;
-    head.applyMatrix4(camera.projectionMatrix);
-    // Behind the camera a projection comes out mirrored.
-    const side = ahead ? 0.5 : -0.5;
-    throughLens(
-      head.x * side,
-      head.y * side,
-      BARREL[view.gpu ? "sensor" : "film"],
-      seen,
-    );
+    const ahead = onPicture(head, camera, view.gpu, seen);
     const off = Math.max(Math.abs(seen.x) / EDGE.x, Math.abs(seen.y) / EDGE.y);
     const away = !ahead || off > 1;
     plate.call = dead ? null : call;

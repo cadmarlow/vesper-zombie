@@ -8,11 +8,35 @@ import {
 } from "../survivor.js";
 import { setSurfaceQuality } from "../surfaces.js";
 import { PLAYER_FLAGS as FLAGS } from "../../server/protocol.js";
+import { roundOf } from "../content/impacts.js";
 import { WEAPONS } from "../content/weapons.js";
 import { reseedFlash, shapeFlash } from "../armory/effects.js";
 import { TeammateLight } from "./teammate-light.js";
 import { TeammateName } from "./teammate-name.js";
-const muzzle = new T.Vector3();
+const muzzle = new T.Vector3(),
+  eye = new T.Vector3(),
+  way = new T.Vector3(),
+  look = new T.Euler(0, 0, 0, "YXZ");
+/** How far around its spine a body stops a round. */
+const BODY = 0.34;
+
+/** Metres to the first body standing in the way of a round, or `reach`. */
+export function untilBody(enemies, from, along, reach) {
+  const flat = along.x ** 2 + along.z ** 2;
+  if (flat < 1e-6) return reach;
+  for (const { dead, model } of enemies) {
+    if (dead) continue;
+    const { x, y, z } = model.position,
+      dx = x - from.x,
+      dz = z - from.z,
+      t = (dx * along.x + dz * along.z) / flat;
+    if (t <= 0 || t >= reach) continue;
+    const off = Math.hypot(from.x + along.x * t - x, from.z + along.z * t - z),
+      height = from.y + along.y * t - y;
+    if (off < BODY && height > 0 && height < 1.9) reach = t;
+  }
+  return reach;
+}
 
 export class TeammateView {
   constructor(context, roster, players, seats) {
@@ -20,7 +44,8 @@ export class TeammateView {
   }
   /**
    * While a teammate holds the trigger, their weapon reports at its own
-   * rate: a filtered, panned shot and a muzzle flash on the model.
+   * rate: a filtered, panned shot, a muzzle flash on the model, and what the
+   * rounds do to the place.
    */
   teammateFire(p, gun, model, dt) {
     const g = this.context;
@@ -32,6 +57,7 @@ export class TeammateView {
       p.shotAge = 0;
       model.userData.motion.kick = 1;
       reseedFlash(gun.userData.flash);
+      this.teammateRounds(p, gun, model, def);
       const armory = g.sound?.armory;
       if (armory?.ready) {
         const dx = model.position.x - g.view.camera.position.x,
@@ -54,6 +80,35 @@ export class TeammateView {
     const flash = gun.userData.flash;
     if (flash?.userData.flash) shapeFlash(flash, p.shotAge, false);
     else if (flash) flash.visible = firing && Math.random() < 0.5;
+  }
+  /**
+   * Nobody sends where rounds land: they are cast again from the shooter's
+   * eyes, with the same spread. Those that a body stopped leave the wall alone.
+   */
+  teammateRounds(p, gun, model, def) {
+    const { run, view } = this.context,
+      effects = view.combatEffects;
+    if (!effects) return;
+    eye.copy(model.position).setY(p.ty ?? 1.7);
+    const reach = 60,
+      spread = (def.hipSpread ?? def.spread) * 0.8;
+    for (let i = 0; i < Math.min(def.pellets, effects.mobile ? 3 : 8); i++) {
+      way.set(0, 0, -1).applyEuler(look.set(p.pitch || 0, p.yaw || 0, 0));
+      way.x += (Math.random() - 0.5) * spread;
+      way.y += (Math.random() - 0.5) * spread;
+      way.normalize();
+      const free = untilBody(run.enemies, eye, way, reach),
+        flash = gun.userData.flash;
+      if (free < reach && !def.energy) continue;
+      effects.strike(eye, way, {
+        reach: free,
+        round: roundOf(p.weapon, p.level),
+        muzzle:
+          def.energy && flash
+            ? () => flash.getWorldPosition(new T.Vector3())
+            : undefined,
+      });
+    }
   }
   /** Heard where they are: right behind you, sometimes. */
   teammateSounds(p, { position, userData }) {

@@ -1,3 +1,4 @@
+import { prepareHoles } from "./holes.js";
 import { prepareKit } from "./kit.js";
 import { prepareMarks } from "./marks.js";
 import { FINISHES, SURFACES } from "./surfaces.js";
@@ -44,6 +45,7 @@ export async function prepareSite(plan, kits, mobile) {
   await Promise.all([
     prepareSets(sets, mobile),
     prepareMarks(mobile),
+    prepareHoles(mobile),
     prepareSigns(plan, mobile),
   ]);
   return { plan, kit, mobile };

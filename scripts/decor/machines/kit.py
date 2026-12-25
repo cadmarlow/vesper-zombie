@@ -13,7 +13,7 @@ import forge as f
 import parts as P
 
 CACHE = os.path.normpath(os.path.join(HERE, "../../../.cache/decor-build/machines"))
-FAMILIES = ("shop", "blood", "nerves", "fist", "watcher", "drops", "power", "locker", "altar", "chest", "radio")
+FAMILIES = ("shop", "blood", "nerves", "fist", "watcher", "power", "locker", "altar", "chest", "radio")
 
 
 def _key(module):

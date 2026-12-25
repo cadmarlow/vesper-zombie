@@ -5,7 +5,8 @@
 //   node scripts/ambience/build.mjs [name …]
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { COMBAT } from "./combat.mjs";
+import { AFTERMATH, COMBAT } from "./combat.mjs";
+import { RELIEF } from "./relief.mjs";
 import {
   RATE,
   air,
@@ -796,6 +797,8 @@ const SOUNDS = {
       return out;
     },
   },
+  ...AFTERMATH,
+  ...RELIEF,
 };
 
 const manifest = {};

@@ -1,15 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Group, Vector3 } from "three";
+import { Color, Group, SRGBColorSpace, Vector3 } from "three";
 import { DROPS, LIFE } from "../src/content/drops.js";
 import { MACHINES } from "../src/content/machines.js";
 import { RELIQUARY, reliquaryCycle } from "../src/content/reliquary.js";
 import kit from "../src/content/decor/machines.js";
+import relief from "../src/content/decor/relief.js";
+import { Ground } from "../src/ground.js";
 import { Lamp, LightPool } from "../src/light-pool.js";
 import { canStand } from "../src/logic.js";
 import { abbeyPlan } from "../src/maps/abbey/plan.js";
 import { createMachine, dressed, updateMachine } from "../src/maps/machines.js";
 import {
+  HANG,
   animatePickup,
   createPickup,
   restingPlace,
@@ -224,38 +227,63 @@ test("the beacon flashes its three letters slowly, and turns once it is answered
   assert.deepEqual(world.torches, [mate], "its beam goes out with it");
 });
 
-test("what the dead drop lies on the ground, seen but never in the way", () => {
-  const { parts } = abbeyPlan();
-  for (const [type, { prop }] of Object.entries(DROPS)) {
-    const { min, max, triangles } = kit[prop];
+test("what the dead drop is told apart from any side, and never in the way", () => {
+  const { parts } = abbeyPlan(),
+    hues = [];
+  for (const [type, { prop, color, name, gift }] of Object.entries(DROPS)) {
+    const { min, max, triangles } = relief[prop];
     assert.ok(parts.includes(prop), `${type}: textures`);
-    assert.ok(triangles < 2000, `${type}: ${triangles}`);
-    assert.ok(Math.abs(min[1]) < 0.015, `${type} floats: ${min[1]}`);
+    assert.ok(triangles < 16000, `${type}: ${triangles}`);
+    assert.ok(name && gift, `${type} says what it is`);
+    // It turns around its middle, at the height of a hand.
     const long = Math.max(max[0] - min[0], max[2] - min[2]);
-    assert.ok(long > 0.18 && long < 0.7, `${type}: ${long}`);
-    assert.ok(max[1] < 0.4, `${type}: ${max[1]}`);
+    assert.ok(long > 0.3 && long < 0.55, `${type}: ${long}`);
+    assert.ok(HANG + min[1] > 0.5, `${type} drags on the ground: ${min[1]}`);
+    assert.ok(HANG + max[1] < 1.15, `${type} hides the way: ${max[1]}`);
     for (const axis of [0, 2])
-      assert.ok(Math.abs(min[axis] + max[axis]) < 0.01, `${type}: off centre`);
+      assert.ok(Math.abs(min[axis] + max[axis]) < 0.05, `${type}: off centre`);
+    hues.push(new Color(color).getHSL({}, SRGBColorSpace).h);
   }
+  // Never two lights of the same family: they are read from across a nave.
+  hues.sort((a, b) => a - b);
+  hues.forEach((hue, i) => {
+    const next = hues[(i + 1) % hues.length] + (i === hues.length - 1 ? 1 : 0);
+    assert.ok(next - hue > 0.07, `${hue} next to ${next}`);
+  });
 });
 
 test("two objects of one body land apart, and never in a wall", () => {
   const wall = [{ minX: 0.35, maxX: 1, minZ: -9, maxZ: 9 }];
   for (let id = 1; id < 60; id++) {
-    const a = restingPlace({ x: 0, z: 0 }, id, wall),
-      b = restingPlace({ x: 0, z: 0 }, id + 1, []);
+    const a = restingPlace({ x: 0, z: 0 }, id, { obstacles: wall }),
+      b = restingPlace({ x: 0, z: 0 }, id + 1, { obstacles: [] });
     assert.ok(canStand(a.x, a.z, wall, 0.29), `${id}: ${a.toArray()}`);
     assert.ok(a.distanceTo(b) > 0.3, `${id}: ${a.distanceTo(b)}`);
     assert.ok(Math.hypot(b.x, b.z) < 0.7);
   }
 });
 
-test("a dropped object falls, lies still, falters and takes its light along", () => {
+test("nothing waits over an open grave, where nobody could take it", () => {
+  const plan = abbeyPlan(),
+    { solids } = plan,
+    ground = new Ground(plan),
+    world = { obstacles: solids, ground };
+  for (const pit of ground.pits)
+    for (let id = 1; id < 12; id++) {
+      const at = restingPlace(pit, id, world);
+      assert.ok(!ground.pitAt(at.x, at.z, 0.3), `${id}: ${at.toArray()}`);
+      assert.ok(canStand(at.x, at.z, solids, 0.29), `${id}: ${at.toArray()}`);
+      assert.ok(Math.hypot(at.x - pit.x, at.z - pit.z) < 3.2, "far from it");
+    }
+});
+
+test("a dropped object falls, wakes, hangs, falters and takes its light along", () => {
   const pool = new LightPool(new Group(), 2),
     levels = [],
     world = {
       pool,
       noises: [],
+      ground: { height: () => 0.3, pitAt: () => null },
       site: {
         decor: {
           model: () => new Group(),
@@ -268,17 +296,33 @@ test("a dropped object falls, lies still, falters and takes its light along", ()
     { body, lamp } = root.userData.pickup;
   scene.add(root);
   const at = (age) => {
-    animatePickup(root, 100 + age);
-    return body.position.y + root.position.y;
-  };
-  assert.ok(at(0) > 1);
+      animatePickup(root, 100 + age);
+      return body.position.y + root.position.y - 0.3;
+    },
+    names = () => world.noises.map(({ name }) => name);
+  assert.ok(at(0) > 1, "it leaves the belt of a body");
   assert.equal(world.noises.length, 0);
-  for (let t = 0; t < 3; t += 1 / 60) at(t);
-  assert.equal(world.noises.length, 1, "it lands once");
-  assert.ok(
-    at(3) < 1e-3 && Math.hypot(body.position.x, body.position.z) < 1e-6,
-  );
-  assert.ok(Math.abs(body.rotation.x) + Math.abs(body.rotation.z) < 1e-3);
+  assert.ok(at(0.47) < 0.3, "it touches the ground");
+  assert.deepEqual(names(), [DROPS.health.sound[0]], "it lands once");
+  let top = 0;
+  for (let t = 0.5; t < 3; t += 1 / 60) top = Math.max(top, at(t));
+  assert.deepEqual(names().slice(1), ["rise"], "it wakes once");
+  assert.ok(top > HANG && top < HANG + 0.12, `it passes its place: ${top}`);
+  // There it stays: never still, never far, and every side is shown.
+  const from = body.rotation.y;
+  let low = 9;
+  top = 0;
+  for (let t = 3; t < 12; t += 1 / 60) {
+    const y = at(t);
+    low = Math.min(low, y);
+    top = Math.max(top, y);
+  }
+  assert.ok(low > HANG - 0.04 && top < HANG + 0.04 && top - low > 0.03);
+  assert.ok(body.rotation.y - from > Math.PI * 2, "it turns around");
+  assert.ok(Math.hypot(body.position.x, body.position.z) < 1e-6);
+  assert.ok(Math.abs(body.rotation.x) + Math.abs(body.rotation.z) < 0.15);
+  const here = at(12);
+  assert.ok(Math.abs(lamp.position.y - 0.3 - here) < 1e-6, "with its light");
   const mean = (from, to) => {
     levels.length = 0;
     for (let t = from; t < to; t += 1 / 60) at(t);
@@ -286,6 +330,7 @@ test("a dropped object falls, lies still, falters and takes its light along", ()
   };
   const steady = mean(8, 14);
   assert.ok(mean(LIFE - 3, LIFE) < steady * 0.6, "its light falters");
+  assert.ok(at(LIFE) < 0.25 && lamp.intensity < 1e-6, "then lets go of it");
   assert.deepEqual([root.position.x, root.position.z], [3, -2]);
   assert.ok(pool.lamps.includes(lamp));
   scene.remove(root);

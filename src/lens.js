@@ -1,3 +1,5 @@
+import { Vector3 } from "three";
+
 // The wide lens of the body camera bends the picture. Both films apply it (a
 // shader each); what the interface lays over the picture has to follow.
 
@@ -25,4 +27,24 @@ export function throughLens(x, y, [a, b, c], out) {
   out.x = u;
   out.y = v;
   return out;
+}
+
+const seen = new Vector3();
+/**
+ * Where a point of the level shows on the picture: fractions counted from its
+ * centre, mirrored when it lies behind the lens. Says whether it is ahead.
+ */
+export function onPicture(point, camera, gpu, out) {
+  seen.copy(point).applyMatrix4(camera.matrixWorldInverse);
+  const ahead = seen.z < -0.1,
+    // Behind the camera a projection comes out mirrored.
+    side = ahead ? 0.5 : -0.5;
+  seen.applyMatrix4(camera.projectionMatrix);
+  throughLens(
+    seen.x * side,
+    seen.y * side,
+    BARREL[gpu ? "sensor" : "film"],
+    out,
+  );
+  return ahead;
 }

@@ -1,24 +1,32 @@
 import * as T from "three";
 import { DROPS, LIFE } from "../content/drops.js";
+import { besidePit } from "../game/footing.js";
 import { Lamp } from "../light-pool.js";
 import { moveSlide } from "../logic.js";
 
-// Supplies the dead let go of. They are found by the light they bring: they
-// lie on the ground like anything else, and nothing floats or turns.
+// Supplies the dead let go of. They fall like anything else; then what burns
+// inside them wakes, and lifts them. They hang at the height of a hand, turn
+// so that every side is seen, and go out when nobody came.
 
 const { lerp, smoothstep } = T.MathUtils;
-/** Height where an object is reached for: the hand, not the ground. */
-const HAND = 0.65;
-/** From the belt of a body to the stones, then one short hop. */
+/** Height of the middle of an object: in the air, and lying on the ground. */
+export const HANG = 0.82;
+const LIE = 0.2;
+/** From the belt of a body to the stones; how long it lies there. */
 const GRAVITY = 9.81,
   BELT = 1.05,
-  HOP = 0.1,
-  FALL = Math.sqrt((2 * BELT) / GRAVITY),
-  AIR = 2 * Math.sqrt((2 * HOP) / GRAVITY);
+  FALL = Math.sqrt((2 * (BELT - LIE)) / GRAVITY),
+  WAKE = FALL + 0.32,
+  RISE = 0.95;
 /** Metres it lands from the body, so that the body does not hide it. */
 const ASIDE = 0.62;
-/** Seconds at the end, when the light falters. */
-const DYING = 6;
+/** Radians a second, once it has gathered speed. */
+const TURN = 0.95;
+/** Seconds at the end: the light falters, then lets go of the object. */
+const DYING = 7,
+  DROP = 0.5;
+/** Clear of the edge of a grave. */
+const BRINK = 0.42;
 
 /** Same draw for the host and his guests: the number of the object decides. */
 const chance = (id, n) => {
@@ -28,40 +36,58 @@ const chance = (id, n) => {
 /** Side of the body it falls on. Two objects of one body never meet. */
 const bearing = (id) => id * 2.4 + chance(id, 1);
 
-/** Where an object let go at `position` comes to rest, out of any wall. */
-export function restingPlace({ x, z }, id, obstacles) {
-  const at = new T.Vector3(x, 0, z),
-    a = bearing(id);
-  return moveSlide(
-    at,
-    Math.sin(a) * ASIDE,
-    Math.cos(a) * ASIDE,
-    obstacles,
-    0.3,
-  );
+/**
+ * Where an object let go at `position` comes to rest: out of any wall, and
+ * never over an open grave, where nobody could reach it.
+ */
+export function restingPlace({ x, z }, id, { obstacles, ground = null }) {
+  const a = bearing(id),
+    at = moveSlide(
+      new T.Vector3(x, 0, z),
+      Math.sin(a) * ASIDE,
+      Math.cos(a) * ASIDE,
+      obstacles,
+      0.3,
+    );
+  const pit = ground?.pitAt(at.x, at.z, BRINK),
+    edge = pit && besidePit(pit, at, ground, obstacles);
+  return edge ? at.set(edge.x, 0, edge.z) : at;
 }
 
 /**
  * An object to pick up at (x, z), its light included. The group stands where
- * it is reached for; only what it carries falls and lies down.
+ * it is reached for; only what it carries falls, rises and turns.
  */
 export function createPickup(world, type, id = 0, { x = 0, z = 0 } = {}) {
   const { prop, color } = DROPS[type],
+    floor = world.ground?.height(x, z) ?? 0,
     root = new T.Group(),
     body = world.site.decor.model(prop),
     lamp = world.pool.add(
-      new Lamp(x, 0.12, z, {
+      new Lamp(x, floor + LIE, z, {
         color,
         intensity: 0,
-        distance: 6,
+        distance: 6.5,
         reach: 1,
-        lift: 0.4,
+        // It is seen in the object; it falls on the ground under it.
+        lift: -0.34,
       }),
     );
   root.name = "pickup-" + type;
-  root.position.set(x, HAND, z);
+  root.position.set(x, floor + HANG, z);
   root.add(body);
-  root.userData.pickup = { type, id, world, body, lamp, color: lamp.color };
+  root.userData.pickup = {
+    type,
+    id,
+    world,
+    body,
+    lamp,
+    floor,
+    color: lamp.color,
+    // What src/effects/beacons.js shows of its light.
+    power: 0,
+    far: 0,
+  };
   // Taken, burnt out or left behind by the end of a run, it always goes by
   // leaving the scene. Its stuff belongs to the level, its light does not.
   root.addEventListener("removed", () => {
@@ -72,61 +98,96 @@ export function createPickup(world, type, id = 0, { x = 0, z = 0 } = {}) {
   return root;
 }
 
+/** It leaves with a start, passes its place a little and comes back to it. */
+function risen(t) {
+  if (t <= 0) return 0;
+  if (t >= RISE) return 1;
+  const x = t / RISE,
+    s = x * x * (3 - 2 * x) - 1;
+  return 1 + 2.25 * s ** 3 + 1.25 * s ** 2;
+}
+
 export function animatePickup(root, time) {
   const p = root.userData.pickup;
   if (!p) return;
   p.born ??= time;
   const age = time - p.born,
     { body, id } = p,
-    { glow, lamp, sound } = DROPS[p.type];
-  // It leaves the belt tumbling, strikes an edge, hops once and lies down.
-  let height = 0,
+    { glow, lamp, sound } = DROPS[p.type],
+    awake = Math.max(0, age - WAKE),
+    rest = LIFE - age,
+    up = risen(awake);
+  // It leaves the belt tumbling, strikes an edge, rocks and settles.
+  let height,
     lean,
     left = 0;
   if (age < FALL) {
     const t = age / FALL;
-    height = BELT * (1 - t * t);
-    lean = lerp(1.2, 0.36, t);
-    left = lerp(1, 0.26, t);
-  } else if (age < FALL + AIR) {
-    const t = (age - FALL) / AIR;
-    height = 4 * HOP * t * (1 - t);
-    lean = lerp(0.36, -0.13, t);
-    left = lerp(0.26, 0, t);
+    height = lerp(BELT, LIE, t * t);
+    lean = lerp(1.3, 0.5, t);
+    left = 1 - t;
   } else {
-    const t = age - FALL - AIR;
-    lean = -0.13 * Math.exp(-9 * t) * Math.cos(24 * t);
+    const t = age - FALL;
+    height = LIE + 0.05 * Math.abs(Math.sin(t * 11)) * Math.exp(-7 * t);
+    lean = 0.5 * Math.exp(-5 * t) * Math.cos(15 * t);
+  }
+  height += (HANG - LIE) * up;
+  // In the air nothing is ever still.
+  const loose = up * smoothstep(awake, 0.4, 1.8);
+  height += 0.028 * loose * Math.sin(time * 1.75 + id);
+  if (rest < DROP) {
+    const t = 1 - Math.max(0, rest) / DROP;
+    height = lerp(height, LIE, t * t);
   }
   if (!p.landed && age >= FALL) {
     p.landed = true;
-    const [name, gain, rate] = sound;
-    const position = root.position.clone().setY(0.1);
+    const [name, gain, rate] = sound,
+      position = root.position.clone().setY(p.floor + 0.1);
     p.world.noises.push({ name, position, gain, rate, echo: 0.4 });
   }
+  // Whoever hears it knows that something waits there, and where.
+  if (!p.woken && age >= WAKE) {
+    p.woken = true;
+    p.calls = time + 2.4;
+    const position = root.position.clone();
+    p.world.noises.push({ name: "rise", position, gain: 0.75, echo: 0.6 });
+  }
+  if (p.woken && time >= p.calls && rest > 2) {
+    p.calls = time + 3.1;
+    const position = root.position.clone();
+    p.world.noises.push({ name: "hover", position, gain: 0.34, echo: 0.5 });
+  }
   const a = bearing(id),
-    roll = chance(id, 2) * Math.PI * 2;
+    roll = chance(id, 2) * Math.PI * 2,
+    // The angle of something that gathers speed over the first second.
+    turned = TURN * (awake - 0.8 * (1 - Math.exp(-awake / 0.8)));
   body.position.set(
     -Math.sin(a) * ASIDE * left,
-    // Leaning, it stands on its edge.
-    height + 0.14 * Math.abs(Math.sin(lean)) - HAND,
+    height - HANG,
     -Math.cos(a) * ASIDE * left,
   );
   body.rotation.set(
-    lean * Math.cos(roll),
-    chance(id, 3) * Math.PI * 2 + left * 1.7,
-    lean * Math.sin(roll),
+    lean * Math.cos(roll) + 0.055 * loose * Math.sin(time * 0.9 + id),
+    chance(id, 3) * Math.PI * 2 + left * 1.7 + turned,
+    lean * Math.sin(roll) + 0.045 * loose * Math.sin(time * 1.3 + id * 2),
   );
-  // No flame, no filament: it breathes. Then the mixture is spent.
-  let level = 0.92 + 0.08 * Math.sin(time * 1.9 + id);
-  const rest = LIFE - age;
+  // It breathes. Waking, it flares; at the end what it burns is spent.
+  let level = 0.92 + 0.08 * Math.sin(time * 2.1 + id);
+  level *=
+    age < WAKE ? 0.4 * Math.min(1, age * 4) : 1 + 1.1 * Math.exp(-awake * 3.2);
   if (rest < DYING) {
-    const gap = Math.sin(time * 9.1 + id) + Math.sin(time * 22.7 + id * 3);
-    level *= gap > 0.75 ? 0.12 : 0.35 + (0.65 * Math.max(0, rest)) / DYING;
+    const gap = Math.sin(time * 9.1 + id) + Math.sin(time * 22.7 + id * 3),
+      spent = Math.max(0, rest) / DYING;
+    level *= gap > 0.75 + spent ? 0.1 : 0.4 + 0.6 * spent;
+    level *= smoothstep(rest, 0, DROP);
   }
   // From afar only its light is seen, and must be; close, the thing itself.
   const eye = p.world.viewer?.position,
-    far = eye ? smoothstep(eye.distanceTo(root.position), 1.6, 9) : 0;
+    far = eye ? smoothstep(eye.distanceTo(root.position), 1.6, 11) : 0;
   p.world.site.decor.glow(body, p.color, level * lerp(...glow, far));
-  p.lamp.intensity = level * lamp * lerp(1, 2.6, far) * Math.min(1, age * 3);
-  p.lamp.halo = lerp(0.0004, 0.03, far);
+  p.lamp.position.y = p.floor + height;
+  p.lamp.intensity = level * lamp * lerp(1, 2.4, far);
+  p.lamp.halo = lerp(0.002, 0.02, far);
+  p.power = level * smoothstep(up, 0.05, 0.9);
+  p.far = far;
 }

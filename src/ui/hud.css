@@ -85,6 +85,101 @@
 .nameplate > small {
   display: none;
 }
+/* What the dead let go of. */
+.droplabel {
+  position: absolute;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 0.55em;
+  padding-bottom: 1.5em;
+  transform: translate(-50%, -100%);
+  font-family: var(--display);
+  font-size: calc(clamp(13px, 1.9vh, 18px) * (0.78 + 0.3 * var(--near, 1)));
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-shadow:
+    0 0 3px #000,
+    0 1px 10px #000c;
+}
+/* A thread of its own light, down to it. */
+.droplabel::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 1px;
+  height: 1.2em;
+  background: linear-gradient(var(--light), transparent);
+}
+.droplabel .icon,
+#bonus .icon {
+  width: 1.5em;
+  height: 1.5em;
+  color: var(--light);
+  filter: drop-shadow(0 0 5px #000);
+}
+.droplabel b {
+  font-weight: 600;
+  color: var(--light);
+}
+.droplabel small {
+  grid-column: 1 / -1;
+  justify-self: center;
+  font-size: 0.68em;
+  letter-spacing: 0.08em;
+  opacity: 0.85;
+}
+#bonus {
+  position: absolute;
+  left: 50%;
+  top: 21%;
+  display: grid;
+  justify-items: center;
+  row-gap: 2px;
+  transform: translateX(-50%);
+  font-family: var(--display);
+  font-size: clamp(17px, 3vh, 30px);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-shadow:
+    0 0 4px #000,
+    0 0 26px #000;
+  opacity: 0;
+  pointer-events: none;
+}
+#bonus b {
+  font-weight: 600;
+  color: var(--light);
+}
+#bonus small {
+  font-size: 0.5em;
+  letter-spacing: 0.14em;
+}
+#bonus.shown {
+  animation: bonus 2.6s ease-out both;
+}
+@keyframes bonus {
+  0% {
+    opacity: 0;
+    letter-spacing: 0.42em;
+    filter: blur(5px) brightness(2.4);
+  }
+  12% {
+    opacity: 1;
+    letter-spacing: 0.2em;
+    filter: none;
+  }
+  74% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    letter-spacing: 0.23em;
+  }
+}
 /* Somebody on the ground: heard from anywhere, shown at the edge if need be. */
 .nameplate.down {
   color: #ff8a78;

@@ -4,11 +4,12 @@
 //
 //   node scripts/surfaces/build.mjs [name…] [--draft] [--out folder]
 //
-// Without a name, builds every set, then the atlas; its own name is `decals`.
+// Without a name, builds every set, then the two atlases: `decals`, the marks
+// of the place, and `holes`, what rounds leave in it.
 // `--draft` works at half the resolution and writes only the large size. A set
 // covers a real size (see `metres` in its recipe) and ships as
-// <name>-{color,normal,arm}-<size>.webp. The atlas comes with its table of
-// cells, src/content/decals.js. A set with a `relief` also leaves its heights
+// <name>-{color,normal,arm}-<size>.webp. An atlas comes with the table of its
+// cells, src/content/<name>.js. A set with a `relief` also leaves its heights
 // beside the Blender scripts that give it a body.
 import fs from "node:fs";
 import path from "node:path";
@@ -19,20 +20,24 @@ import {
   workerData,
 } from "node:worker_threads";
 import { save, saveRelief } from "./bake.mjs";
-import { buildDecals } from "./decals/atlas.mjs";
+import { buildDecals, buildHoles } from "./decals/atlas.mjs";
 import { TEXTURES } from "./scan.mjs";
 import { Sheet } from "./sheet.mjs";
 
-const HERE = path.dirname(new URL(import.meta.url).pathname);
+const HERE = path.dirname(new URL(import.meta.url).pathname),
+  ATLASES = { decals: buildDecals, holes: buildHoles };
 
 async function build(name, { draft, out }) {
   const start = performance.now();
-  if (name === "decals") {
+  if (ATLASES[name]) {
     const table =
       out === TEXTURES
-        ? path.resolve(HERE, "../../src/content/decals.js")
-        : path.join(out, "decals.js");
-    const report = await buildDecals({ out: path.join(out, "decals"), table });
+        ? path.resolve(HERE, `../../src/content/${name}.js`)
+        : path.join(out, `${name}.js`);
+    const report = await ATLASES[name]({
+      out: path.join(out, "decals"),
+      table,
+    });
     return `${report}  (${((performance.now() - start) / 1000).toFixed(1)} s)`;
   }
   const recipe = await import(`./sets/${name}.mjs`);
@@ -62,7 +67,7 @@ if (isMainThread) {
         ...fs
           .readdirSync(path.join(HERE, "sets"))
           .map((f) => path.basename(f, ".mjs")),
-        "decals",
+        ...Object.keys(ATLASES),
       ];
   if (queue.length === 1) console.log(await build(queue[0], { draft, out }));
   else

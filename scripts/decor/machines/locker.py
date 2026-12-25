@@ -13,13 +13,16 @@ import imaging as I
 import lamps
 import stock as S
 import bones as B
-import drops as D
 import shop as W
 from parts import Prop, rnd
 
-NEEDS = ("shop", "drops")
+NEEDS = ("shop",)
 
 P.PALETTE.update({
+    "brass.case": ((0.215, 0.145, 0.066), 0.60, 0.4),
+    "brass.tip": ((0.185, 0.078, 0.045), 0.60, 0.4),
+    "steel.link": ((0.070, 0.068, 0.066), 0.70, 1.0),
+    "paper.stencil": ((0.280, 0.255, 0.180), 0.95, 0.4),
     "linen.field": ((0.034, 0.034, 0.020), 1.0, 0.8),
     "burlap.web": ((0.056, 0.051, 0.034), 1.0, 0.5),
     "mud.boot": ((0.090, 0.072, 0.056), 1.0, 1.0),
@@ -37,6 +40,17 @@ COAT = "metal.olive"
 # Half width, front, back, floor and roof of the cabinet; top of its shelves.
 HALF, FRONT, BACK, FLOOR, ROOF = 0.560, -0.250, 0.250, 0.165, 1.980
 SHELVES = (1.175, 1.575)
+
+
+# ----------------------------------------------------------------------- rounds
+def cartridge(p, at, rot):
+    """Round of heavy machine gun, its axis along local y, its tip toward -y.
+    Only its upper half: the other one lies against the can or the floor."""
+    with p.move(at, rot):
+        for slot, line in (("brass.case", [(0, -0.062), (0.0104, -0.062), (0.0106, 0.024), (0.0068, 0.037)]), ("brass.tip", [(0.0066, 0.036), (0.0052, 0.056), (0, 0.074)])):
+            p.turn(slot, line, 3, rot=(90, 0, 0), smooth=80, arc=180)
+        # Both links it hangs by, one band around the case.
+        p.turn("steel.link", [(0.0122, -0.030), (0.0122, -0.004)], 3, rot=(90, 0, 0), smooth=80, arc=180)
 
 
 # ---------------------------------------------------------------------- cabinet
@@ -182,9 +196,9 @@ def belt(p, x, z, long, seed):
     pitch, y = 0.0252, FRONT + 0.012
     for i in range(round(long / pitch)):
         sway = 0.010 * math.sin(i * 0.55 + seed)
-        D.cartridge(p, (x + sway, y - 0.006 * math.sin(i * 0.4), z - 0.004 - i * pitch), (rnd(-3, 3), 90, -90 + rnd(-4, 4)))
+        cartridge(p, (x + sway, y - 0.006 * math.sin(i * 0.4), z - 0.004 - i * pitch), (rnd(-3, 3), 90, -90 + rnd(-4, 4)))
     for i in range(3):
-        D.cartridge(p, (x, y + 0.016 + i * pitch, z + 0.016 - 0.004 * (i > 0)), (0, 0, -90 + rnd(-4, 4)))
+        cartridge(p, (x, y + 0.016 + i * pitch, z + 0.016 - 0.004 * (i > 0)), (0, 0, -90 + rnd(-4, 4)))
 
 
 def goods(p):
@@ -336,7 +350,7 @@ def keeper():
         P.sooty(ob, lambda v: 0.4 + 0.5 * noise.noise(v * 14))
         p.box("ceramic.black", (0.136, 0.116, 0.002), (0, 0, 0.1412), b=0)
         for i in range(5):
-            D.cartridge(p, ((i - 2) * 0.0252, rnd(-0.004, 0.004), 0.143), (0, rnd(-8, 8), rnd(-5, 5)))
+            cartridge(p, ((i - 2) * 0.0252, rnd(-0.004, 0.004), 0.143), (0, rnd(-8, 8), rnd(-5, 5)))
     story(p, ("# # # #", "# #"), 0.074, 1.42)
     story(p, ("ILS", "FRAPPENT"), 0.070, 1.16)
     return W.finished(p, 0.30, True, 0.3)
@@ -409,7 +423,7 @@ def empty_place():
     p.turn("ceramic.black", [(0.094, 0), (0, 0.004)], 9, (0.040, -0.470, 0.128))
     for i in range(13):
         a, r = i * 2.4, 0.0205 * math.sqrt(i)
-        D.cartridge(p, (0.040 + r * math.cos(a), -0.470 + r * math.sin(a), 0.134 + rnd(0, 0.012)), (rnd(-24, 24), rnd(-20, 20), rnd(0, 360)))
+        cartridge(p, (0.040 + r * math.cos(a), -0.470 + r * math.sin(a), 0.134 + rnd(0, 0.012)), (rnd(-24, 24), rnd(-20, 20), rnd(0, 360)))
     story(p, ("# # # #", "# # # #"), 0.074, 1.42)
     story(p, ("IL EST", "SORTI"), 0.090, 1.16)
     return W.finished(p, 0.30, True, 0.3)

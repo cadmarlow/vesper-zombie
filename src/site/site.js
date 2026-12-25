@@ -153,6 +153,7 @@ export class Site {
         finish: sheet.finish,
         position: geometry.attributes.position.array,
         normal: geometry.attributes.normal.array,
+        uv: geometry.attributes.uv.array,
         index: geometry.index.array,
       });
     }

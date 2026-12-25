@@ -4,6 +4,7 @@ import { animatePickup, createPickup, restingPlace } from "../maps/drops.js";
 import { reserveCapacity, canStand } from "../logic.js";
 import { flyBile } from "../effects/bile.js";
 import { standing } from "./condition.js";
+import { DropLabels } from "./drop-labels.js";
 import {
   burstPoint,
   clank,
@@ -13,9 +14,14 @@ import {
 
 /** effects owns its rules; commands are the explicit cross-system operations. */
 export class EffectsSystem {
-  constructor({ run, view, input, sound, emit }, { hurt, explode }) {
+  constructor(
+    { run, view, input, sound, emit },
+    { hurt, explode, obstacleDistance },
+  ) {
     Object.assign(this, { run, view, input, sound, emit });
     this.commands = { hurt, explode };
+    this.labels = new DropLabels({ run, view, emit }, { obstacleDistance });
+    this.hanging = [];
   }
   drop(position, forced) {
     const r = Math.random(),
@@ -34,7 +40,7 @@ export class EffectsSystem {
       world,
       type,
       id,
-      restingPlace(position, id, world.obstacles),
+      restingPlace(position, id, world),
     );
     this.view.scene.add(model);
     this.run.pickups.push({
@@ -44,33 +50,56 @@ export class EffectsSystem {
       life: LIFE,
     });
   }
+  /** `p`: what was taken; `type` is all that a guest hears of it. */
   collect(p) {
-    this.sound.pickup();
+    const { run } = this,
+      { player } = run;
+    this.sound.pickup(p.type);
     switch (p.type) {
       case "health":
-        this.run.player.health = Math.min(
-          this.run.player.maxHealth,
-          this.run.player.health + 50,
-        );
+        player.health = player.maxHealth;
         break;
       case "ammo":
-        for (const w of this.run.weapons) w.reserve = reserveCapacity(w);
+        for (const w of run.weapons) w.reserve = reserveCapacity(w);
         break;
       case "double":
-        this.run.powerups.double = this.run.time + 25;
+        run.powerups.double = run.time + 25;
         break;
       case "insta":
-        this.run.powerups.insta = this.run.time + 18;
+        run.powerups.insta = run.time + 18;
         break;
     }
-    const names = {
-      health: "Vitalité +50",
-      ammo: "Munitions maximales",
-      double: "Essences doubles · 25 s",
-      insta: "Mort instantanée · 18 s",
-    };
-    this.emit("toast", { title: names[p.type], text: "Anomalie récupérée" });
+    this.emit("bonus", { type: p.type });
     p.life = 0;
+    p.taken = true;
+  }
+  /** An object leaves the level: to somebody close by, or to nobody. */
+  release(model, spent) {
+    const { view, run } = this,
+      { body, color } = model.userData.pickup,
+      at = model.position.clone();
+    at.y += body.position.y;
+    view.scene.remove(model);
+    disposeModel(model);
+    if (spent) return view.combatEffects?.crumbleAway(at);
+    const { taker } = (run.session?.everyone() ?? []).reduce(
+      (best, { position }) => {
+        const far = position.distanceTo(at);
+        return far < best.far ? { far, taker: position } : best;
+      },
+      { far: 3, taker: run.player.position },
+    );
+    view.combatEffects?.gather(at, color, taker);
+  }
+  /** The light and the names of what hangs in the air, on every screen. */
+  showDrops(dt) {
+    const { run, view, hanging } = this;
+    hanging.length = 0;
+    for (const p of run.pickups) hanging.push(p.mesh);
+    if (run.session)
+      for (const p of run.session.remotePickups.values()) hanging.push(p.mesh);
+    view.combatEffects?.beacons.draw(hanging, view.camera, run.time);
+    this.labels.update(hanging, dt);
   }
   updateEffects(dt) {
     this.view.combatEffects.update(dt);
@@ -152,16 +181,19 @@ export class EffectsSystem {
       p.life -= dt;
       animatePickup(p.mesh, this.run.time);
       if (
+        p.life > 0 &&
         standing(this.run) &&
         p.mesh.position.distanceTo(this.run.player.position) < 1.8
       )
         this.collect(p);
     }
-    for (const list of [
-      this.run.effects,
-      this.run.projectiles,
-      this.run.pickups,
-    ]) {
+    const { pickups } = this.run;
+    for (let i = pickups.length - 1; i >= 0; i--)
+      if (pickups[i].life <= 0) {
+        const [{ mesh, taken }] = pickups.splice(i, 1);
+        this.release(mesh, !taken);
+      }
+    for (const list of [this.run.effects, this.run.projectiles]) {
       for (let i = list.length - 1; i >= 0; i--)
         if (list[i].life <= 0) {
           this.view.scene.remove(list[i].mesh);
