@@ -21,7 +21,8 @@ import { FLAT } from "../ground.js";
 import { along } from "../ground-squares.js";
 import { roundOf } from "../content/impacts.js";
 import { THROW } from "../content/rules.js";
-import { createGrenade, throwSound, worldPlace } from "../effects/grenade.js";
+import { worldPlace } from "../armory/places.js";
+import { createGrenade, throwSound } from "../effects/grenade.js";
 import {
   caught,
   clamp,

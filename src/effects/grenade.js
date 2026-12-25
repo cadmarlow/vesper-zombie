@@ -1,5 +1,6 @@
 import * as T from "three";
 import { gear, looseParts } from "../armory/gear.js";
+import { closer, handsPlace } from "../armory/places.js";
 import { soundOf } from "../content/impacts.js";
 import { inside } from "../logic.js";
 
@@ -93,20 +94,6 @@ const way = new T.Vector3(),
   still = new T.Vector3(1, 1, 1);
 
 /**
- * The hands are seen through a longer lens than the world: how much closer a
- * thing must be in the world to look as large as it does among them.
- */
-const closer = ({ camera, viewCamera }) =>
-  Math.tan((viewCamera.fov * Math.PI) / 360) /
-  Math.tan((camera.fov * Math.PI) / 360);
-/** Where in the world a thing of the hands is seen. */
-export function worldPlace({ matrix }, view, position, quaternion) {
-  matrix.decompose(position, quaternion, way);
-  position.z *= closer(view);
-  position.applyMatrix4(view.camera.matrixWorld);
-  quaternion.premultiply(view.camera.quaternion);
-}
-/**
  * The lamp would burn it white at arm's length. For its first two metres the
  * iron stays among the hands, in their light, at the same place on screen.
  */
@@ -114,14 +101,12 @@ function stayNear(p, view, knock) {
   const { near, mesh } = p;
   if (!near) return;
   const { camera } = view;
-  camera.updateMatrixWorld();
-  axis.copy(mesh.position);
-  camera.worldToLocal(axis);
-  const gone = knock || axis.z < -2.2 || axis.z > -0.1;
+  handsPlace(axis.copy(mesh.position), view);
+  const away = -axis.z * closer(view),
+    gone = knock || away > 2.2 || away < 0.1;
   mesh.visible = !!gone;
   near.visible = near.visible && !gone;
   if (gone) p.near = null;
-  axis.z /= closer(view);
   turn.copy(camera.quaternion).invert().multiply(mesh.quaternion);
   near.matrix.compose(axis, turn, still);
   near.matrixWorldNeedsUpdate = true;

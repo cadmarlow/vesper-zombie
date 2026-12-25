@@ -28,6 +28,19 @@ const LATE = 0.13;
 const TAKEN = 0.3;
 /** What somebody who crawls still drags themselves over. */
 const DRAG = 0.24;
+/** Where a hand feels for a hold: metres further than the best, to its left. */
+const HOLDS = [
+  [0, 0.24],
+  [0, 0.12],
+  [-0.08, 0.2],
+  [0.08, 0.2],
+  [0, 0],
+  [-0.08, 0.05],
+];
+/** Share of a vault after which the palm is on the stone. */
+const PALM = 0.23;
+const UP = new T.Vector3(0, 1, 0),
+  DOWN = new T.Vector3(0, -1, 0);
 
 /**
  * The legs of the player: walking over uneven ground, jumping, vaulting, and
@@ -115,20 +128,57 @@ export class Footwork {
   }
   startVault(to, speed) {
     const p = this.run.player,
-      { x, z } = p.position;
+      { x, z } = p.position,
+      duration = vaultTime(to, this.feet, speed > 5),
+      palm = this.lean(to, PALM * duration);
+    this.vaults++;
     p.crouched = false;
     p.vault = {
       from: { x, z, feet: this.feet },
       to,
       time: 0,
-      duration: vaultTime(to, this.feet, speed > 5),
-      // The hand that leans on the obstacle, and the way the body tips.
-      side: ++this.vaults % 3 ? 1 : -1,
+      duration,
+      palm,
+      // The body tips over the hand that leans, else one way or the other.
+      side: palm || this.vaults % 3 ? 1 : -1,
     };
     p.grounded = false;
     p.vy = 0;
     this.sound.place?.play("cloth", { gain: 0.3, echo: 0.08 });
-    this.sound.place?.play("thud", { gain: 0.16, rate: 1.7, delay: 0.09 });
+    this.sound.place?.play("thud", {
+      gain: 0.16,
+      rate: 1.7,
+      delay: palm?.time ?? 0.09,
+    });
+  }
+  /**
+   * The support hand on the obstacle, when it is free and finds a hold. It is
+   * there after `time`, in seconds.
+   */
+  lean({ x, z, over, length, hand }, time) {
+    const { run } = this,
+      { position } = run.player,
+      strikes = run.world.site?.strikes;
+    if (!strikes || run.reloadTime > 0 || run.meleeTimer > 0) return null;
+    if (run.throwTimer > 0 || run.tonic) return null;
+    const dx = (x - position.x) / length,
+      dz = (z - position.z) / length,
+      from = new T.Vector3();
+    for (const [further, left] of HOLDS) {
+      const s = hand.at + further;
+      from.set(
+        position.x + dx * s + dz * left,
+        over + 0.3,
+        position.z + dz * s - dx * left,
+      );
+      const hold = strikes.cast(from, DOWN, 0.6);
+      if (!hold || hold.normal.y < 0.75 || hold.t < 0.08) continue;
+      const { point, normal } = hold;
+      // Fingers ahead and outwards.
+      const heading = new T.Vector3(dx, 0, dz).applyAxisAngle(UP, 0.35);
+      return { point, normal, heading, edge: hand.thin, time };
+    }
+    return null;
   }
   /** Struck down over an obstacle or an open grave: beside it, not in it. */
   settle() {

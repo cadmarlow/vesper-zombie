@@ -490,6 +490,7 @@ export class ViewModel {
     this.offhand.update(dt, {
       melee: s.melee,
       thrown: s.thrown,
+      lean: s.lean,
       aim: smoother(this.aimT),
       hidden: s.hidden,
     });

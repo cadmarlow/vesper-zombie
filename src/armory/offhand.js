@@ -439,18 +439,24 @@ export class OffHand {
   }
 
   /**
-   * One frame. The rules tell the progress of a blow (`melee`, 0 to 1) and
-   * the age of a throw (`thrown`, in seconds), null when there is none.
+   * One frame. The rules tell the progress of a blow (`melee`, 0 to 1), the
+   * age of a throw (`thrown`, in seconds) and what the hand leans on (`lean`,
+   * see lean.js), null when there is none.
    */
-  update(dt, { melee = null, thrown = null, aim = 0, hidden = false }) {
+  update(
+    dt,
+    { melee = null, thrown = null, lean = null, aim = 0, hidden = false },
+  ) {
     if (thrown != null && !this.throwing) {
       this.begin(TOSS);
       this.gone = false;
     }
     if (melee != null && !this.striking)
       this.begin(BLOWS[this.count++ % BLOWS.length]);
+    if (lean && lean !== this.leaning) this.begin(lean);
     this.throwing = thrown != null;
     this.striking = melee != null;
+    this.leaning = lean;
     this.blood = Math.max(
       0,
       this.blood - dt * (this.blood > 0.3 ? 0.02 : 0.004),
@@ -536,7 +542,11 @@ export class OffHand {
     f.fromArray(g.shoulder(t, row)).lerp(from.shoulder, 1 - k);
     shoulder.lerp(f, w);
     const { lerp } = T.MathUtils;
-    target.wristLimit = lerp(target.wristLimit, lerp(from.limit, 0.85, k), w);
+    target.wristLimit = lerp(
+      target.wristLimit,
+      lerp(from.limit, g.wrist ?? 0.85, k),
+      w,
+    );
     if (held?.visible) {
       held.matrix.compose(h.pa, h.qa, ONE).multiply(g.seat);
       held.matrixWorldNeedsUpdate = true;

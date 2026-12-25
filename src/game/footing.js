@@ -159,6 +159,7 @@ export function tipOff(position, top, vx, vz, most) {
 export function vaultAhead(position, dir, feet, obstacles, ground = FLAT) {
   const { reach, low, high, depth } = VAULT_MOVE;
   let from = -1,
+    far = 0,
     over = 0,
     on = null;
   for (let s = 0; s <= reach + depth + 0.8; s += 0.05) {
@@ -182,13 +183,14 @@ export function vaultAhead(position, dir, feet, obstacles, ground = FLAT) {
     }
     if (from < 0) continue;
     over = Math.max(over, top);
+    if (top) far = s;
     // A flat top wide enough to stand on, in case there is no way down.
     if (!on && s - from > 0.4 && top) on = { x, z, y: top };
     if (clear && s > from) {
       if (s - from > depth) return finish();
       if (ground.pitAt(x, z, 0.35)) continue;
       const y = footholdAt(ground, obstacles, x, z, feet + low).height;
-      return { x, z, y, over, length: s, onto: false };
+      return { x, z, y, over, length: s, onto: false, hand: hand() };
     }
   }
   return finish();
@@ -203,6 +205,15 @@ export function vaultAhead(position, dir, feet, obstacles, ground = FLAT) {
       over: height,
       length: Math.hypot(on.x - position.x, on.z - position.z),
       onto: true,
+      hand: hand(),
+    };
+  }
+  /** Where a hand leans, in metres: on a slab, some way in from its edge. */
+  function hand() {
+    const across = far - from - 0.2;
+    return {
+      at: from + 0.1 + clamp(0.45 * across, 0.04, 0.36),
+      thin: across < 0.24,
     };
   }
 }

@@ -8,6 +8,8 @@ import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
 import { OffHand } from "../src/armory/offhand.js";
 import { looseParts } from "../src/armory/gear.js";
+import { Lean } from "../src/armory/lean.js";
+import { handsPlace, worldPlace } from "../src/armory/places.js";
 import { FINISHES } from "../src/armory/material.js";
 import { THROW } from "../src/content/rules.js";
 import {
@@ -207,6 +209,75 @@ test("a gesture starts from where the hand is, whatever it was doing", () => {
     for (let t = 0; t < 0.6; t += FRAME) follow(show(hand, {}));
     assert.equal(hand.gesture, null);
   }
+});
+
+test("what the hands hold and the world show at the same place", () => {
+  const view = {
+      camera: new T.PerspectiveCamera(80),
+      viewCamera: new T.PerspectiveCamera(62),
+    },
+    { camera, viewCamera } = view;
+  camera.position.set(3, 1.6, -2);
+  camera.rotation.set(-0.4, 1.1, 0.1, "YXZ");
+  const point = new T.Vector3(2.4, 1.1, -2.5),
+    near = handsPlace(point.clone(), view);
+  for (const each of [camera, viewCamera]) each.updateMatrixWorld();
+  const seen = (p, by) => p.clone().project(by).setZ(0);
+  assert.ok(seen(point, camera).distanceTo(seen(near, viewCamera)) < 1e-6);
+  const back = new T.Vector3();
+  worldPlace(
+    { matrix: new T.Matrix4().setPosition(near) },
+    view,
+    back,
+    new T.Quaternion(),
+  );
+  assert.ok(back.distanceTo(point) < 1e-6, "there and back");
+});
+
+test("the hand that leans keeps to the stone while the body goes over", () => {
+  const view = {
+      camera: new T.PerspectiveCamera(80),
+      viewCamera: new T.PerspectiveCamera(62),
+    },
+    vault = {
+      duration: 0.7,
+      palm: {
+        point: new T.Vector3(-0.2, 0.8, -0.8),
+        normal: new T.Vector3(0, 1, 0),
+        heading: new T.Vector3(-0.3, 0, -0.95).normalize(),
+        edge: false,
+        time: 0.16,
+      },
+    },
+    lean = new Lean(vault, view),
+    hand = new OffHand(new T.Group()),
+    follow = smoothly(),
+    matrix = new T.Matrix4(),
+    one = new T.Vector3(1, 1, 1),
+    at = new T.Vector3(),
+    turn = new T.Quaternion();
+  let planted = 0;
+  show(hand, {});
+  for (let t = 0; t < 1; t += FRAME) {
+    const k = Math.min(1, t / vault.duration);
+    view.camera.position.set(0, 1.7 + 0.35 * Math.sin(Math.PI * k), -1.8 * k);
+    view.camera.rotation.set(-0.3 * Math.sin(Math.PI * k), 0.1 * k, 0.1 * k);
+    const h = grip();
+    follow(show(hand, { lean: t < vault.duration ? lean : null }, h));
+    if (t < lean.taken + FRAME || t > lean.away[0] - FRAME) continue;
+    planted++;
+    worldPlace({ matrix: matrix.compose(h.pa, h.qa, one) }, view, at, turn);
+    assert.ok(at.distanceTo(vault.palm.point) < 0.03, `on the stone at ${t}`);
+    // The palm of a left hand is its third axis: against the stone.
+    const palm = new T.Vector3(0, 0, 1).applyQuaternion(turn);
+    assert.ok(palm.y < -0.99, "flat");
+  }
+  assert.ok(planted > 25, "for a good part of the way");
+  assert.equal(hand.gesture, null);
+  assert.equal(hand.weight, 0);
+  // One vault, one gesture: it does not start again by itself.
+  show(hand, { lean });
+  assert.equal(hand.gesture, lean);
 });
 
 test("the lever and the ring are found inside the model, whatever its depth", () => {

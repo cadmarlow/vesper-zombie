@@ -1,5 +1,6 @@
 import * as T from "three";
 import { animateWeapon } from "../weapons.js";
+import { Lean } from "../armory/lean.js";
 import { ENEMIES, WEAPONS } from "../config.js";
 import { THROW } from "../content/rules.js";
 import { clamp, magazine } from "../logic.js";
@@ -472,6 +473,9 @@ export class PlayerSystem {
       if (vault) {
         const t = Math.min(1, vault.time / vault.duration);
         kickPitch -= 0.13 * Math.sin(Math.PI * Math.min(1, t * 1.7));
+        // The eyes go to the hand that comes down on the stone.
+        if (vault.palm)
+          kickPitch -= 0.2 * Math.sin(Math.PI * Math.min(1, t / 0.6) ** 0.62);
         kickRoll += vault.side * 0.12 * Math.sin(Math.PI * t) ** 1.5;
         kickYaw += vault.side * 0.04 * Math.sin(Math.PI * t);
       }
@@ -524,6 +528,7 @@ export class PlayerSystem {
       !rescuing &&
       !this.run.reloadTime &&
       !sprint &&
+      !p.vault &&
       !(armory && this.view.viewModel.blocksAim);
     this.run.aiming = aim;
     // A scope only magnifies once it reaches the eye.
@@ -654,6 +659,14 @@ export class PlayerSystem {
     else this.updateLegacyGun(dt, still);
     this.commands.updateKnife();
   }
+  /** The support hand on what the body goes over: see src/armory/lean.js. */
+  get leaning() {
+    const { vault } = this.run.player;
+    if (!vault?.palm) return null;
+    if (this.support?.vault !== vault)
+      this.support = new Lean(vault, this.view);
+    return this.support;
+  }
   /** Out of sight: behind a scope, or no longer in any hand. */
   get unarmed() {
     const { burial, eliminated } = this.run;
@@ -706,7 +719,8 @@ export class PlayerSystem {
       lowered: Math.max(
         p.rescueAmount || 0,
         (p.haul || 0) * 0.62,
-        Math.min(1, (p.fold || 0) * 1.25),
+        // Over an obstacle, unless one hand leans and the other holds it up.
+        p.vault?.palm ? 0 : Math.min(1, (p.fold || 0) * 1.25),
       ),
       // A scope replaces the weapon once it is at the eye.
       hidden: this.unarmed || this.run.scoped,
@@ -715,6 +729,7 @@ export class PlayerSystem {
       // A grenade: seconds since the key.
       thrown:
         this.run.throwTimer > 0 ? THROW.duration - this.run.throwTimer : null,
+      lean: this.leaning,
       shake: this.run.settings.shake,
     });
     p.landed = 0;

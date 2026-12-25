@@ -182,6 +182,43 @@ test("the ground gives the body back beside the grave, clear of the others", () 
   assert.ok(sunken(EYES - depth + 0.3) && !sunken(EYES));
 });
 
+test("a free hand finds its hold on what the body goes over", () => {
+  // A slab with a cross on its left half, seen by its top.
+  const stone = box(2, 0, 0.8, 2, 0.8);
+  let cross = 0.8;
+  const strikes = {
+    cast: (from, way, reach) => {
+      const on = Math.abs(from.x - 2) < 0.4 && Math.abs(from.z) < 1,
+        top = !on ? 0 : from.z < -0.15 ? cross : 0.8;
+      if (from.y - top > reach) return null;
+      return {
+        t: from.y - top,
+        point: new T.Vector3(from.x, top, from.z),
+        normal: new T.Vector3(0, 1, 0),
+      };
+    },
+  };
+  const over = (run = {}) => {
+    const { legs, p } = walker([stone]);
+    Object.assign(legs.run, run);
+    legs.run.world.site = { strikes };
+    p.position.x = 1;
+    assert.ok(legs.jump({ x: 1, z: 0 }, 3.65));
+    return p.vault;
+  };
+  const { palm, side, duration } = over();
+  assert.equal(side, 1, "the body tips over the hand");
+  assert.ok(palm.point.x > 1.65 && palm.point.x < 2.35, "well on the slab");
+  assert.ok(palm.point.z < -0.1, "the left hand, on the left");
+  assert.ok(palm.heading.x > 0.9 && palm.heading.z < 0, "fingers outwards");
+  assert.ok(palm.time > 0.08 && palm.time < duration * 0.3, "before the hips");
+  cross = 1.05;
+  assert.ok(over().palm.point.z > -0.15, "beside the cross, not on it");
+  for (const busy of ["reloadTime", "meleeTimer", "throwTimer"])
+    assert.equal(over({ [busy]: 0.5 }).palm, null, busy);
+  assert.equal(over({ tonic: {} }).palm, null);
+});
+
 test("a vault rises before it falls, and lands where it said", () => {
   const stone = box(1, 0, 0.4, 2, 0.9),
     to = vaultAhead({ x: 0.3, z: 0 }, { x: 1, z: 0 }, 0, [stone]);
