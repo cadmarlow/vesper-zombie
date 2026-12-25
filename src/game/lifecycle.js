@@ -38,6 +38,7 @@ export class RunLifecycle {
     {
       spawnEnemy,
       cancelTonic,
+      cancelBurial,
       resize,
       updateNavigation,
       setGun,
@@ -67,6 +68,7 @@ export class RunLifecycle {
     this.commands = {
       spawnEnemy,
       cancelTonic,
+      cancelBurial,
       resize,
       updateNavigation,
       setGun,
@@ -115,7 +117,8 @@ export class RunLifecycle {
     this.run.session = session;
     this.run.downed = false;
     this.run.eliminated = false;
-    this.run.aside = false;
+    this.run.carried = null;
+    this.run.pausedAt = undefined;
     this.input.touchInteract = false;
     const { bed, cold, mission, theme, vanguard } = mapDefinition(map);
     const [site] = await Promise.all([
@@ -388,8 +391,8 @@ export class RunLifecycle {
         updateHUD: (...args) => this.commands.updateHUD(...args),
         setGun: (...args) => this.commands.setGun(...args),
         updateNavigation: (...args) => this.commands.updateNavigation(...args),
-        pause: (...args) => this.commands.pause(...args),
-        resume: (...args) => this.commands.resume(...args),
+        wake: () => this.commands.wake(),
+        tellPause: () => this.commands.tellPause(),
         respawn: (...args) => this.commands.respawn(...args),
         revive: (...args) => this.commands.revive(...args),
         eliminate: (...args) => this.commands.eliminate(...args),
@@ -543,6 +546,8 @@ export class RunLifecycle {
   }
   cleanup() {
     this.commands.cancelTonic?.();
+    this.commands.cancelBurial?.();
+    this.view.film.uniforms.earth.value = 0;
     this.run.assault = null;
     this.run.enemyTactics = null;
     this.run.mapGameplay = this.run.dread = null;
@@ -556,6 +561,7 @@ export class RunLifecycle {
     this.run.session?.detach();
     this.run.session = null;
     this.run.downed = false;
+    this.run.carried = null;
     this.view.contactShadows?.dispose();
     this.view.contactShadows = null;
     this.view.hordeGibs?.dispose();

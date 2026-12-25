@@ -125,7 +125,7 @@ export class PlaceAudio {
     name,
     { position, gain = 1, rate = 1, delay = 0, echo = 0.3, dull = 0 } = {},
   ) {
-    const buffer = this.output && this.pick(name);
+    const buffer = this.output && !this.sound.asleep && this.pick(name);
     if (!buffer) return 0;
     const { ctx } = this,
       nodes = [];

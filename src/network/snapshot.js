@@ -9,7 +9,7 @@ export function snapshot(context, players, id, tick, me) {
   const box = g.run.world.interactions.find((i) => i.kind === "box");
   return {
     t: "state",
-    paused: g.run.state === "paused",
+    paused: !!g.run.session?.frozen,
     rescue: g.run.session?.rescue.snapshot() || [],
     n: tick,
     time: +g.run.time.toFixed(3),

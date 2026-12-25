@@ -172,7 +172,7 @@ export class HordeAudio {
     { position, gain = 1, rate = 1, owner = null, delay = 0 } = {},
   ) {
     const ctx = this.ctx;
-    if (!ctx || !this.ready || !this.run) return null;
+    if (!ctx || !this.ready || !this.run || this.sound.asleep) return null;
     const buffer = this.pick(category);
     if (!buffer) return null;
     const listener = this.camera?.position;

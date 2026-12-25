@@ -21,6 +21,8 @@ import { animatePickup } from "./maps/drops.js";
 import { LIFE } from "./content/drops.js";
 import { beginAssaultWave } from "./game/assault-director.js";
 import { deathDuration } from "./game/enemy-presentation.js";
+import { armed, aside, running } from "./game/condition.js";
+import { EYES } from "./game/footing.js";
 import { aimHeld, fireHeld } from "./game/input.js";
 import { releaseZombie } from "./creatures.js";
 
@@ -35,6 +37,8 @@ const MAX_DAMAGE_PRESENTATION_DELAY = 0.4;
 const PURCHASE_PATIENCE = 4;
 /** Seconds during which somebody who was standing may still come back. */
 const GRACE = 25;
+/** The same, when they are only behind their menu. */
+const PATIENCE = 90;
 const KIT_INTERVAL = 2;
 
 /** The others are gone, or never came: loading again would change nothing. */
@@ -53,6 +57,10 @@ export class Session {
     this.entered = false;
     this.pendingPurchase = null;
     this.pendingDamage = [];
+    /** Everybody in the run has their menu open: the world waits. */
+    this.frozen = false;
+    /** Since when nobody who still stands is at the controls. */
+    this.unmannedAt = undefined;
     this.id = net.id;
     this.hostId = hostId;
     this.host = hostId === net.id;
@@ -193,7 +201,7 @@ export class Session {
       {
         id: this.id,
         position: g.run.player.position,
-        alive: !g.run.downed && g.run.player.health > 0,
+        alive: !g.run.downed && g.run.player.health > 0 && !aside(g.run),
         local: true,
         crouched: g.run.player.crouched,
         sprinting: g.run.player.sprinting,
@@ -256,27 +264,96 @@ export class Session {
       if (!p.model) continue;
       for (const field of [this.field(p.id, false), this.field(p.id, true)]) {
         if (rebuild) field.rebuild();
-        field.update(p.tx, p.tz);
+        field.update(p.tx, p.tz, Math.max(0, p.ty - EYES));
       }
     }
   }
   standing(p) {
     return !(p.flags & FLAGS.DOWN) && p.health > 0;
   }
-  /** Nobody at the controls: cut off, or their page behind another one. */
+  /** Cut off: nothing comes from them any more. */
+  lost(p) {
+    const { AWAY, PAUSED } = FLAGS;
+    return !!p.away || (p.flags & (AWAY | PAUSED)) === AWAY;
+  }
+  /** Nobody at the controls: cut off, or behind their menu for a while. */
   absent(p) {
     return !!p.away || !!(p.flags & FLAGS.AWAY);
   }
+  /** Follows whether somebody who stands is at the controls. */
+  watch() {
+    const { run } = this.context;
+    const manned =
+      (run.state !== "paused" && !run.downed && run.player.health > 0) ||
+      [...this.players.values()].some(
+        (p) => this.standing(p) && !this.lost(p) && !(p.flags & FLAGS.PAUSED),
+      );
+    if (manned) this.unmannedAt = undefined;
+    else this.unmannedAt ??= run.time;
+  }
+  get unmanned() {
+    return this.unmannedAt === undefined
+      ? 0
+      : this.context.run.time - this.unmannedAt;
+  }
+  /** Nobody is left to stand up to the horde: it comes for idle bodies. */
+  get deserted() {
+    return this.unmanned >= GRACE;
+  }
   /** Lost for good, unless somebody who was standing may still come back. */
   allDown() {
-    const { time } = this.context.run;
-    if (this.everyone().some((p) => p.alive)) return false;
-    for (const p of this.players.values()) {
-      if (!this.absent(p)) p.absentSince = undefined;
-      else if (this.standing(p) && time - (p.absentSince ??= time) < GRACE)
-        return false;
-    }
-    return true;
+    const { run } = this.context;
+    this.watch();
+    const upright = [...this.players.values()].filter((p) => this.standing(p));
+    // Behind their menu, their teammates call them back for a while.
+    const waited =
+      (!run.downed && run.player.health > 0) ||
+      upright.some((p) => !this.lost(p));
+    if (!waited && !upright.length) return true;
+    return this.unmanned >= (waited ? PATIENCE : GRACE);
+  }
+  // ---------- pause ----------
+  /** Whoever is in the run and has not opened their menu. */
+  playing() {
+    const { run } = this.context;
+    const mates = [...this.players.values()]
+      .filter((p) => !this.lost(p) && !(p.flags & FLAGS.PAUSED))
+      .map((p) => ({ name: p.name, down: !this.standing(p) }));
+    if (run.state !== "paused")
+      mates.unshift({ name: this.roster.get(this.id), down: !!run.downed });
+    return mates;
+  }
+  /**
+   * Somebody has opened or closed their menu. The host alone decides whether
+   * the world waits; the others read it in the snapshots.
+   */
+  judge() {
+    const g = this.context;
+    if (!this.host || !g?.run.world || this.ended) return;
+    const frozen = this.entered && !this.playing().length;
+    if (frozen === this.frozen) return;
+    this.frozen = frozen;
+    // The last picture says so: nothing more will come until somebody is back.
+    if (frozen) this.net.relay("all", this.snapshot());
+    g.commands.wake();
+  }
+  /** This player's own menu: the others hear of it at once. */
+  tellPause() {
+    if (this.host) this.judge();
+    else this.toHost({ k: "input", ...this.myState() });
+  }
+  /** A teammate opens their menu, falls or stands up: whoever waits is told. */
+  notice(p, before) {
+    const { PAUSED, DOWN } = FLAGS,
+      changed = before ^ p.flags,
+      g = this.context;
+    if (!(changed & (PAUSED | DOWN))) return;
+    if (changed & p.flags & PAUSED && this.entered && g.run.state === "playing")
+      g.emit("toast", {
+        title: `${p.name} est en pause`,
+        text: "Pour vous, la partie continue.",
+      });
+    g.commands.tellPause();
   }
   // ---------- messaging ----------
   send(to, ev) {
@@ -307,6 +384,7 @@ export class Session {
   update(dt) {
     const g = this.context;
     this.tick++;
+    this.watch();
     this.rescue.update(dt);
     this.updateRemotePlayers(dt);
     this.updateKit(dt);
@@ -345,13 +423,19 @@ export class Session {
     const flags =
       (p.crouched ? FLAGS.CROUCH : 0) |
       (p.sprinting ? FLAGS.SPRINT : 0) |
-      (fireHeld(g.input) && g.run.shotTimer > 0 ? FLAGS.FIRING : 0) |
+      (armed(g.run) && fireHeld(g.input) && g.run.shotTimer > 0
+        ? FLAGS.FIRING
+        : 0) |
       (g.run.downed ? FLAGS.DOWN : 0) |
-      (aimHeld(g.input) && !(g.run.meleeTimer > 0) ? FLAGS.AIM : 0) |
+      (armed(g.run) && aimHeld(g.input) && !(g.run.meleeTimer > 0)
+        ? FLAGS.AIM
+        : 0) |
       (g.run.eliminated ? FLAGS.DEAD : 0) |
       (rescueTarget ? FLAGS.REVIVING : 0) |
       (g.run.bodyCamera?.lightOn ? FLAGS.LIGHT : 0) |
-      (g.run.aside ? FLAGS.AWAY : 0);
+      (g.run.state === "paused" ? FLAGS.PAUSED : 0) |
+      (aside(g.run) ? FLAGS.AWAY : 0) |
+      (g.run.remedy ? FLAGS.HEALING : 0);
     return {
       x: +p.position.x.toFixed(2),
       y: +p.position.y.toFixed(2),
@@ -378,6 +462,7 @@ export class Session {
       return;
     const p = this.ensurePlayer(m.from);
     this.applyPlayerState(p, m);
+    this.judge();
   }
   applyPlayerState(p, m) {
     if (p.seen < 0) {
@@ -397,8 +482,9 @@ export class Session {
     p.level = m.l || 0;
     p.health = m.hp;
     p.maxHealth = m.mhp || 100;
+    const before = p.flags;
     p.flags = m.f || 0;
-    if (this.peer) p.away = !!(p.flags & FLAGS.AWAY);
+    this.notice(p, before);
     p.rescueTarget = m.r || 0;
     // A late downed input cannot undo the host's confirmed elimination.
     if (p.flags & FLAGS.DOWN && this.rescue?.status(p.id)?.dead)
@@ -420,7 +506,8 @@ export class Session {
       maxHealth: p.maxHealth,
       down: !!(p.flags & FLAGS.DOWN),
       dead: !!(p.flags & FLAGS.DEAD),
-      away: this.absent(p),
+      away: this.lost(p),
+      paused: !!(p.flags & FLAGS.PAUSED) && !this.lost(p),
       rescue: this.rescue?.status(p.id),
       distance: Math.round(
         Math.hypot(
@@ -474,7 +561,11 @@ export class Session {
     if (s.n <= this.lastSnapshotTick || g.run.state === "menu" || !g.run.world)
       return;
     this.lastSnapshotTick = s.n;
+    const { frozen } = this;
+    // Whoever plays knows better than a picture taken before they came back.
+    this.frozen = s.paused && g.run.state === "paused";
     this.show(s);
+    if (frozen !== this.frozen) g.commands.wake();
   }
   show(s) {
     this.rescue.receive(s.rescue);
@@ -503,7 +594,7 @@ export class Session {
   queueDamage(message) {
     const g = this.context;
     if (
-      g.run.state === "playing" &&
+      running(g.run) &&
       (message.time === undefined || message.time <= this.replica?.renderTime)
     ) {
       this.takeDamage(message);
@@ -523,7 +614,7 @@ export class Session {
       this.pendingDamage.length = 0;
       return;
     }
-    if (g.run.state === "paused") return;
+    if (!running(g.run)) return;
     // The impact flash/health change follows the same clock as the visible
     // swing. Missing snapshots may delay presentation, never damage forever.
     for (let i = 0; i < this.pendingDamage.length;) {
@@ -603,9 +694,6 @@ export class Session {
         if (m.cost) g.sound.purchase();
         g.commands.updateHUD();
         break;
-      case "pause":
-        this.applyPause(m.paused, m.by ?? m.from);
-        break;
       case "return":
         if (this.peer) g.commands.respawn({ x: m.x, z: m.z });
         break;
@@ -630,7 +718,7 @@ export class Session {
           this.ended = true;
           this.pendingDamage.length = 0;
           if (m.wave !== undefined) g.run.wave = m.wave;
-          g.commands.end(!!m.victory, true);
+          g.commands.end(!!m.victory, { remote: true });
         }
         break;
       case "interact":
@@ -764,7 +852,8 @@ export class Session {
           px = x + Math.sin(a) * reach,
           pz = z + Math.cos(a) * reach;
         if (!canStand(px, pz, world.obstacles, 0.38)) continue;
-        player.position.set(px, 1.7, pz);
+        const under = world.ground?.height(px, pz) ?? 0;
+        player.position.set(px, EYES + under, pz);
         return;
       }
   }
@@ -823,6 +912,7 @@ export class Session {
     this.seats.set(id, seat);
     this.forgetPlayer(id);
     this.ensurePlayer(id, name);
+    this.judge();
     this.context?.emit("toast", {
       title: `${name} vous rejoint`,
       text: "Un survivant de plus.",
@@ -832,7 +922,7 @@ export class Session {
     const p = this.players.get(id);
     if (!p) return;
     p.away = away;
-    p.absentSince = undefined;
+    this.judge();
     this.context?.emit("toast", {
       title: away
         ? `${p.name} a perdu la connexion`
@@ -869,21 +959,6 @@ export class Session {
       this.send(p.id, { k: "return", x, z });
     }
   }
-  // ---------- pause ----------
-  applyPause(paused, by) {
-    const g = this.context;
-    if (this.host) this.broadcast({ k: "pause", paused, by });
-    this.pausedBy = paused ? by : null;
-    if (paused) {
-      const name = this.roster.get(by);
-      g.commands.pause(true);
-      if (name && by !== this.id)
-        g.emit("toast", {
-          title: `${name} a mis la partie en pause`,
-          text: "N’importe qui peut la reprendre.",
-        });
-    } else if (!g.run.aside) g.commands.resume(true);
-  }
   // ---------- the host ----------
   lead(id) {
     this.hostId = id;
@@ -893,8 +968,7 @@ export class Session {
   /** The run goes on under somebody else. */
   changeHost(id) {
     if (!id || id === this.hostId || this.ended) return;
-    const before = this.hostId,
-      was = this.host,
+    const was = this.host,
       g = this.context;
     this.lead(id);
     this.lastSnapshotTick = -1;
@@ -910,16 +984,10 @@ export class Session {
       title: this.host
         ? "Vous menez la partie"
         : `${this.roster.get(id) || "Un coéquipier"} mène la partie`,
-      text: "L’hôte précédent n’est plus là. Rien n’est perdu.",
+      text: "L’hôte précédent s’est absenté. Rien n’est perdu.",
     });
-    // Chosen while looking elsewhere: the others wait, and may go on.
-    if (this.host && g.run.aside) {
-      g.run.aside = false;
-      this.applyPause(true, this.id);
-    }
-    // They had stopped the game, and are no longer there to resume it.
-    else if (this.host && this.pausedBy === before && g.run.state === "paused")
-      this.applyPause(false, this.id);
+    this.judge();
+    g.commands.wake();
   }
   /** What was only shown here so far is now simulated here. */
   takeOver() {
@@ -1011,11 +1079,12 @@ export class Session {
     if (m.id === this.hostId) this.pendingDamage.length = 0;
     this.roster.delete(m.id);
     const p = this.forgetPlayer(m.id);
-    if (p)
-      this.context?.emit("toast", {
-        title: `${p.name} a quitté la nuit`,
-        text: "La partie continue.",
-      });
+    if (!p) return;
+    this.judge();
+    this.context?.emit("toast", {
+      title: `${p.name} a quitté la nuit`,
+      text: "La partie continue.",
+    });
   }
   onClose() {
     this.pendingDamage.length = 0;

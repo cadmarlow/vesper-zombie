@@ -49,6 +49,10 @@ export class Sound {
     this.score.unlock();
     if (this.ctx.state === "suspended") await this.ctx.resume();
   }
+  /** Its clock is stopped: what starts now would all come out at once later. */
+  get asleep() {
+    return !!this.ctx?.state && this.ctx.state !== "running";
+  }
   setVolume(v) {
     this.volume = v;
     if (this.master)
@@ -75,7 +79,7 @@ export class Sound {
     endFreq = 0,
     delay = 0,
   ) {
-    if (!this.ctx) return;
+    if (!this.ctx || this.asleep) return;
     const t = this.ctx.currentTime + delay,
       o = this.ctx.createOscillator(),
       g = this.ctx.createGain();
@@ -99,7 +103,7 @@ export class Sound {
     o.stop(t + duration + 0.02);
   }
   noise(duration = 0.15, volume = 0.2, cutoff = 1500, delay = 0, pan = 0) {
-    if (!this.ctx) return;
+    if (!this.ctx || this.asleep) return;
     const t = this.ctx.currentTime + delay,
       s = this.ctx.createBufferSource(),
       f = this.ctx.createBiquadFilter(),
@@ -345,7 +349,7 @@ export class Sound {
   }
   /** The world goes dull, a thin whistle stays, then the hearing comes back. */
   deafen(force) {
-    if (!this.ears) return;
+    if (!this.ears || this.asleep) return;
     const { ctx } = this,
       at = ctx.currentTime,
       seconds = 1.2 + 3.2 * force,

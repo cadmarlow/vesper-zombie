@@ -8,7 +8,7 @@ const GLOBALS = new Set(
    ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array
    Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array
    Float64Array parseInt parseFloat isNaN isFinite encodeURIComponent
-   decodeURIComponent structuredClone queueMicrotask console setTimeout
+   decodeURIComponent atob structuredClone queueMicrotask console setTimeout
    clearTimeout setInterval clearInterval performance fetch URL URLSearchParams
    Headers Request Response Blob FormData TextEncoder TextDecoder
    AbortController AbortSignal Event EventTarget CustomEvent WebSocket Worker

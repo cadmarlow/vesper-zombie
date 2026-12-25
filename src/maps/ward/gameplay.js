@@ -2,6 +2,7 @@ import { WARD_DIFFICULTY } from "./definition.js";
 import * as T from "three";
 import { canStand, inside } from "../../logic.js";
 import { lie, riseProgress, settleBody } from "../../game/arrival.js";
+import { running, standing } from "../../game/condition.js";
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const LIVE = 0x4dffa6;
@@ -331,7 +332,7 @@ export class WardMission {
     const { run } = this,
       e = this.grappler;
     if (!e) return;
-    if (run.downed) {
+    if (!standing(run)) {
       this.grappler = null;
       return;
     }
@@ -799,7 +800,7 @@ export class WardMission {
     }
     if (t >= this.nextSpawn) this.release();
     this.grip();
-    if (run.state !== "playing") return;
+    if (!running(run)) return;
     if (this.key && run.world.alarm && t >= this.exitTime) this.unlock();
     this.ambience();
   }

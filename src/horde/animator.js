@@ -259,7 +259,10 @@ export function warpAttack(phase, gameContact, info, duration) {
 /**
  * Per-frame update, same signature as the procedural animateZombie().
  * motion: dt, velocityX/Z (m/s), targetYaw, turnRate, clock, isGrounded,
- * action ("none" | "melee" | "spit"), actionPhase, actionContact, actionSide.
+ * ground (heaps the feet stand on), vault (0 to 1 over an obstacle),
+ * action ("none" | "melee" | "spit"), actionPhase, actionContact, actionSide,
+ * clutch: a body half buried that seizes something, from where it is rooted:
+ * { share, pitch, yaw, roll, jaw, hands: { L, R } } with the hands in the world.
  */
 export function animateHorde(
   model,
@@ -309,6 +312,7 @@ export function animateHorde(
   anim.accum = 0;
 
   anim.viewer = motion.viewer;
+  if (motion.clutch) anim.roused = true;
   react(model, anim, motion, clock);
   const spit = act(model, anim, motion, clock);
   followNavigation(model, anim, motion, dt);
@@ -518,6 +522,7 @@ function followNavigation(model, anim, motion, dt) {
   if (Math.hypot(gx, gz) > 0.25 && motion.isGrounded !== false)
     anim.roused = true;
   body.y = y;
+  body.ground = motion.ground;
   body.scale = model.scale.y;
   const carried =
     motion.isGrounded === false ||
@@ -737,8 +742,10 @@ function perform(model, anim, motion, clock, dt, { legs, spit }) {
     s = Math.sin(body.yaw);
   const speed = Math.hypot(body.vx, body.vz);
   const far = data.detail === "far";
+  const { clutch } = motion;
   const carried =
     far ||
+    !!clutch ||
     !anim.feet ||
     anim.crawling ||
     motion.isGrounded === false ||
@@ -898,13 +905,23 @@ function perform(model, anim, motion, clock, dt, { legs, spit }) {
       reach,
     );
   }
+  if (clutch) {
+    const { pitch = 0, yaw = 0, roll = 0, share = 1 } = clutch;
+    steady(rig, J.spine1, pitch * 0.55, yaw * 0.5, roll * 0.6, share);
+    placeJoint(rig, pose, J.chest);
+    steady(rig, J.chest, pitch, yaw, roll, share);
+  }
   const thighs = [J.thighL, J.thighR];
   for (const j of thighs) placeJoint(rig, pose, j);
-  holdBack(anim, model, motion.viewer, dt);
+  if (!clutch) holdBack(anim, model, motion.viewer, dt);
   if (!carried) {
     // Down at the pace of a knee that gives, up again in its own time. A foot
     // that stays out of reach leaves the floor.
-    const need = Math.min(reachDown(anim.feet, rig, body, place), 0.06);
+    const [left, right] = anim.feet;
+    const need = Math.min(
+      reachDown(anim.feet, rig, body, place),
+      0.06 + Math.max(0, -left.floor, -right.floor),
+    );
     anim.drop =
       need > anim.drop
         ? Math.min(need, anim.drop + 0.6 * dt)
@@ -927,7 +944,7 @@ function perform(model, anim, motion, clock, dt, { legs, spit }) {
         placeJoint(rig, pose, J[key + side]);
   else solveLegs(anim.feet, rig, body, place);
 
-  speak(anim, data, clock, spit, dt);
+  speak(anim, data, clock, spit, dt, clutch);
   writeBones(rig);
   anim.shown = true;
 }
@@ -1102,7 +1119,8 @@ function hunger(anim, model, motion, kind, dt) {
 function poseArms(anim, model, motion, { own, kind, clock, reach }, dt) {
   const { rig, reflexes, id } = anim;
   const { self } = reflexes;
-  const want = hunger(anim, model, motion, kind, dt);
+  const { clutch } = motion;
+  const want = clutch ? 0 : hunger(anim, model, motion, kind, dt);
   const cuts = model.userData.cuts || 0;
   const lean = Math.sin(clock * 7.2 + id) * 0.05;
   for (const side of ["L", "R"]) {
@@ -1118,6 +1136,11 @@ function poseArms(anim, model, motion, { own, kind, clock, reach }, dt) {
     const grasp = Math.sin(clock * (2.1 + self.other) + id * 1.7 + sign * 1.3);
     bend(anim, J[`clavicle${side}`], own);
     bend(anim, arm, own);
+    const hold = !lost && clutch?.hands?.[side];
+    if (hold) {
+      seize(anim, model, { arm, elbow, hand, sign, own }, hold, clutch);
+      continue;
+    }
     if (share > 0.01)
       direct(anim, arm, elbow, own, sign * 0.3, -0.42 + 0.12 * grasp, 1, share);
     if (reach > 0.01)
@@ -1143,8 +1166,67 @@ function poseArms(anim, model, motion, { own, kind, clock, reach }, dt) {
   }
 }
 
+const wrist = { x: 0, y: 0, z: 0 },
+  bent = { x: 0, y: 0, z: 0 };
+/** Both bones of an arm at once, for a wrist that must be at a given place. */
+function seize(
+  anim,
+  model,
+  { arm, elbow, hand, sign, own },
+  at,
+  { share = 1 },
+) {
+  const { rig } = anim,
+    { offset, p } = rig;
+  const c = Math.cos(model.rotation.y),
+    s = Math.sin(model.rotation.y),
+    { scale, position } = model;
+  const dx = at.x - position.x,
+    dz = at.z - position.z,
+    k = arm * 3;
+  wrist.x = (dx * c - dz * s) / scale.y - p[k];
+  wrist.y = (at.y - position.y) / scale.y - p[k + 1];
+  wrist.z = (dx * s + dz * c) / scale.y - p[k + 2];
+  const upper = Math.hypot(...offset.subarray(elbow * 3, elbow * 3 + 3)),
+    fore = Math.hypot(...offset.subarray(hand * 3, hand * 3 + 3));
+  const far = Math.hypot(wrist.x, wrist.y, wrist.z) || 1e-3,
+    reach = clamp(far, Math.abs(upper - fore) + 0.02, upper + fore - 0.004);
+  const ux = wrist.x / far,
+    uy = wrist.y / far,
+    uz = wrist.z / far;
+  // The elbow goes out and down, away from the line of the arm.
+  let ex = sign * 0.75,
+    ey = -0.7,
+    ez = -0.25;
+  const along = ex * ux + ey * uy + ez * uz;
+  ex -= along * ux;
+  ey -= along * uy;
+  ez -= along * uz;
+  const out = Math.hypot(ex, ey, ez) || 1;
+  const near = (reach * reach + upper * upper - fore * fore) / (2 * reach),
+    high = Math.sqrt(Math.max(0, upper * upper - near * near));
+  bent.x = ux * near + (ex / out) * high;
+  bent.y = uy * near + (ey / out) * high;
+  bent.z = uz * near + (ez / out) * high;
+  direct(anim, arm, elbow, 0, bent.x, bent.y, bent.z, share);
+  bend(anim, elbow, own);
+  direct(
+    anim,
+    elbow,
+    hand,
+    0,
+    ux * reach - bent.x,
+    uy * reach - bent.y,
+    uz * reach - bent.z,
+    share,
+  );
+  bend(anim, hand, own);
+  // Fingers dig in, let go, dig in again.
+  if (at.curl) twist(rig.q, hand * 4, at.curl * ux, at.curl * uy, at.curl * uz);
+}
+
 /** Moans between long pauses, a gaping mouth in the blows. */
-function speak(anim, data, clock, spit, dt) {
+function speak(anim, data, clock, spit, dt, clutch) {
   const { rig, pose, overlay: o, reflexes } = anim;
   if (clock >= anim.jawNext) {
     const r = hordeRandom(anim.id, Math.floor(clock * 3));
@@ -1158,6 +1240,7 @@ function speak(anim, data, clock, spit, dt) {
   if (spit >= 0)
     open = Math.max(open, 0.35 * loading(spit) + 0.55 * releasing(spit));
   open = Math.max(open, 0.16 * anim.want + 0.44 * (anim.grip || 0));
+  if (clutch) open = Math.max(open, clutch.jaw || 0);
   anim.jaw = damp(anim.jaw, open, 10, dt);
   const angle = clamp(
     anim.jaw + (reflexes.jaw + reflexes.self.mouth) * anim.alive,

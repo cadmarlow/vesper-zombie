@@ -2,6 +2,8 @@ import { createReliquaryHUD } from "./reliquary.js";
 import { MAPS, WEAPONS, PERKS, UPGRADE } from "../config.js";
 import { $, icon, escapeHtml, formatTime } from "./dom.js";
 
+/** Seconds on the ground before nobody can help any more. */
+const BLEEDOUT = 45;
 /** The film's own clock: hours, minutes, seconds since the recording began. */
 const timecode = (t) =>
   `${String(Math.floor(t / 3600)).padStart(2, "0")}:${formatTime(t % 3600)}`;
@@ -49,19 +51,29 @@ export function createHUD() {
       h.phase === "rest"
         ? `PROCHAINE DANS ${h.timer} S${h.touch || h.peer ? "" : h.gamepad ? " · [↑]" : " · [N]"}`
         : `${h.remaining} PRÉSENCE${h.remaining > 1 ? "S" : ""}`;
-    $("#downed").classList.toggle("hidden", !h.downed);
-    if (h.downed) {
-      $("#downed .eyebrow").textContent = h.rescue?.dead
+    const fallen = h.downed && !h.buried,
+      out = !!h.rescue?.dead;
+    $("#downed").classList.toggle("hidden", !fallen);
+    $("#hud").classList.toggle("crawling", fallen && !out);
+    if (fallen) {
+      const left = Math.ceil(h.rescue?.remaining ?? BLEEDOUT);
+      $("#downed").classList.toggle("out", out);
+      $("#downed .eyebrow").textContent = out
         ? "ÉLIMINÉ"
-        : "À TERRE";
-      $("#downed-title").textContent = h.rescue?.dead
+        : `À TERRE · ${left} S`;
+      $("#downed-title").textContent = out
         ? "Votre équipe continue le combat"
         : h.rescue?.rescuer
-          ? `${h.rescue.rescuer} vous réanime`
-          : "Un coéquipier peut vous réanimer";
-      $("#downed-status").textContent = h.rescue?.dead
-        ? `Retour ${ward ? "au prochain objectif" : "à la prochaine vague"}`
-        : `${Math.ceil(h.rescue?.remaining ?? 45)} s avant élimination · Retour possible ${ward ? "au prochain objectif" : "à la prochaine vague"}`;
+          ? `${h.rescue.rescuer} vous relève`
+          : h.weapon.ammo
+            ? "Rampez. Tirez. Tenez."
+            : "Chargeur vide. Rampez vers les vôtres.";
+      $("#downed .downed-life i").style.width = `${(left / BLEEDOUT) * 100}%`;
+      $("#downed-status").textContent = out
+        ? `Vous reviendrez ${ward ? "au prochain objectif" : "à la prochaine vague"}`
+        : h.rescue?.rescuer
+          ? "Ne bougez plus."
+          : "Un coéquipier peut vous relever.";
     }
     const rescuing = h.rescue?.progress > 0;
     $("#rescue-progress").classList.toggle("hidden", !rescuing);
@@ -76,7 +88,7 @@ export function createHUD() {
       (h.team || [])
         .map(
           (p) =>
-            `<div class="${p.away ? "away" : p.down ? "down" : ""}"><span>${escapeHtml(p.name)}</span><i><b style="width:${Math.max(0, Math.min(100, (p.health / p.maxHealth) * 100))}%"></b></i><small>${p.away ? "ABSENT · PLACE GARDÉE" : p.dead ? (ward ? "ÉLIMINÉ · PROCHAIN OBJECTIF" : "ÉLIMINÉ · PROCHAINE VAGUE") : p.down ? `À TERRE · ${Math.ceil(p.rescue?.remaining ?? 45)} S · ${p.distance} M` : p.weapon}</small></div>`,
+            `<div class="${p.away ? "away" : p.down ? "down" : p.paused ? "paused" : ""}"><span>${escapeHtml(p.name)}</span><i><b style="width:${Math.max(0, Math.min(100, (p.health / p.maxHealth) * 100))}%"></b></i><small>${p.away ? "ABSENT · PLACE GARDÉE" : p.dead ? (ward ? "ÉLIMINÉ · PROCHAIN OBJECTIF" : "ÉLIMINÉ · PROCHAINE VAGUE") : p.down ? `À TERRE · ${Math.ceil(p.rescue?.remaining ?? BLEEDOUT)} S · ${p.distance} M` : p.paused ? "EN PAUSE" : p.weapon}</small></div>`,
         )
         .join(""),
     );
@@ -107,7 +119,10 @@ export function createHUD() {
     }
     $("#mobile-weapon-name").textContent = h.definition.name;
     $("#mobile-ammo").textContent = String(h.weapon.ammo).padStart(2, "0");
-    $("#mobile-reserve").textContent = `/ ${h.weapon.reserve}`;
+    // On the ground nothing comes after this magazine.
+    $("#mobile-reserve").textContent = h.downed
+      ? "/ —"
+      : `/ ${h.weapon.reserve}`;
     $("#mobile-grenades").textContent = h.grenades;
     $(".mobile-weapon").classList.toggle("reloading", h.reload !== null);
     $("[data-action='switch']").disabled = h.slots.length < 2;
@@ -124,7 +139,7 @@ export function createHUD() {
     settle("#weapon-label", `${h.weapon.id}|${h.weapon.level}`, 5, h.time);
     $("#ammo-value").textContent = String(h.weapon.ammo).padStart(2, "0");
     $("#ammo-value").classList.toggle("low", h.weapon.ammo < 4);
-    $("#reserve-value").textContent = h.weapon.reserve;
+    $("#reserve-value").textContent = h.downed ? "DERNIER" : h.weapon.reserve;
     $("#grenade-count").textContent = h.grenades;
     setHtml(
       "#weapon-slots",
@@ -147,6 +162,17 @@ export function createHUD() {
       );
       $("#crosshair").style.setProperty("--gap", gap.toFixed(1) + "px");
     }
+    // What a jump would clear: always for a hole, a few times for the rest.
+    const leap = $("#leap-hint");
+    leap.classList.toggle("hidden", !h.obstacle);
+    leap.classList.toggle("out", h.obstacle === "gap");
+    $("[data-action='jump']").classList.toggle("called", !!h.obstacle);
+    if (h.obstacle)
+      setHtml(
+        "#leap-hint",
+        (h.touch ? "" : `<kbd>${h.gamepad ? "A" : "MAJ"}</kbd> `) +
+          (h.obstacle === "gap" ? "SAUTER LA FOSSE" : "FRANCHIR"),
+      );
     // A magnified sight shows the current input for steadying the aim.
     const breath = h.scoped && !h.touch ? h.breath : null;
     const hint = $("#breath-hint");
@@ -202,6 +228,7 @@ export function createHUD() {
             ["LT", "VISER"],
             ["RT", "TIRER"],
             ["X", "RECHARGER / INTERAGIR"],
+            ["A", "SAUTER"],
             ["Y", "CHANGER D’ARME"],
             ["RB", "GRENADE"],
             ["MENU", "PAUSE"],
@@ -209,6 +236,7 @@ export function createHUD() {
         : [
             [move, "DÉPLACEMENT"],
             ["ESPACE", "COURIR"],
+            ["MAJ", "SAUTER"],
             ["F", "LAMPE"],
             ["R", "RECHARGER"],
             ["C", "S’ACCROUPIR"],

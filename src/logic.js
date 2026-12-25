@@ -261,18 +261,16 @@ export class Navigation {
       });
     }
   }
-  update(x, z) {
+  /** `perch`: how high the prey stands; what it could climb hides no way. */
+  update(x, z, perch = 0) {
     // The player may hug a wall whose grid-cell center is blocked. Pick a
     // nearby clear goal visible from the player instead of seeding that wall.
     const target = { x, z };
-    const goals = this.nearby(x, z).filter((i) =>
-      clearPath(
-        target,
-        this.point(i),
-        this.candidates(target, this.point(i)),
-        0,
-      ),
-    );
+    const goals = this.nearby(x, z).filter((i) => {
+      let between = this.candidates(target, this.point(i));
+      if (perch > 0) between = between.filter((o) => o.h > perch + 0.05);
+      return clearPath(target, this.point(i), between, 0);
+    });
     const playerCell = this.index(x, z);
     goals.sort((a, b) => {
       const p = this.point(a),

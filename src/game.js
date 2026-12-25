@@ -1,3 +1,4 @@
+import { BurialSystem } from "./game/burial.js";
 import { TonicSystem } from "./game/tonics.js";
 import { RunLifecycle } from "./game/lifecycle.js";
 import { FrameClock, secondsSince, stepsFor } from "./game/frame-clock.js";
@@ -26,13 +27,18 @@ import { EnemySystem } from "./game/enemies.js";
 import { InteractionSystem } from "./game/interactions.js";
 import { EffectsSystem } from "./game/effects.js";
 import { SurvivalMode } from "./game/survival.js";
+import { running, standing } from "./game/condition.js";
+import { HiddenClock } from "./game/hidden-clock.js";
 const MELEE_DURATION = 0.78,
   MELEE_CONTACT = 0.3;
+/** Images a second behind the menu of a game that goes on without its player. */
+const BACKDROP = 30;
 /** Application facade: run lifecycle and frame order. Rules live in game/*.js. */
 export class Game {
   constructor(canvas, settings, emit, sound = null) {
     this.loop = this.loop.bind(this);
     this.frameClock = new FrameClock();
+    this.hiddenClock = new HiddenClock(() => this.beat());
     this.run = { settings };
     this.input = {};
     this.emit = emit;
@@ -70,6 +76,7 @@ export class Game {
     this.lifecycle = new RunLifecycle(context, {
       spawnEnemy: (...args) => this.spawnEnemy(...args),
       cancelTonic: () => this.tonics.cancel(),
+      cancelBurial: () => this.burial.cancel(),
       resize: (...args) => this.resize(...args),
       updateNavigation: (...args) => this.updateNavigation(...args),
       setGun: (...args) => this.setGun(...args),
@@ -82,8 +89,8 @@ export class Game {
       collect: (...args) => this.collect(...args),
       receiveWeapon: (...args) => this.receiveWeapon(...args),
       updateHUD: (...args) => this.updateHUD(...args),
-      pause: (...args) => this.pause(...args),
-      resume: (...args) => this.resume(...args),
+      wake: () => this.wake(),
+      tellPause: () => this.tellPause(),
       respawn: (...args) => this.respawn(...args),
       revive: (...args) => this.player.revive(...args),
       eliminate: (...args) => this.player.eliminate(...args),
@@ -109,6 +116,16 @@ export class Game {
       obstacleDistance: (...args) => this.obstacleDistance(...args),
       updateKnife: (...args) => this.updateKnife(...args),
       shoot: (...args) => this.shoot(...args),
+      drawAgain: (...args) => this.combat.drawAgain(...args),
+      bury: (pit) => this.burial.begin(pit),
+    });
+    this.burial = new BurialSystem(context, {
+      cancelTonic: () => this.tonics.cancel(),
+      updateHUD: () => this.updateHUD(),
+      end: (...args) => this.end(...args),
+      down: (...args) => this.down(...args),
+      stand: (x, z) => this.player.legs.stand(x, z),
+      holdWeapon: (dt) => this.player.holdWeapon(dt),
     });
     this.enemies = new EnemySystem(context, {
       obstacleDistance: (...args) => this.obstacleDistance(...args),
@@ -143,7 +160,7 @@ export class Game {
       inspectWeapon: (...args) => this.inspectWeapon(...args),
       pause: (...args) => this.pause(...args),
       jump: (...args) => this.jump(...args),
-      resume: () => this.resume(false, true),
+      resume: () => this.resume(true),
       lock: (...args) => this.lock(...args),
       shoot: (...args) => this.shoot(...args),
       useOrReload: () => {
@@ -290,53 +307,48 @@ export class Game {
   cleanup(...args) {
     return this.lifecycle.cleanup(...args);
   }
-  /**
-   * `aside`: nobody asked for it, their window is behind another one. A guest
-   * then steps aside alone; the horde ignores them and the others play on.
-   */
-  pause(remote = false, aside = false) {
-    if (this.run.state !== "playing") return;
-    const { session } = this.run;
-    if (!remote && session) {
-      this.run.aside = aside && session.peer;
-      if (this.run.aside) session.toHost({ k: "input", ...session.myState() });
-      else {
-        session.pausedBy = session.id;
-        if (session.peer) session.toHost({ k: "pause", paused: true });
-        else session.broadcast({ k: "pause", paused: true, by: session.id });
-      }
-    }
-    this.run.state = "paused";
-    this.sound.place?.setPaused(true);
-    this.input.keys.clear();
-    this.input.touchMove = { x: 0, y: 0 };
-    this.input.touchSprint = false;
-    this.input.touchRun = false;
-    this.input.touchInteract = false;
-    this.input.mouse.fire = this.input.mouse.aim = false;
+  /** Opens this player's menu. A team only stops once everybody has theirs. */
+  pause() {
+    const { run, input } = this;
+    if (run.state !== "playing") return;
+    run.state = "paused";
+    run.pausedAt = run.time;
+    input.keys.clear();
+    input.touchMove = { x: 0, y: 0 };
+    input.touchSprint = input.touchRun = input.touchInteract = false;
+    input.mouse.fire = input.mouse.aim = false;
     this.gamepadControls.reset();
     if (document.pointerLockElement) document.exitPointerLock();
+    run.session?.tellPause();
     this.emit("state", "paused");
-    this.view.needsRender = true;
-    this.requestFrame();
+    this.wake();
   }
-  resume(remote = false, captureMouse = !this.input.gamepad.active) {
-    if (this.run.state !== "paused") return;
-    const { session } = this.run;
-    // Whoever had only stepped aside comes back to a game that went on.
-    if (this.run.aside) this.run.aside = false;
-    else if (!remote && session) {
-      if (session.peer) session.toHost({ k: "pause", paused: false });
-      else session.broadcast({ k: "pause", paused: false });
-    }
-    this.run.state = "playing";
-    this.run.last = performance.now();
-    this.sound.place?.setPaused(false);
-    this.frameClock.reset();
+  resume(captureMouse = !this.input.gamepad.active) {
+    const { run } = this;
+    if (run.state !== "paused") return;
+    run.state = "playing";
+    run.session?.tellPause();
     this.emit("state", "playing");
     this.sound.init();
-    if (!this.run.touch && captureMouse) this.lock();
+    if (!run.touch && captureMouse) this.lock();
+    this.wake();
+  }
+  /** Time has just stopped, or starts again: here, or for the whole team. */
+  wake() {
+    const on = running(this.run);
+    this.sound.place?.setPaused(!on);
+    if (on) {
+      this.run.last = performance.now();
+      this.frameClock.reset();
+    }
+    this.view.needsRender = true;
+    this.tellPause();
     this.requestFrame();
+  }
+  /** What the menu says of the others: who still plays. */
+  tellPause() {
+    const { state, session } = this.run;
+    if (state === "paused") this.emit("pause", session?.playing() ?? null);
   }
   menu() {
     this.loadVersion = (this.loadVersion || 0) + 1;
@@ -379,9 +391,13 @@ export class Game {
         reloadWeapon(this.run.weapons[this.run.slot]);
     }
     this.tonics.update(dt);
-    this.updatePlayer(dt);
+    if (this.run.burial) this.burial.update(dt);
+    else {
+      this.burial.clear(dt);
+      this.updatePlayer(dt);
+    }
     this.run.mapGameplay?.update(dt);
-    if (this.run.state !== "playing") return;
+    if (!running(this.run)) return;
     this.run.bodyCamera.update(dt);
     if (this.run.meleeSwing && this.run.meleeTimer <= MELEE_DURATION - 0.23) {
       this.run.meleeSwing = false;
@@ -401,11 +417,11 @@ export class Game {
     }
     this.updateEnemies(dt);
     this.updateEffects(dt);
-    if (this.run.state !== "playing") return;
+    if (!running(this.run)) return;
     this.run.session?.update(dt);
     if (!this.run.session?.peer) {
       if (!this.run.world.definition.mission) this.survival.update(dt);
-      if (this.run.state !== "playing") return;
+      if (!running(this.run)) return;
       this.interactions.update(dt);
     }
     this.updateAmbience(dt);
@@ -465,9 +481,12 @@ export class Game {
         this.run.reloadTime > 0
           ? 1 - this.run.reloadTime / this.run.reloadDuration
           : null,
-      interaction:
-        this.run.session?.rescue.prompt() ||
-        this.interactionText(this.nearInteraction()),
+      interaction: standing(this.run)
+        ? this.run.session?.rescue.prompt() ||
+          this.interactionText(this.nearInteraction())
+        : null,
+      obstacle: standing(this.run) ? this.player.obstacle : null,
+      buried: !!this.run.burial,
       reliquary: this.interactions.reliquaryHUD(),
       perks: [...this.run.player.perks],
       downed: this.run.downed,
@@ -508,7 +527,8 @@ export class Game {
       },
     });
   }
-  end(victory, remote = false) {
+  /** `cause`: what took the player, when it was not a claw. */
+  end(victory, { remote = false, cause = null } = {}) {
     if (this.run.saved) return;
     this.tonics.cancel();
     this.run.saved = true;
@@ -536,6 +556,7 @@ export class Game {
       time: Math.floor(this.run.time),
       points: this.run.player.points,
       victory,
+      ...(cause && { cause }),
       date: new Date().toISOString(),
     };
     const previous = readSave().records?.[this.run.map];
@@ -554,7 +575,8 @@ export class Game {
     clearTimeout(this.idleFrame);
     if (this.destroyed) return;
     const visible = !document.hidden;
-    const active = this.run.state === "playing";
+    const active = running(this.run);
+    this.hiddenClock.run(!visible && active && !!this.run.session?.host);
     const dirty =
       this.run.world && this.run.state !== "loading" && this.view.needsRender;
     if (visible && (active || dirty))
@@ -570,15 +592,27 @@ export class Game {
       );
     }
   }
+  /** Behind another page, whoever simulates goes on for the others. */
+  beat() {
+    if (!document.hidden || !running(this.run)) return;
+    const now = performance.now(),
+      { count, step } = stepsFor(secondsSince(this.run.last, now));
+    this.run.last = now;
+    for (let i = 0; i < count && running(this.run); i++) this.update(step);
+  }
   loop(now) {
     if (this.destroyed) return;
     this.requestFrame();
     if (document.hidden) return;
+    const { frameRate } = this.run.settings;
     // Respect both 30 and 60 FPS on 60/90/120/144+ Hz screens. Simulation
     // integrates the elapsed time of accepted frames, independently of Hz.
     if (
-      this.run.state === "playing" &&
-      !this.frameClock.accept(now, this.run.settings.frameRate)
+      running(this.run) &&
+      !this.frameClock.accept(
+        now,
+        this.run.state === "playing" ? frameRate : BACKDROP,
+      )
     )
       return;
     const elapsed = secondsSince(this.run.last, now);
@@ -592,13 +626,13 @@ export class Game {
       hidden: document.hidden,
       inRun: this.run.settings.musicInRun,
     });
-    if (this.run.state === "playing") {
+    if (running(this.run)) {
       this.view.fps = T.MathUtils.lerp(
         this.view.fps,
         1 / Math.max(elapsed, 0.001),
         0.035,
       );
-      for (let i = 0; i < steps && this.run.state === "playing"; i++) {
+      for (let i = 0; i < steps && running(this.run); i++) {
         this.update(step);
         // The trigger was pulled once, however long this image took.
         this.input.gamepad.firePressed = false;
@@ -609,6 +643,7 @@ export class Game {
         (this.run.touch
           ? this.run.settings.touchAdaptiveQuality
           : this.run.settings.adaptiveQuality !== false) &&
+        this.run.state === "playing" &&
         this.run.time > 4 &&
         elapsed > 0 &&
         elapsed < 0.5
@@ -655,7 +690,7 @@ export class Game {
     if (
       this.run.world &&
       this.run.state !== "loading" &&
-      (this.run.state === "playing" || this.view.needsRender)
+      (running(this.run) || this.view.needsRender)
     ) {
       this.view.film.uniforms.time.value = now;
       this.updateScope(delta);
@@ -667,10 +702,7 @@ export class Game {
       this.view.renderer.autoClear = true;
       // Render the shadow map once, not again for the GTAO normal pass.
       // Phones update it at 30 Hz while simulation and presentation stay at 60.
-      if (
-        now >= (this.view.nextShadowFrame || 0) &&
-        this.run.state === "playing"
-      ) {
+      if (now >= (this.view.nextShadowFrame || 0) && running(this.run)) {
         this.view.renderer.shadowMap.needsUpdate = true;
         this.view.nextShadowFrame =
           now +
@@ -851,6 +883,7 @@ export class Game {
     if (this.destroyed) return;
     this.destroyed = true;
     this.menu();
+    this.hiddenClock.run(false);
     this.controls.dispose();
     cancelAnimationFrame(this.frame);
     clearTimeout(this.idleFrame);

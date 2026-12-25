@@ -42,6 +42,8 @@ export function createRelay({
   seatMs = 600000,
   /** How long a run waits for its host before a teammate takes over. */
   hostMs = 15000,
+  /** The same, for a host whose phone is locked: it simulates nothing. */
+  phoneMs = 2500,
   /** How long the others wait for somebody who is still loading. */
   launchMs = 40000,
 } = {}) {
@@ -66,7 +68,10 @@ export function createRelay({
     room: null,
     seat: 0,
     away: false,
-    /** Their page is behind another one: it draws and simulates nothing. */
+    /**
+     * Their page is behind another one. A computer still simulates there, for
+     * as long as its browser lets it; a phone does not.
+     */
     hidden: false,
     /** When they stopped being there, by either way. */
     absentAt: 0,
@@ -163,7 +168,8 @@ export function createRelay({
       room.hostTimer = null;
       return;
     }
-    const { absentAt = 0 } = leader(room) || {};
+    const { absentAt = 0, phone, socket } = leader(room) || {},
+      patience = phone && socket ? phoneMs : hostMs;
     room.hostTimer ??= setTimeout(
       () => {
         room.hostTimer = null;
@@ -173,7 +179,7 @@ export function createRelay({
         launchWhenReady(room);
         tell(room);
       },
-      Math.max(0, absentAt + hostMs - Date.now()),
+      Math.max(0, absentAt + patience - Date.now()),
     );
   };
   /** The host has left the run for good, or no longer has it. */
@@ -482,7 +488,7 @@ export function createRelay({
       launchWhenReady(room);
       tell(room);
     },
-    /** A page behind another one: a host there simulates nothing. */
+    /** A page behind another one: a host there may stop at any time. */
     view({ player }, m) {
       if (!player.hidden) player.absentAt = Date.now();
       player.hidden = !!m.hidden;

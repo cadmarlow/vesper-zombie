@@ -2,22 +2,46 @@ import * as T from "three";
 import { animateWeapon } from "../weapons.js";
 import { ENEMIES, WEAPONS } from "../config.js";
 import { THROW } from "../content/rules.js";
-import { clamp, magazine, moveSlide } from "../logic.js";
+import { clamp, magazine } from "../logic.js";
+import { armed, aside, crawling, running, standing } from "./condition.js";
+import { BRINK, Footwork } from "./footwork.js";
+import { SCENE } from "./grave.js";
 import { aimHeld, fireHeld } from "./input.js";
+import { drawLast, takeBack } from "./last-stand.js";
 /** Steps a second, and how hard each one shakes the chest. */
 const GAITS = {
   crouch: [1.5, 0.42],
   walk: [2.35, 1],
   run: [3.45, 2.05],
+  /** Pulls of the elbows. */
+  crawl: [1.02, 0],
 };
+/** Metres a second on the elbows, at the height of a pull. */
+const CRAWL = 1.95;
+/** Seconds between the fall and the weapon that comes up again. */
+const DAZED = 0.8;
+/** Obstacles climbed before the interface stops telling how. */
+const LESSONS = 4;
+const UP = new T.Vector3(0, 1, 0);
 
 /** player owns its rules; commands are the explicit cross-system operations. */
 export class PlayerSystem {
   constructor(
     { run, view, input, sound, emit },
-    { end, updateHUD, obstacleDistance, updateKnife, shoot, cancelTonic },
+    {
+      end,
+      updateHUD,
+      obstacleDistance,
+      updateKnife,
+      shoot,
+      cancelTonic,
+      drawAgain,
+      bury,
+    },
   ) {
     Object.assign(this, { run, view, input, sound, emit });
+    /** Ground, jumps, vaults and falls. */
+    this.legs = new Footwork({ run, sound }, { bury });
     this.commands = {
       end,
       updateHUD,
@@ -25,7 +49,11 @@ export class PlayerSystem {
       updateKnife,
       shoot,
       cancelTonic,
+      drawAgain,
     };
+    /** What a jump would clear just ahead: "over" something, or a "gap". */
+    this.obstacle = null;
+    this.scoutAt = 0;
   }
   /**
    * source: world position of the attacker, when known (claws, bites).
@@ -34,8 +62,9 @@ export class PlayerSystem {
   hurt(amount, source = null, { bile = false } = {}) {
     if (
       this.run.time < this.run.player.invulnerable ||
-      this.run.state !== "playing" ||
-      this.run.downed
+      !running(this.run) ||
+      !standing(this.run) ||
+      aside(this.run)
     )
       return;
     let angle = null;
@@ -75,40 +104,59 @@ export class PlayerSystem {
       else this.commands.end(false);
     }
   }
-  down() {
-    if (this.run.downed) return;
-    this.commands.cancelTonic?.();
-    this.run.downed = true;
-    this.run.eliminated = false;
-    this.input.keys.clear();
-    this.input.touchInteract = false;
-    this.run.meleePending = this.run.meleeSwing = false;
-    this.run.meleeTimer = 0;
-    this.input.touchMove = { x: 0, y: 0 };
-    this.input.touchSprint = this.input.touchRun = false;
-    this.run.player.health = 0;
-    this.run.player.crouched = false;
-    this.run.player.invulnerable = 1e9;
-    this.input.mouse.fire = false;
-    this.input.mouse.aim = false;
-    this.run.reloadTime = 0;
-    this.emit("toast", {
+  /** `notice`: what they are told, when it was not a claw. */
+  down(
+    notice = {
       title: "Vous êtes à terre",
-      text: "Votre équipe a 45 secondes pour vous réanimer.",
-    });
+      text: "Rampez, tirez : il vous reste un chargeur et 45 secondes.",
+    },
+  ) {
+    const { run, input } = this,
+      p = run.player;
+    if (run.downed) return;
+    this.commands.cancelTonic?.();
+    this.legs.settle();
+    run.downed = true;
+    run.eliminated = false;
+    this.release();
+    run.meleePending = run.meleeSwing = run.throwPending = false;
+    run.meleeTimer = run.throwTimer = 0;
+    p.health = 0;
+    p.crouched = p.sprinting = false;
+    p.haul = 0;
+    p.invulnerable = 1e9;
+    input.mouse.fire = input.mouse.aim = false;
+    drawLast(run);
+    this.commands.drawAgain(DAZED);
+    this.view.combatEffects?.blood.stain(this.underfoot(), UP, 0.7);
+    this.emit("toast", notice);
     this.commands.updateHUD();
+  }
+  /** Whatever was held is let go. */
+  release() {
+    const { input } = this;
+    input.keys.clear();
+    input.touchInteract = input.touchSprint = input.touchRun = false;
+    input.touchMove = { x: 0, y: 0 };
+  }
+  /** Back on their feet, with everything they had. */
+  rise() {
+    const { run } = this;
+    run.downed = run.eliminated = false;
+    run.player.haul = 0;
+    run.player.vy = 0;
+    this.release();
+    takeBack(run);
+    this.commands.drawAgain(0.3);
   }
   /** `at`: beside a teammate; the arrival point otherwise. */
   respawn(at = null) {
     if (!this.run.downed) return;
-    this.run.downed = false;
-    this.run.eliminated = false;
+    this.rise();
     this.run.player.health = this.run.player.maxHealth;
     this.run.player.invulnerable = this.run.time + 3;
-    this.run.player.position.copy(this.run.world.spawn);
-    if (at) this.run.player.position.set(at.x, 1.7, at.z);
-    this.run.player.vy = 0;
-    this.run.player.grounded = true;
+    const { x, z } = at || this.run.world.spawn;
+    this.legs.stand(x, z);
     this.emit("toast", {
       title: "Vous revenez dans la nuit",
       text: "Trois secondes d’invulnérabilité. Rejoignez vos coéquipiers.",
@@ -117,21 +165,23 @@ export class PlayerSystem {
   }
   revive() {
     if (!this.run.downed || this.run.eliminated) return;
-    this.run.downed = false;
+    this.rise();
     this.run.player.health = Math.ceil(this.run.player.maxHealth * 0.5);
     this.run.player.lastHurt = this.run.time;
     this.run.player.invulnerable = this.run.time + 3;
-    this.run.player.vy = 0;
-    this.input.keys.clear();
-    this.input.touchInteract = false;
     this.commands.updateHUD();
   }
   eliminate() {
-    if (!this.run.downed) return;
-    this.run.eliminated = true;
+    const { run } = this;
+    if (!run.downed) return;
+    run.eliminated = true;
+    run.pendingDraw = 0;
+    this.release();
+    this.view.viewModel?.stop();
+    this.view.viewModel?.holster(0.5);
     this.emit("toast", {
       title: "Vous êtes éliminé",
-      text: this.run.world?.definition?.mission
+      text: run.world?.definition?.mission
         ? "Vous reviendrez au prochain objectif."
         : "Vous reviendrez à la prochaine vague.",
     });
@@ -140,7 +190,7 @@ export class PlayerSystem {
   toggleCrouch() {
     if (
       this.run.state !== "playing" ||
-      this.run.downed ||
+      !standing(this.run) ||
       !this.run.player.grounded
     )
       return;
@@ -149,21 +199,71 @@ export class PlayerSystem {
     this.commands.updateHUD();
   }
   toggleRun() {
-    if (this.run.state !== "playing" || this.run.downed) return;
+    if (this.run.state !== "playing" || !standing(this.run)) return;
     this.input.touchRun = !this.input.touchRun;
     if (this.input.touchRun) this.run.player.crouched = false;
     this.commands.updateHUD();
   }
+  /** Over what stands ahead when a hand can lean on it, else straight up. */
   jump() {
-    if (
-      this.run.state !== "playing" ||
-      this.run.downed ||
-      !this.run.player.grounded
-    )
-      return;
-    this.run.player.crouched = false;
-    this.run.player.vy = 5;
-    this.run.player.grounded = false;
+    if (this.run.state !== "playing" || !standing(this.run)) return;
+    const { heading, length } = this.course();
+    this.legs.jump(heading, length > 0.1 ? this.speed : 0);
+  }
+  /** Where the body goes, or would go: the way it moves, else the way it looks. */
+  course() {
+    const { x, z, length } = this.steering(),
+      { yaw } = this.input;
+    return {
+      length,
+      heading:
+        length > 0.1
+          ? { x: x / Math.hypot(x, z), z: z / Math.hypot(x, z) }
+          : { x: -Math.sin(yaw), z: -Math.cos(yaw) },
+    };
+  }
+  /** What the jump key would do here: the HUD says it. */
+  scout() {
+    const { run } = this;
+    if (run.time < this.scoutAt && run.time > this.scoutAt - 1) return;
+    this.scoutAt = run.time + 0.12;
+    const { heading, length } = this.course();
+    const seen =
+      run.player.grounded && !run.aiming
+        ? this.legs.ahead(heading, length > 0.1 ? this.speed : 0)
+        : null;
+    // Whoever has done it a few times needs no telling, except for a hole.
+    this.obstacle =
+      seen === "over" && this.legs.vaults >= LESSONS ? null : seen;
+  }
+  /** The ground below the body. */
+  underfoot() {
+    const { x, z } = this.run.player.position;
+    return new T.Vector3(x, this.legs.ground.height(x, z), z);
+  }
+  /** What the keys, the stick or the thumb ask for, on the ground. */
+  steering() {
+    const { keys, gamepad, touchMove, yaw } = this.input;
+    const held = (...codes) => (codes.some((code) => keys.has(code)) ? 1 : 0);
+    const mx =
+        held("KeyD", "ArrowRight") -
+        held("KeyA", "ArrowLeft") +
+        (touchMove?.x || 0) +
+        (gamepad?.x ?? 0),
+      mz =
+        held("KeyW", "ArrowUp") -
+        held("KeyS", "ArrowDown") +
+        (touchMove?.y || 0) +
+        (gamepad?.y ?? 0);
+    const length = Math.hypot(mx, mz),
+      right = mx / Math.max(1, length),
+      ahead = mz / Math.max(1, length);
+    return {
+      mx,
+      length,
+      x: Math.cos(yaw) * right - Math.sin(yaw) * ahead,
+      z: -Math.sin(yaw) * right - Math.cos(yaw) * ahead,
+    };
   }
   touchAimFriction() {
     if (!this.run.settings.touchAimAssist || !this.run.touch) return 1;
@@ -195,7 +295,7 @@ export class PlayerSystem {
   }
   /** The horde is solid: a survivor cannot walk through standing bodies. */
   blockByHorde(p) {
-    if (this.run.downed) return;
+    if (this.run.downed || p.vault) return;
     for (const e of this.run.enemies) {
       if (e.dead || e.prone || e.model.position.y < -0.3) continue;
       const reach = (e.crawler ? 0.24 : ENEMIES[e.type].radius || 0.36) + 0.34;
@@ -205,12 +305,7 @@ export class PlayerSystem {
       if (d2 >= reach * reach || d2 < 1e-8) continue;
       const d = Math.sqrt(d2),
         push = reach - d;
-      moveSlide(
-        p.position,
-        (dx / d) * push,
-        (dz / d) * push,
-        this.run.world.obstacles,
-      );
+      this.legs.shove((dx / d) * push, (dz / d) * push);
     }
   }
   footfall(heavy, p) {
@@ -221,6 +316,16 @@ export class PlayerSystem {
       this.run.world.site?.underfoot(x, z) ?? "hard",
     );
   }
+  /** One pull of the elbows: cloth and gravel, and what the wound leaves. */
+  haul(p) {
+    p.side = -(p.side || 1);
+    this.sound.place?.play("drag", {
+      gain: 0.42,
+      rate: 0.92 + Math.random() * 0.2,
+      echo: 0.05,
+    });
+    this.view.combatEffects?.blood.trail(this.underfoot(), this.input.yaw);
+  }
   updatePlayer(dt) {
     const p = this.run.player;
     const definition = WEAPONS[this.run.weapons[this.run.slot].id];
@@ -229,19 +334,12 @@ export class PlayerSystem {
     const aiming =
       aimHeld(this.input) && !this.run.meleeTimer && !this.run.tonic;
     const firing = fireHeld(this.input);
-    const forward =
-      (this.input.keys.has("KeyW") || this.input.keys.has("ArrowUp") ? 1 : 0) -
-      (this.input.keys.has("KeyS") || this.input.keys.has("ArrowDown") ? 1 : 0);
-    const right =
-      (this.input.keys.has("KeyD") || this.input.keys.has("ArrowRight")
-        ? 1
-        : 0) -
-      (this.input.keys.has("KeyA") || this.input.keys.has("ArrowLeft") ? 1 : 0);
-    const touch = this.input.touchMove || { x: 0, y: 0 };
-    const mx = this.run.downed ? 0 : right + touch.x + (gamepad?.x ?? 0),
-      mz = this.run.downed ? 0 : forward + touch.y + (gamepad?.y ?? 0),
-      length = Math.hypot(mx, mz);
+    const crawl = crawling(this.run);
+    const steering = this.steering(),
+      length = armed(this.run) ? steering.length : 0,
+      mx = steering.mx;
     const sprint =
+      !crawl &&
       !!(
         this.input.keys.has("Space") ||
         this.input.touchSprint ||
@@ -259,7 +357,13 @@ export class PlayerSystem {
     p.sprinting = sprint;
     const speed =
       (this.run.mapGameplay?.movementScale?.() ?? 1) *
-      (p.crouched ? 1.8 : sprint ? 7.15 : 3.65) *
+      (crawl
+        ? CRAWL * (0.12 + 0.88 * (p.haul || 0))
+        : p.crouched
+          ? 1.8
+          : sprint
+            ? 7.15
+            : 3.65) *
       (aiming ? 0.62 : 1);
     p.crouchAmount = T.MathUtils.damp(
       p.crouchAmount,
@@ -267,28 +371,33 @@ export class PlayerSystem {
       13,
       dt,
     );
-    if (length > 0.05) {
-      const x = mx / Math.max(1, length),
-        z = mz / Math.max(1, length);
-      moveSlide(
-        p.position,
-        (Math.cos(this.input.yaw) * x - Math.sin(this.input.yaw) * z) *
-          speed *
-          dt,
-        (-Math.sin(this.input.yaw) * x - Math.cos(this.input.yaw) * z) *
-          speed *
-          dt,
-        this.run.world.obstacles,
-      );
-    }
-    const moving = length > 0.05 && p.grounded;
+    this.speed = length > 0.05 ? speed : 0;
+    const flying = !p.grounded,
+      vaulting = !!p.vault;
+    const footing = this.legs.update(
+      dt,
+      steering.x * this.speed,
+      steering.z * this.speed,
+      { sprinting: sprint, crawling: this.run.downed },
+    );
+    // What was falling a moment ago has just come down.
+    if (flying && p.grounded) this.footfall(!vaulting || p.landed > 2, p);
+    const moving = length > 0.05 && footing === "walk";
     const [cadence, weight] =
-      GAITS[p.crouched ? "crouch" : sprint ? "run" : "walk"];
+      GAITS[crawl ? "crawl" : p.crouched ? "crouch" : sprint ? "run" : "walk"];
     if (moving) {
       const steps = Math.floor(p.stride);
       p.stride += dt * cadence * Math.min(1, length);
-      if (Math.floor(p.stride) !== steps) this.footfall(sprint, p);
+      if (Math.floor(p.stride) !== steps)
+        crawl ? this.haul(p) : this.footfall(sprint, p);
     }
+    // An elbow goes forward, the body follows, and rests before the next one.
+    p.haul = T.MathUtils.damp(
+      p.haul || 0,
+      crawl && moving ? Math.sin(Math.PI * (p.stride % 1)) ** 2 : 0,
+      16,
+      dt,
+    );
     p.gait = T.MathUtils.damp(p.gait, moving ? weight : 0, 8, dt);
     this.blockByHorde(p);
     p.stamina = clamp(
@@ -298,20 +407,11 @@ export class PlayerSystem {
     );
     if (p.stamina === 0) p.exhausted = true;
     else if (p.stamina >= 25) p.exhausted = false;
-    if (!p.grounded) {
-      p.vy -= dt * 13;
-      p.position.y += p.vy * dt;
-      if (p.position.y <= 1.7) {
-        p.position.y = 1.7;
-        p.grounded = true;
-        this.footfall(true, p);
-        // Impact speed drives the weapon's landing dip.
-        this.landed = Math.abs(p.vy);
-        p.vy = 0;
-      }
-    }
+    if (standing(this.run)) this.scout();
+    else this.obstacle = null;
     if (
       !this.run.downed &&
+      this.run.state === "playing" &&
       !this.run.world?.definition?.mission &&
       this.run.time - p.lastHurt > 5 &&
       p.health < p.maxHealth
@@ -336,7 +436,10 @@ export class PlayerSystem {
       7,
       dt,
     );
-    this.view.camera.position.y -= p.downAmount * 1.12;
+    this.view.camera.position.y -= p.downAmount * (1.17 - p.haul * 0.07);
+    // Stairs, heaps and landings reach the eyes softened by the knees; over an
+    // obstacle the body folds, and the head hardly rises.
+    this.view.camera.position.y -= p.lag + p.fold * 0.66;
     // A blow snaps the head away from the attacker, then springs back.
     let kickPitch = 0,
       kickYaw = 0,
@@ -354,6 +457,26 @@ export class PlayerSystem {
       kickYaw = -k * 0.05 * kick.side;
       kickRoll = -k * 0.11 * kick.side;
       if (t > 0.8) this.run.hurtKick = null;
+    }
+    if (this.run.settings.shake) {
+      // On the elbows the shoulders roll from one side to the other.
+      const sway = p.haul * (p.side || 1);
+      kickRoll += sway * 0.075 + p.downAmount * 0.045;
+      kickYaw += sway * 0.03;
+      kickPitch -= p.haul * 0.035;
+      const { vault, brink } = p;
+      if (vault) {
+        const t = Math.min(1, vault.time / vault.duration);
+        kickPitch -= 0.13 * Math.sin(Math.PI * Math.min(1, t * 1.7));
+        kickRoll += vault.side * 0.12 * Math.sin(Math.PI * t) ** 1.5;
+        kickYaw += vault.side * 0.04 * Math.sin(Math.PI * t);
+      }
+      // Tottering over the hole: the chest goes forward, the arms beat back.
+      const lost = (brink || 0) / BRINK;
+      if (lost > 0) {
+        kickPitch -= 0.2 * lost * lost;
+        kickRoll += Math.sin(this.run.time * 13) * 0.05 * lost;
+      }
     }
     // An arm at work carries the chest, and the camera on it.
     const lean = this.run.settings.shake && this.view.viewModel?.lean;
@@ -450,6 +573,7 @@ export class PlayerSystem {
     p.bloom = Math.max(0, (p.bloom || 0) - dt * (since > 0.12 ? 3.2 : 0.8));
     const moving = length > 0.1 && p.grounded;
     const target =
+      (this.run.downed ? 0.35 : 0) +
       (moving ? (sprint ? 1.4 : 0.55) : 0) +
       (p.grounded ? 0 : 1.6) -
       (p.crouched && !moving ? 0.25 : 0);
@@ -512,6 +636,25 @@ export class PlayerSystem {
     drift.x = yaw * 4;
     drift.y = -pitch * 4;
   }
+  /** The hands of somebody whom something else moves. */
+  holdWeapon(dt) {
+    const still = {
+      aim: false,
+      sprint: false,
+      length: 0,
+      mx: 0,
+      bob: 0,
+      definition: WEAPONS[this.run.weapons[this.run.slot].id],
+    };
+    if (this.view.gun?.userData.armory) this.updateViewModel(dt, still);
+    else this.updateLegacyGun(dt, still);
+    this.commands.updateKnife();
+  }
+  /** Out of sight: behind a scope, or no longer in any hand. */
+  get unarmed() {
+    const { burial, eliminated } = this.run;
+    return !!eliminated || burial?.time > SCENE.impact;
+  }
   /** Real-scale weapon and arms (src/armory). */
   updateViewModel(dt, { aim, sprint, length, mx, definition }) {
     const p = this.run.player;
@@ -534,29 +677,35 @@ export class PlayerSystem {
     this.lastYaw = yaw;
     this.lastPitch = pitch;
     const moving = length > 0.05 && p.grounded;
-    const speed = moving
-      ? (p.crouched ? 0.5 : sprint ? 1.9 : 1) * Math.min(1, length)
-      : 0;
+    // On the elbows the weapon follows the pulls, not the steps.
+    const speed =
+      moving && !this.run.downed
+        ? (p.crouched ? 0.5 : sprint ? 1.9 : 1) * Math.min(1, length)
+        : 0;
     vm.update({
       dt,
       tonic: this.run.tonic,
       time: this.run.time,
       aim,
       sprint,
-      crouch: p.crouched,
+      crouch: p.crouched || !!this.run.downed,
       speed,
       strafe: moving ? Math.max(-1, Math.min(1, mx)) : 0,
       stepRate: 1 / (p.crouched ? 0.64 : sprint ? 0.27 : 0.47),
       grounded: p.grounded,
-      landed: this.landed || 0,
+      landed: p.landed || 0,
       lookX,
       lookY,
       tilt: pitch,
       // What is left in the magazine, for the gauge of the eclipse.
       charge: weapon ? weapon.ammo / magazine(weapon) : 1,
-      lowered: Math.max(p.rescueAmount || 0, p.downAmount || 0),
+      lowered: Math.max(
+        p.rescueAmount || 0,
+        (p.haul || 0) * 0.62,
+        Math.min(1, (p.fold || 0) * 1.25),
+      ),
       // A scope replaces the weapon once it is at the eye.
-      hidden: this.run.downed || this.run.scoped,
+      hidden: this.unarmed || this.run.scoped,
       // The knife: normalized progress of the melee swing.
       melee: this.run.meleeTimer > 0 ? 1 - this.run.meleeTimer / 0.78 : null,
       // A grenade: seconds since the key.
@@ -564,7 +713,7 @@ export class PlayerSystem {
         this.run.throwTimer > 0 ? THROW.duration - this.run.throwTimer : null,
       shake: this.run.settings.shake,
     });
-    this.landed = 0;
+    p.landed = 0;
     this.view.viewEffects?.update(
       dt,
       vm.socket("muzzle", this.muzzle || (this.muzzle = new T.Vector3())),
@@ -574,7 +723,7 @@ export class PlayerSystem {
   updateLegacyGun(dt, { aim, sprint, length, bob, definition }) {
     const p = this.run.player;
     this.view.gun.visible =
-      !this.run.downed && !this.run.meleeTimer && !(aim && definition.scopeFov);
+      !this.unarmed && !this.run.meleeTimer && !(aim && definition.scopeFov);
     const reloadProgress =
       this.run.reloadTime > 0
         ? Math.sin(

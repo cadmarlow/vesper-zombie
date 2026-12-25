@@ -109,24 +109,32 @@ export class CombatEffects {
     this.root = new T.Group();
     this.root.name = "combat-effects";
     view.scene.add(this.root);
-    const { root } = this;
+    const { root } = this,
+      floor = (p) => this.floorAt(p);
     this.light = new Incident(!!view.gpu);
     // Fire is measured for a lens that closes in front of it (WebGPU).
     this.heat = view.gpu ? 1 : 0.3;
     this.marks = new Marks(root, this.strikes, mobile ? 1500 : 4500);
     this.smoke = new Clouds(root, mobile ? 40 : 110, puffTexture());
-    this.sparks = new Streaks(root, mobile ? 70 : 180, { burning: true });
+    this.sparks = new Streaks(root, mobile ? 70 : 180, {
+      burning: true,
+      floor,
+    });
     this.drops = new Streaks(root, mobile ? 110 : 280, {
+      floor,
       onLand: (p, v, size) => this.blood.stain(p, UP, size),
     });
     this.chips = new Debris(root, mobile ? 90 : 240, {
+      floor,
       material: new T.MeshStandardMaterial({ roughness: 0.92 }),
     });
     this.brass = new Debris(root, mobile ? 14 : 44, {
+      floor,
       geometry: caseGeometry(),
       material: new T.MeshStandardMaterial({ metalness: 1, roughness: 0.34 }),
     });
     this.hulls = new Debris(root, mobile ? 8 : 20, {
+      floor,
       geometry: hullGeometry(),
       material: new T.MeshStandardMaterial({
         roughness: 0.45,
@@ -153,6 +161,15 @@ export class CombatEffects {
     };
     this.at = new T.Vector3();
     this.way = new T.Vector3();
+  }
+
+  /** What a bit in the air comes down on: a heap, or the bottom of a grave. */
+  floorAt({ x, y, z }) {
+    const ground = this.world?.ground;
+    if (!ground) return 0;
+    // Below the ground it is inside a grave, or in the earth of its sides.
+    const pit = ground.pitAt(x, z, y < -0.05 ? 0.3 : 0);
+    return pit ? -pit.depth : ground.height(x, z);
   }
 
   // ------------------------------------------------------------------ rounds
@@ -638,6 +655,77 @@ export class CombatEffects {
         tint: REPLIES.earth.dust,
         drag: 2.6,
       });
+  }
+  /** Earth that something breaks through, sideways or from under. */
+  burst(point, normal, power = 1) {
+    const {
+        dust,
+        chips: [, color, size],
+      } = REPLIES.earth,
+      at = this.at.copy(point).addScaledVector(normal, 0.04);
+    for (let i = 0; i < 30 * this.share * power; i++) {
+      const speed = between(0.4, 3.4);
+      this.chips.add(
+        at,
+        normal.x * speed + spread(0.9),
+        normal.y * speed + between(-0.2, 1.2),
+        normal.z * speed + spread(0.9),
+        {
+          size: size * between(0.5, i % 5 ? 1.5 : 3.6),
+          color,
+          bounce: 0.1,
+          life: 30,
+        },
+      );
+    }
+    for (let i = 0; i < (this.mobile ? 3 : 7) * power; i++)
+      this.smoke.add(at, {
+        vx: normal.x * between(0.3, 1.8) + spread(0.3),
+        vy: normal.y * between(0.3, 1.8) + spread(0.3),
+        vz: normal.z * between(0.3, 1.8) + spread(0.3),
+        from: 0.08,
+        to: between(0.35, 0.8),
+        life: between(0.9, 2.2),
+        alpha: 0.42,
+        tint: dust,
+        drag: 3.4,
+        rise: -0.12,
+        onset: 0.02,
+      });
+  }
+  /** Clods and fine earth that come down from an edge. */
+  pour(point, count) {
+    const {
+      dust,
+      chips: [, color, size],
+    } = REPLIES.earth;
+    for (let i = 0; i < count * (this.mobile ? 0.6 : 1); i++) {
+      const from = new T.Vector3(
+        point.x + spread(0.22),
+        point.y + spread(0.05),
+        point.z + spread(0.22),
+      );
+      this.after(between(0, 0.45), () => {
+        this.chips.add(from, spread(0.3), between(-1.2, 0), spread(0.3), {
+          size: size * between(0.5, 3.2),
+          color,
+          bounce: 0.08,
+          life: 30,
+        });
+        if (i % 4) return;
+        this.smoke.add(from, {
+          vy: between(-2.2, -0.8),
+          from: 0.1,
+          to: between(0.4, 0.7),
+          life: between(0.8, 1.5),
+          alpha: 0.4,
+          tint: dust,
+          drag: 0.8,
+          rise: -1.6,
+          onset: 0.03,
+        });
+      });
+    }
   }
   /** Threads that a flying clot of bile leaves behind it. */
   trail(clot, dt) {

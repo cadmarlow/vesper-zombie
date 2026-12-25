@@ -1,4 +1,5 @@
 import { clamp } from "../logic.js";
+import { armed } from "./condition.js";
 
 // Indices of the browser's standard gamepad mapping.
 const A = 0,
@@ -89,7 +90,7 @@ export class GamepadControls {
     this.buttons = buttons;
     const pressed = (button) => !!(edges & bit(button));
     const focused = document.hasFocus();
-    if (!focused || run.state !== "playing" || run.downed) this.reset();
+    if (!focused || run.state !== "playing" || !armed(run)) this.reset();
     if (!focused) return;
     if (pressed(MENU) && (run.state === "paused" || run.state === "playing")) {
       state.active = true;
@@ -97,11 +98,16 @@ export class GamepadControls {
       else commands.pause();
       return;
     }
-    if (run.state !== "playing" || run.downed) return;
+    if (run.state !== "playing") return;
     const [mx = 0, my = 0, rx = 0, ry = 0] = pad.axes;
     const move = stickScale(mx, my, 0.18);
     const look = stickScale(rx, ry, 0.16);
     if (edges || move || look) state.active = true;
+    // Taken by a grave, or out of the fight: the eyes are all that is left.
+    if (!armed(run)) {
+      this.look(rx, ry, look, 1.7, dt);
+      return;
+    }
     state.x = mx * move;
     state.y = -my * move;
 
@@ -120,12 +126,16 @@ export class GamepadControls {
       if (state.sprint) run.player.crouched = false;
     }
     // A softer response near center allows small corrections when aiming.
-    const turn = (aim ? 1.55 : 3.5) * look ** 2 * Math.hypot(rx, ry) * dt;
-    this.input.yaw -= rx * turn;
-    this.input.pitch = clamp(this.input.pitch - ry * turn, -1.38, 1.38);
+    this.look(rx, ry, look, aim ? 1.55 : 3.5, dt);
 
     for (const [button, action] of actions)
       if (pressed(button)) commands[action]();
     if (pressed(Y)) commands.switchWeapon(1 - run.slot);
+  }
+  /** `scale`: of the stick, past its dead zone. `speed`: radians a second. */
+  look(x, y, scale, speed, dt) {
+    const turn = speed * scale ** 2 * Math.hypot(x, y) * dt;
+    this.input.yaw -= x * turn;
+    this.input.pitch = clamp(this.input.pitch - y * turn, -1.38, 1.38);
   }
 }

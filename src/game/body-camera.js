@@ -81,19 +81,22 @@ export class BodyCamera {
           this.nearest = Math.min(this.nearest, Math.max(1.05, range * 0.81));
       } else if (this.illuminates(e)) this.nearest = Math.min(this.nearest, d);
     }
+    // Faces that come out of the earth of a grave are no enemies of the run.
+    if (run.burial) this.nearest = Math.min(this.nearest, run.burial.nearest);
     this.threat = threat;
   }
   nerves(dt) {
     const { run, sound } = this,
       p = run.player,
       t = run.time;
-    const panic = run.downed
-      ? 1
-      : Math.max(
-          1 - p.health / p.maxHealth,
-          (1 - p.stamina / 100) * 0.8,
-          1 - Math.min(1, this.threat / 9),
-        );
+    const panic =
+      run.downed || run.burial
+        ? 1
+        : Math.max(
+            1 - p.health / p.maxHealth,
+            (1 - p.stamina / 100) * 0.8,
+            1 - Math.min(1, this.threat / 9),
+          );
     this.panic = damp(this.panic, panic, panic > this.panic ? 3.4 : 0.7, dt);
     const { place } = sound;
     if (t >= this.nextPulse && this.panic > 0.29) {
@@ -138,7 +141,8 @@ export class BodyCamera {
       9,
       dt,
     );
-    if (run.settings.shake) {
+    // Whoever a grave holds is moved by what holds them (burial.js).
+    if (run.settings.shake && !run.burial) {
       const panic = this.panic;
       cam.rotation.z +=
         weight *
@@ -205,14 +209,17 @@ export class BodyCamera {
       );
     }
     // The floor or the ceiling may be nearer than the wall behind them.
-    const slope = this.beam.y;
+    const slope = this.beam.y,
+      grave = run.burial?.grave;
     const plane =
       slope < -0.02
         ? cam.position.y / -slope
         : slope > 0.02
           ? ((world.ceiling ?? 40) - cam.position.y) / slope
           : 40;
-    const hit = Math.min(this.metered ?? 12, Math.max(0.4, plane));
+    const hit = grave
+      ? Math.max(0.3, grave.clearance(cam.position, this.beam))
+      : Math.min(this.metered ?? 12, Math.max(0.4, plane));
     this.range = damp(this.range, hit, 11, dt);
     const strong = world.torchPower ?? 1;
     // A strong lamp is dimmed from further away, or pale stone burns out.
@@ -237,7 +244,7 @@ export class BodyCamera {
       );
     view.bounce.position.y = clamp(
       view.bounce.position.y,
-      0.45,
+      grave ? 0.15 - grave.pit.depth : 0.45,
       (world.ceiling ?? 9) - 0.4,
     );
     if (tint) view.bounce.color.copy(tint);

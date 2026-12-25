@@ -1,6 +1,7 @@
 import * as T from "three";
 import { grainTexture } from "../billboards.js";
 import { ADDED } from "./added.js";
+import { HEAPS, level } from "./debris.js";
 import { fadingMaterial, pool } from "./fading.js";
 
 // How far a speck moves while the sensor is open, in seconds.
@@ -14,9 +15,14 @@ const axis = new T.Vector3(),
  * out, droplets that fall. `burning` ones shine by themselves and add up.
  */
 export class Streaks {
-  constructor(parent, count, { burning = false, onLand = null } = {}) {
+  constructor(
+    parent,
+    count,
+    { burning = false, onLand = null, floor = level } = {},
+  ) {
     this.burning = burning;
     this.onLand = onLand;
+    this.floor = floor;
     this.slots = Array.from({ length: count }, () => ({
       age: 1,
       life: 0,
@@ -69,14 +75,16 @@ export class Streaks {
       s.v.multiplyScalar(slow);
       s.v.y -= s.weight * dt;
       s.p.addScaledVector(s.v, dt);
-      if (s.p.y < 0.006 && s.v.y < 0) {
+      const under =
+        s.v.y < 0 && s.p.y < HEAPS ? this.floor(s.p) + 0.006 : -Infinity;
+      if (s.p.y < under) {
         if (s.mark) this.onLand?.(s.p, s.v, s.mark);
         s.mark = 0;
         if (!s.bounce) {
           s.life = 0;
           continue;
         }
-        s.p.y = 0.006;
+        s.p.y = under;
         s.v.set(s.v.x * 0.6, -s.v.y * s.bounce, s.v.z * 0.6);
       }
       look.subVectors(eye, s.p);

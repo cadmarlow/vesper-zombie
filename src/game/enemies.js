@@ -1,6 +1,7 @@
 import { ENEMY_BEHAVIORS } from "./enemy-behaviors.js";
 import {
   animateDeath,
+  climbDirt,
   corpseBlood,
   emergenceDirt,
   presentEnemyIntent,
@@ -23,6 +24,7 @@ import {
 } from "./enemy-actions.js";
 
 import { ENEMIES } from "../config.js";
+import { FLAT, levelUnder } from "../ground.js";
 import { moveSlide, enemyType } from "../logic.js";
 import {
   assaultSpawnScore,
@@ -42,7 +44,7 @@ import {
   hordeGait,
   hordeRandom,
 } from "../content/horde.js";
-import { arrive, riseProgress, settleBody } from "./arrival.js";
+import { arrive, climbOut, riseProgress, settleBody } from "./arrival.js";
 import { CRAWL_REACH, crawlSpeed } from "./crawlers.js";
 import {
   VAULT,
@@ -53,6 +55,7 @@ import {
   vaultPhase,
   vaultWorld,
 } from "./vaulting.js";
+import { EYES } from "./footing.js";
 import { chooseWay, isLarge, stranded, walledOff } from "./way.js";
 const vec = new T.Vector3(),
   dir = new T.Vector3(),
@@ -74,6 +77,12 @@ const far = (e) => (person) =>
     person.position.z - e.model.position.z,
   ) > 5;
 
+/** Prey this far above the floor stands on something: one goes up to it. */
+const PERCH = 0.3,
+  PERCH_RANGE = 2.8;
+/** Feet of a person above the flat ground. */
+const feetOf = (person) => Math.max(0, (person?.y ?? EYES) - EYES);
+
 /** enemies owns its rules; commands are the explicit cross-system operations. */
 export class EnemySystem {
   constructor({ run, view, input, sound, emit }, { obstacleDistance, hurt }) {
@@ -82,9 +91,10 @@ export class EnemySystem {
   }
   updateNavigation(rebuild = false) {
     if (this.run.session?.peer) return;
+    const { position } = this.run.player;
     for (const field of [this.run.navigation, this.run.largeNavigation]) {
       if (rebuild) field.rebuild();
-      field.update(this.run.player.position.x, this.run.player.position.z);
+      field.update(position.x, position.z, feetOf(position));
     }
     this.run.session?.updateFields(rebuild);
   }
@@ -171,6 +181,7 @@ export class EnemySystem {
       vaultedUntil: 0,
       rising: false,
       dirtStage: undefined,
+      level: undefined,
     });
     // Without its legs it cannot get up: it was crawling there all along.
     if (e.crawler) return;
@@ -268,20 +279,39 @@ export class EnemySystem {
     const cleanup = !mission && isWaveCleanup(this.run);
     this.run.playerYaw = this.input?.yaw || 0;
     prepareEnemyIntentions(this.run, cleanup);
+    const { ground = FLAT } = this.run.world;
     for (const e of this.run.enemies) {
       e.hurrying = cleanup && !e.crawler && !ENEMIES[e.type].boss;
       e.age += dt;
       if (e.dead) {
-        animateDeath(e, dt);
-        corpseBlood(e, this.view);
+        animateDeath(e, dt, ground);
+        corpseBlood(e, this.view, ground);
         continue;
       }
+      const climb = climbOut(e);
+      if (climb !== null) {
+        climbDirt(e, this.view);
+        animateZombie(e.model, this.run.time + e.seed, 0, false, 0, {
+          ...(e.motion ||= {}),
+          dt,
+          velocityX: 0,
+          velocityZ: 0,
+          action: "none",
+          clock: this.run.time,
+          isGrounded: true,
+          targetYaw: e.targetYaw,
+          vault: climb,
+          expectedSpeed: enemySpeed(e, this.run.wave),
+        });
+        continue;
+      }
+      const level = levelUnder(e, ground, e.model.position, dt);
       e.model.position.y = Math.min(
-        0,
+        level,
         e.model.position.y + dt * riseRate(e.model),
       );
       emergenceDirt(e, this.view);
-      if (e.model.position.y < -0.2) {
+      if (e.model.position.y < level - 0.2) {
         // Bodies climbing out of the ground animate while rising.
         if (e.model.userData.horde)
           animateZombie(e.model, this.run.time + e.seed, 0, false, 0, {
@@ -327,13 +357,15 @@ export class EnemySystem {
         ? Math.hypot(e.model.position.x - prey.x, e.model.position.z - prey.z)
         : dLocal;
       let target = prey;
-      const direct = vec.subVectors(prey, e.model.position);
-      direct.y = 0;
-      direct.normalize();
+      // From its shoulders to the chest of the prey, whatever each stands on.
       const origin = point.copy(e.model.position);
-      origin.y = 1;
+      origin.y = level + 1;
+      const height = feetOf(prey);
+      const direct = vec.set(prey.x, height + 1, prey.z).sub(origin);
+      const sight = direct.length();
+      direct.divideScalar(sight || 1);
       const blocked =
-        this.commands.obstacleDistance(origin, direct, d) < d - 0.1;
+        this.commands.obstacleDistance(origin, direct, sight) < sight - 0.1;
       const girth = ENEMIES[e.type].radius || 0.36;
       const { obstacles } = this.run.world;
       const { navigation, goal, radius } = chooseWay(
@@ -358,7 +390,10 @@ export class EnemySystem {
         !mission &&
         enemyTacticalGoal(this.run, e, focus, navigation, d, blocked, cleanup);
       presentEnemyIntent(e, this.run.time);
-      target = tacticalGoal || goal;
+      // Up on something it cannot follow it onto: right against its side.
+      const perched =
+        height > level + PERCH && d < PERCH_RANGE && !blocked ? prey : null;
+      target = perched || tacticalGoal || goal;
       // Near the prey, low obstacles in the way are climbed over. Whoever lost
       // its legs up there still has to come down.
       const solid = vaultWorld(this.run.world);
@@ -534,7 +569,7 @@ export class EnemySystem {
             this.run.world.obstacles,
           )
         : null;
-      e.model.position.y = vaultHeight(over);
+      e.model.position.y = Math.max(level, vaultHeight(over));
       if (over) e.vaultedUntil = this.run.time + VAULT.settle;
       e.targetYaw = Math.atan2(
         prey.x - e.model.position.x,
@@ -618,7 +653,8 @@ export class EnemySystem {
       motion.targetYaw = e.targetYaw;
       motion.turnRate = e.turnRate;
       motion.clock = this.run.time;
-      motion.isGrounded = e.model.position.y >= -0.001;
+      motion.isGrounded = e.model.position.y >= level - 0.001;
+      motion.ground = ground;
       motion.expectedSpeed = enemySpeed(e, this.run.wave);
       motion.hurrying = e.hurrying;
       motion.viewer = this.view?.camera?.position;

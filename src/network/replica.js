@@ -2,6 +2,7 @@ import { RELIQUARY, reliquaryCycle } from "../content/reliquary.js";
 import { WEAPONS } from "../content/weapons.js";
 import {
   animateDeath,
+  climbDirt,
   corpseBlood,
   deathDuration,
   emergenceDirt,
@@ -34,8 +35,15 @@ import {
   isWaveCleanup,
   riseRate,
 } from "../game/enemy-actions.js";
-import { arrive, lie, riseProgress } from "../game/arrival.js";
+import {
+  arrive,
+  climbFrom,
+  climbOut,
+  lie,
+  riseProgress,
+} from "../game/arrival.js";
 import { hordeGait } from "../content/horde.js";
+import { FLAT, levelUnder } from "../ground.js";
 import { crippleEnemy, severArm, tearJaw } from "../game/crawlers.js";
 import { LIMBS } from "../horde/dismember.js";
 import {
@@ -46,6 +54,8 @@ import {
   vaultWorld,
 } from "../game/vaulting.js";
 const PICKUP_TYPES = ["health", "ammo", "double", "insta"];
+/** Seconds by which the pictures of a guest trail what the host has sent. */
+const RENDER_DELAY = 0.1;
 export class WorldReplica {
   constructor(
     context,
@@ -136,7 +146,7 @@ export class WorldReplica {
       for (const [id] of s[list])
         if (id > this.highest[list]) this.highest[list] = id;
     this.latestTime = time;
-    this.renderTime ??= time - 0.1;
+    this.renderTime ??= time - RENDER_DELAY;
     if (s.wave !== g.run.wave) g.run.wave = s.wave;
     g.run.phase = s.phase;
     g.run.phaseTimer = s.timer;
@@ -411,21 +421,22 @@ export class WorldReplica {
     const g = this.context;
     this.step = dt;
     if (this.renderTime !== undefined) {
-      const drift = this.latestTime - 0.1 - this.renderTime;
+      const drift = this.latestTime - RENDER_DELAY - this.renderTime;
       // Slow hosts must slow this clock too, never rewind an already shown
       // pose. A long interruption may require a forward resynchronization.
-      if (drift > 0.5) this.renderTime = this.latestTime - 0.1;
+      if (drift > 0.5) this.renderTime = this.latestTime - RENDER_DELAY;
       else this.renderTime += dt * T.MathUtils.clamp(1 + drift * 8, 0, 1.5);
     }
     const clock = this.renderTime ?? g.run.time;
     const removed = [];
     const cleanup = isWaveCleanup(g.run);
+    const { ground = FLAT } = g.run.world || {};
     for (const e of g.run.enemies) {
       e.hurrying = cleanup;
       e.age += dt;
       if (e.dead) {
-        animateDeath(e, dt);
-        corpseBlood(e, g.view);
+        animateDeath(e, dt, ground);
+        corpseBlood(e, g.view, ground);
         if (e.deathTime <= 0) e.model.visible = false;
         if (e.removeAt <= clock && e.deathTime <= 0) removed.push(e);
         continue;
@@ -434,8 +445,9 @@ export class WorldReplica {
         removed.push(e);
         continue;
       }
+      const level = levelUnder(e, ground, e.model.position, dt);
       e.model.position.y = Math.min(
-        0,
+        level,
         e.model.position.y + dt * riseRate(e.model),
       );
       emergenceDirt(e, g.view);
@@ -501,7 +513,9 @@ export class WorldReplica {
       motion.targetYaw = e.targetYaw;
       motion.turnRate = e.turnRate;
       motion.clock = clock;
-      motion.isGrounded = m.position.y >= -0.001;
+      const climb = this.climb(e, ground);
+      motion.isGrounded = climb !== null || m.position.y >= level - 0.001;
+      motion.ground = ground;
       motion.ward = !!g.run.world?.definition?.mission;
       motion.gripping = !!this.grips?.has(e.id);
       motion.expectedSpeed = enemySpeed(e, g.run.wave);
@@ -510,16 +524,16 @@ export class WorldReplica {
       // Crossing a low obstacle: derived from the position, as on the host.
       if (g.run.world) vaultWorld(g.run.world);
       const over =
-        g.run.world && canVault(e) && m.position.y >= -0.001
+        g.run.world && canVault(e) && motion.isGrounded && climb === null
           ? vaultCrossing(
               m.position.x,
               m.position.z,
               g.run.world.obstacles || [],
             )
           : null;
-      if (over) m.position.y = vaultHeight(over);
-      else if (m.position.y > 0) m.position.y = 0;
-      motion.vault = vaultPhase(over, e.velocityX, e.velocityZ);
+      if (motion.isGrounded && climb === null)
+        m.position.y = Math.max(level, vaultHeight(over));
+      motion.vault = climb ?? vaultPhase(over, e.velocityX, e.velocityZ);
       const d = Math.hypot(
         m.position.x - g.run.player.position.x,
         m.position.z - g.run.player.position.z,
@@ -593,6 +607,25 @@ export class WorldReplica {
     if (removed.length)
       g.run.enemies = g.run.enemies.filter((e) => !removed.includes(e));
     this.updateRemoteProjectiles(clock);
+  }
+  /**
+   * Phase of the climb of a body out of an open grave, or null. Nobody else is
+   * ever met inside one, so its place alone tells.
+   */
+  climb(e, ground) {
+    const { x, z } = e.model.position;
+    if (!e.climb) {
+      const pit = ground.pitAt(x, z, -0.05);
+      if (!pit) return null;
+      e.climb = climbFrom(pit, e, this.context.run.world.obstacles);
+    } else if (
+      Math.hypot(e.tx - e.climb.to.x, e.tz - e.climb.to.z) > 1.4 &&
+      !ground.pitAt(e.tx, e.tz, 0.1)
+    )
+      e.climb = null;
+    const phase = climbOut(e, RENDER_DELAY);
+    if (phase !== null) climbDirt(e, this.context.view);
+    return phase;
   }
   updateRemoteProjectiles(clock = this.renderTime) {
     if (!this.remoteProjectiles) return;

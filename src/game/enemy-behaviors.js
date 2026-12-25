@@ -22,7 +22,7 @@ export const ENEMY_BEHAVIORS = {
     view.scene.add(orb);
     const aim = local
       ? view.camera.position.clone()
-      : new T.Vector3(target.x, 1.7, target.z);
+      : new T.Vector3(target.x, target.y, target.z);
     const flight = aim.distanceTo(orb.position) / SPEED;
     const velocity = aim.sub(orb.position).setLength(SPEED);
     velocity.y += (WEIGHT * flight) / 2;

@@ -438,7 +438,7 @@ export class Sensor {
       f.scopeShift.value.x,
       -f.scopeShift.value.y,
     );
-    u.sight.value.set(f.scopeGlow.value, f.loss.value, 0, 0);
+    u.sight.value.set(f.scopeGlow.value, f.loss.value, f.earth.value, 0);
     const grade = v.grade;
     u.grade.value.set(grade.key, grade.pull, grade.min, grade.max);
     u.rate.value.set(

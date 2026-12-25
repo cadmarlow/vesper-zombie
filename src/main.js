@@ -177,10 +177,6 @@ function state(s) {
   document.body.classList.toggle("in-game", s === "playing");
   document.body.classList.toggle("touch-mode", !!game?.touch);
   if (s === "paused") {
-    $("#pause p").textContent =
-      game.map === "ward"
-        ? "Survival · Pavillon 13"
-        : "Par vagues · L’Abbaye des Cendres";
     // Which renderer draws: worth knowing when a player reports a problem.
     $("#pause-version").title =
       game.renderBackend === "webgpu" ? "WebGPU" : "WebGL 2";
@@ -194,10 +190,52 @@ function state(s) {
     openPanel("multi");
   }
 }
+/**
+ * The menu of a pause. `mates`: who still plays, in a team; it only stops
+ * once nobody does.
+ */
+function describePause(mates) {
+  const names = (list) =>
+    new Intl.ListFormat("fr", { type: "conjunction" }).format(
+      list.map((p) => p.name),
+    );
+  const fallen = mates?.filter((p) => p.down) ?? [],
+    place =
+      game.map === "ward"
+        ? "Survival · Pavillon 13"
+        : "Par vagues · L’Abbaye des Cendres";
+  const [eyebrow, title, text] = !mates
+    ? ["UN INSTANT DE SILENCE", "La nuit attend.", place]
+    : !mates.length
+      ? [
+          "TOUTE L’ÉQUIPE EST EN PAUSE",
+          "La nuit attend.",
+          "La partie repart dès que l’un de vous reprend.",
+        ]
+      : fallen.length === mates.length
+        ? [
+            "LA PARTIE CONTINUE",
+            "On vous appelle.",
+            `${names(fallen)} à terre. Il ne reste que vous pour les relever.`,
+          ]
+        : [
+            "LA PARTIE CONTINUE",
+            "La nuit n’attend pas.",
+            `Sans vous : ${names(mates)}. Votre corps reste où vous l’avez laissé.`,
+          ];
+  $("#pause-eyebrow").textContent = eyebrow;
+  $("#pause-title").textContent = title;
+  $("#pause-text").textContent = text;
+  $("#pause").classList.toggle("live", !!mates?.length);
+  $("#pause").classList.toggle("urgent", fallen.length > 0);
+}
 function onEvent(type, payload) {
   switch (type) {
     case "state":
       state(payload);
+      break;
+    case "pause":
+      describePause(payload);
       break;
     case "gamepad-resume":
       if (activePanel) closePanel();
@@ -268,7 +306,7 @@ function resumeGame(captureMouse = true) {
     $("#mobile-orientation").classList.remove("hidden");
     return;
   }
-  game.resume(false, captureMouse);
+  game.resume(captureMouse);
 }
 $("#resume-button").onclick = () => resumeGame();
 $("#retry-button").onclick = (event) => {
@@ -473,7 +511,7 @@ function openPanel(kind) {
     $("#confirm-quit").onclick = () => {
       closePanel();
       // Only this player leaves: the others play on.
-      game.end(false, !!game.run.session);
+      game.end(false, { remote: !!game.run.session });
       game.menu();
     };
     $("#cancel-quit").onclick = closePanel;
@@ -487,7 +525,7 @@ function openPanel(kind) {
       ["CLIC DROIT", "Viser"],
       ["ESPACE", "Courir (endurance) · en lunette : retenir son souffle"],
       ["C", "S’accroupir / se relever"],
-      ["MAJ", "Sauter"],
+      ["MAJ", "Sauter · franchir un obstacle ou une fosse"],
       ["R", "Recharger"],
       ["E", "Interagir / acheter / prendre une arme"],
       ["1 / 2 · MOLETTE", "Changer d’arme"],
@@ -774,15 +812,22 @@ window.addEventListener(
   true,
 );
 function renderEnd(r) {
+  const buried = r.cause === "grave";
   $("#end-eyebrow").textContent = r.victory
     ? "EXTRACTION CONFIRMÉE"
-    : "TRANSMISSION INTERROMPUE";
+    : buried
+      ? "SIGNAL ENFOUI À DEUX MÈTRES"
+      : "TRANSMISSION INTERROMPUE";
   $("#end-title").textContent = r.victory
     ? "Vous avez vu l’aube."
-    : "La nuit vous a pris.";
+    : buried
+      ? "Enterré vivant."
+      : "La nuit vous a pris.";
   $("#end-subtitle").textContent = r.victory
     ? "Le signal s’éloigne. Vous êtes encore vivant."
-    : "D’autres entendront le signal. Votre histoire reste.";
+    : buried
+      ? "La fosse était ouverte. Elle attendait quelqu’un."
+      : "D’autres entendront le signal. Votre histoire reste.";
   if (r.map === "ward") {
     $("#end-eyebrow").textContent = r.victory
       ? "PAVILLON 13  /  SORTIE DÉVERROUILLÉE"

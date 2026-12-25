@@ -856,6 +856,17 @@ kbd {
   color: #95938f;
   margin-top: 26px;
 }
+/* The game goes on behind the menu: it can still be watched. */
+.pause-screen.live {
+  background: radial-gradient(ellipse at 50% 50%, #050505d9, #05050566 75%);
+  backdrop-filter: saturate(0.4);
+}
+.pause-screen.live > .pause-content > .eyebrow {
+  color: var(--accent);
+}
+.pause-screen.urgent > .pause-content > .eyebrow {
+  color: #f0826f;
+}
 .gameover-screen {
   background: radial-gradient(ellipse at 50% 20%, #2a0c0978, #050404eb 74%);
 }
@@ -1711,23 +1722,6 @@ kbd {
 .team-list > div.down i > b {
   background: #fa8262;
 }
-.downed {
-  position: absolute;
-  top: 34%;
-  left: 50%;
-  transform: translateX(-50%);
-  text-align: center;
-  color: #fa8262;
-  letter-spacing: 3px;
-}
-.downed b {
-  display: block;
-  font-size: 16px;
-  margin-top: 8px;
-  color: #f4eadf;
-  letter-spacing: 1px;
-}
-
 .rescue-progress {
   position: absolute;
   left: 50%;
@@ -1752,16 +1746,6 @@ kbd {
   display: block;
   height: 100%;
   background: #98e8b9;
-}
-.downed {
-  padding: 16px;
-  background: #091011db;
-  border: 1px solid #db715148;
-}
-.downed p {
-  font-size: 13px;
-  line-height: 1.4;
-  letter-spacing: 0.4px;
 }
 #music-now {
   color: #c0bfb9;

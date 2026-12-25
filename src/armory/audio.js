@@ -174,7 +174,7 @@ export class WeaponAudio {
       highpass = 0,
     } = {},
   ) {
-    if (!buffer) return;
+    if (!buffer || this.sound.asleep) return;
     const ctx = this.ctx;
     const t = ctx.currentTime + delay;
     const src = ctx.createBufferSource();

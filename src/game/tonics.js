@@ -1,5 +1,6 @@
 import { PERKS } from "../content/rules.js";
 import { TONIC } from "../content/services.js";
+import { standing } from "./condition.js";
 
 /** Owns a paid drink until its first sip, then lets the hands recover. */
 export class TonicSystem {
@@ -12,7 +13,7 @@ export class TonicSystem {
     if (
       !PERKS[kind] ||
       this.run.state !== "playing" ||
-      this.run.downed ||
+      !standing(this.run) ||
       this.run.tonic
     )
       return false;
@@ -41,7 +42,7 @@ export class TonicSystem {
     if (!state || this.run.state === "paused") return;
     if (
       this.run.state !== "playing" ||
-      this.run.downed ||
+      !standing(this.run) ||
       this.run.player !== state.owner
     ) {
       this.cancel();

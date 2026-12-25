@@ -1,4 +1,5 @@
 import { KITS } from "../../content/decor/index.js";
+import { GRAVE } from "../../content/graves.js";
 import { EAST, NORTH, Plan, SOUTH, WEST } from "../../site/plan.js";
 import { furnish } from "../machines.js";
 
@@ -148,7 +149,7 @@ function church(p) {
       if (doorway) jambs(p, side * 10, z, yaw, 5, 2, 0.8, -0.4);
       else p.solid(side * 10.4, z, 0.8, 5, 7.2, { wall: true });
       if (name === "wall-breach") {
-        p.solid(-9.5, z, 1, 2.6, 1);
+        p.solid(-9.5, z, 1, 2.6, 1.5);
         p.anchor(-8, z);
       }
     }
@@ -332,7 +333,7 @@ function nave(p) {
     [7.4, 3.9, -0.2],
     [-2.5, -10.6, 0.08],
   ]) {
-    p.prop("trapdoor", x, z, { yaw, solid: [0.9, 1.9, 0.35] });
+    p.prop("trapdoor", x, z, { yaw });
     p.anchor(x, z);
   }
   hang(p, "chandelier", -7.5, 6.5, 6.5, 0, { swing: 0.03 });
@@ -407,9 +408,9 @@ function choir(p) {
   p.prop("effigy", 7.7, -29.2, { yaw: EAST });
   p.prop("statue-monk", -4, -30, { yaw: 0.3 });
   p.prop("statue-monk", 4, -30, { yaw: -0.3 });
-  p.prop("trapdoor", -7.6, -20.6, { yaw: 0.3, solid: [0.9, 1.9, 0.35] });
+  p.prop("trapdoor", -7.6, -20.6, { yaw: 0.3 });
   p.anchor(-7.6, -20.6);
-  p.prop("trapdoor", 7.4, -25.6, { yaw: -0.15, solid: [0.9, 1.9, 0.35] });
+  p.prop("trapdoor", 7.4, -25.6, { yaw: -0.15 });
   p.anchor(7.4, -25.6);
   p.anchor(0, -28);
   // The rite: seven bodies over the slab, their ropes lost in the vault.
@@ -647,7 +648,7 @@ function scriptorium(p) {
     [-12.4, -20.65, NORTH],
     [-14.2, -20.65, NORTH],
   ]);
-  p.prop("table-long", -18.4, -26.4, { yaw: 0.12 });
+  p.prop("table-long", -18.7, -26.4, { yaw: 0.12 });
   p.prop("table-long", -14.6, -27.4, { yaw: 1.42 });
   p.prop("lectern", -21, -24, { yaw: 0.8 });
   p.prop("lectern", -13, -29.6, { yaw: -0.6 });
@@ -661,7 +662,7 @@ function scriptorium(p) {
     solid: false,
   });
   hang(p, "hanged-b", -17.2, -23.4, 4.15, 0.35);
-  flames(p, "candles-b", -18.8, -26.3, { y: 0.8, power: 3 });
+  flames(p, "candles-b", -19.1, -26.3, { y: 0.8, power: 3 });
   flames(p, "candles-a", -14.6, -28, { y: 0.8, power: 2.2 });
   flames(p, "candelabra", -22.9, -21.6, { power: 3.6, reach: 7 });
   bulb(p, -18, 4.1, -25.6, { delay: 0.7 });
@@ -839,8 +840,7 @@ function cloister(p) {
     [19.6, -7.1, -0.12],
     [22.3, -7, 0.05],
   ]) {
-    p.prop("grave-open", x, z, { yaw, solid: [1.1, 2.1, 0.35] });
-    p.anchor(x, z, { pit: true });
+    grave(p, x, z, yaw);
   }
   p.anchor(25, 0.4);
   p.prop("tomb-chest", 29.4, 8.3, { yaw: 0 });
@@ -963,8 +963,7 @@ function churchyard(p) {
     [-16.6, 34.1, -0.14, null],
     [11.8, 17.6, 0.05, null],
   ]) {
-    p.prop("grave-open", x, z, { yaw, solid: [1.1, 2.1, 0.35] });
-    p.anchor(x, z, { pit: true });
+    grave(p, x, z, yaw);
     const side = x < 0 ? -1 : 1;
     p.prop("dirt-mound", x + side * 1.55, z + 0.2, { yaw: yaw + 1.5 });
     if (box) p.prop(box, x - side * 0.2, z - 2.1, { yaw: yaw + 1.2 });
@@ -1094,14 +1093,19 @@ function graves(p) {
       }
 }
 
+/** A hole left open: the ground stops there, and something waits below. */
+function grave(p, x, z, yaw) {
+  p.prop("grave-open", x, z, { yaw, solid: false });
+  p.pit(x, z, yaw, GRAVE);
+}
+
 /** The last ones went in together, under lime, with a stick for a name. */
 function limePit(p) {
   for (const [x, z, yaw] of [
     [16.1, 22.6, 0.04],
     [17.7, 22.8, -0.05],
   ]) {
-    p.prop("grave-open", x, z, { yaw, solid: [1.1, 2.1, 0.35] });
-    p.anchor(x, z, { pit: true });
+    grave(p, x, z, yaw);
   }
   p.prop("lime-sacks", 19.2, 22, { yaw: -0.1 });
   p.prop("shroud-b", 19.1, 24.1, { yaw: 0.35 });
@@ -1126,7 +1130,7 @@ function limePit(p) {
     [11.3, 36.3, 0.12],
     [12.8, 36.1, -0.06],
   ])
-    p.prop("dirt-mound", x, z, { yaw, scale: 0.8, solid: false });
+    p.prop("dirt-mound", x, z, { yaw, scale: 0.8 });
 }
 
 /** Never reached: a wood that comes up to the walls and hides the horizon. */

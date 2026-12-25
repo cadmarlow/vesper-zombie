@@ -26,6 +26,69 @@ class Sheet {
 }
 
 /**
+ * The opening of a grave in the grid of a terrain: which squares it takes, and
+ * two outlines turning the same way, along those squares and along the hole.
+ */
+function mouth({ x, z, yaw, w, d }, { x1, z1, step }) {
+  const c = Math.cos(yaw),
+    s = Math.sin(yaw);
+  const place = (u, v) => [x + u * c + v * s, z - u * s + v * c];
+  // From the middle of the south side, by east, north and west.
+  const around = (a, b, n, m) => {
+    const list = [];
+    const side = (u1, v1, u2, v2, count) => {
+      for (let k = 0; k < count; k++)
+        list.push([u1 + ((u2 - u1) * k) / count, v1 + ((v2 - v1) * k) / count]);
+    };
+    side(-a, b, a, b, n);
+    side(a, b, a, -b, m);
+    side(a, -b, -a, -b, n);
+    side(-a, -b, -a, b, m);
+    return list;
+  };
+  const inner = around(w / 2, d / 2, 3, 6).map(([u, v]) => place(u, v));
+  const spread = (k, origin, out) => {
+    const values = inner.map((p) => (p[k] - origin) / step);
+    return out < 0
+      ? Math.floor(Math.min(...values) - 0.12)
+      : Math.ceil(Math.max(...values) + 0.12);
+  };
+  const [i1, i2, j1, j2] = [
+    spread(0, x1, -1),
+    spread(0, x1, 1),
+    spread(1, z1, -1),
+    spread(1, z1, 1),
+  ];
+  const cx = x1 + ((i1 + i2) / 2) * step,
+    cz = z1 + ((j1 + j2) / 2) * step;
+  const outer = around(
+    ((i2 - i1) / 2) * step,
+    ((j2 - j1) / 2) * step,
+    i2 - i1,
+    j2 - j1,
+  ).map(([u, v]) => [cx + u, cz + v]);
+  return { x, z, i1, i2, j1, j2, inner, outer };
+}
+
+/** Closes the ground between two outlines, by the shortest rungs. */
+function ring(sheet, { outer, inner }, a, b) {
+  const gap = (p, q) =>
+    Math.hypot(
+      outer[p % a.length][0] - inner[q % b.length][0],
+      outer[p % a.length][1] - inner[q % b.length][1],
+    );
+  let i = 0,
+    j = 0;
+  while (i < a.length || j < b.length) {
+    const p = a[i % a.length],
+      q = b[j % b.length];
+    if (j >= b.length || (i < a.length && gap(i + 1, j) <= gap(i, j + 1)))
+      sheet.index.push(p, a[++i % a.length], q);
+    else sheet.index.push(p, b[++j % b.length], q);
+  }
+}
+
+/**
  * Walls, floors, ceilings and their trims as raw vertex arrays, one sheet per
  * finish and cell. Each stretch of wall wears the finish of the room it faces,
  * so a partition is tiled on one side and painted on the other.
@@ -151,12 +214,19 @@ export class Shell {
       sheet.band.push(0, 0, 0, Math.round(paved(x, z) * 255));
       return sheet.position.length / 3 - 1;
     };
+    const x = (k) => x1 + ((x2 - x1) * k) / nx,
+      z = (k) => z1 + ((z2 - z1) * k) / nz;
+    // Open graves: the squares they touch are drawn as a ring around the hole.
+    const holes = this.plan.pits
+      .filter((pit) => pit.x > x1 && pit.x < x2 && pit.z > z1 && pit.z < z2)
+      .map((pit) => mouth(pit, { x1, z1, step }));
+    const dug = (i, j) =>
+      holes.some((h) => i >= h.i1 && i < h.i2 && j >= h.j1 && j < h.j2);
     // One vertex per corner and cell of the level: neighbours share them.
     const known = new Map();
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < nz; j++) {
-        const x = (k) => x1 + ((x2 - x1) * k) / nx,
-          z = (k) => z1 + ((z2 - z1) * k) / nz;
+        if (dug(i, j)) continue;
         const sheet = this.sheet(room.terrain, x(i + 0.5), z(j + 0.5));
         if (!known.has(sheet)) known.set(sheet, new Map());
         const corner = (a, b) => {
@@ -171,6 +241,11 @@ export class Shell {
           d = corner(i, j);
         sheet.index.push(a, b, c, a, c, d);
       }
+    for (const hole of holes) {
+      const sheet = this.sheet(room.terrain, hole.x, hole.z);
+      const add = (points) => points.map(([px, pz]) => vertex(sheet, px, pz));
+      ring(sheet, hole, add(hole.outer), add(hole.inner));
+    }
   }
   /** Floor and ceiling of a room, ceiling gaps open on a dark void. */
   slab(room) {

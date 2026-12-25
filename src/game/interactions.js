@@ -3,10 +3,12 @@ import {
   reliquaryCycle,
   reliquaryPhase,
 } from "../content/reliquary.js";
+import { standing } from "./condition.js";
 import {
   interactionDistance,
   sharedInteractionCost,
 } from "./interaction-rules.js";
+import { belongings } from "./last-stand.js";
 
 import * as T from "three";
 
@@ -37,7 +39,7 @@ export class InteractionSystem {
     };
   }
   interact() {
-    if (this.run.state !== "playing" || this.run.downed || this.run.tonic)
+    if (this.run.state !== "playing" || !standing(this.run) || this.run.tonic)
       return;
     // A shared purchase is debited on acknowledgement. Do not spend the same
     // balance on a local machine while that confirmation is still in flight.
@@ -54,7 +56,7 @@ export class InteractionSystem {
     const actor = {
       id: this.run.session?.id ?? null,
       position: this.run.player.position,
-      alive: !this.run.downed,
+      alive: true,
       points: this.run.player.points,
     };
     if (i.kind === "door" && i.open) return;
@@ -272,6 +274,7 @@ export class InteractionSystem {
   }
   receiveWeapon(id) {
     if (!WEAPONS[id]) return;
+    if (this.run.carried) return this.keepWeapon(id);
     if (this.run.weapons.length < 2) {
       this.run.weapons.push(newWeapon(id));
       this.run.slot = 1;
@@ -283,6 +286,13 @@ export class InteractionSystem {
       text: WEAPONS[id].description,
     });
     this.commands.updateHUD();
+  }
+  /** Paid for just before going down: it waits with the rest of the kit. */
+  keepWeapon(id) {
+    const own = belongings(this.run),
+      { carried } = this.run;
+    if (own.length < 2) own.push(newWeapon(id));
+    else own[own[0] === carried.own ? 1 : 0] = newWeapon(id);
   }
   interactionCost(i) {
     if (i.kind === "upgrade")
@@ -341,7 +351,7 @@ export class InteractionSystem {
   }
   reliquaryHUD() {
     const b = this.nearInteraction();
-    if (b?.kind !== "box" || this.run.downed) return null;
+    if (b?.kind !== "box" || !standing(this.run)) return null;
     return {
       phase: reliquaryPhase(b),
       progress: b.offered

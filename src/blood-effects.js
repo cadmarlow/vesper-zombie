@@ -14,6 +14,7 @@ const MIST = [0.085, 0.0045, 0.004],
 const FLOOR = ["splat-a", "splat-b"],
   WALL = ["splat-a", "splat-b", "splat-c", "splat-d"],
   POOL = ["wet-a", "wet-b"],
+  DRAG = ["smear-a", "smear-b", "smear-c"],
   RUN = ["drip-a", "drip-b", "drip-c"];
 
 /**
@@ -29,6 +30,7 @@ export class BloodEffects {
     this.bursts = this.headBursts = this.stains = 0;
     this.spray = new Clouds(effects.root, mobile ? 14 : 34, sprayTexture());
     this.bits = new Debris(effects.root, mobile ? 26 : 70, {
+      floor: (p) => effects.floorAt(p),
       material: new T.MeshStandardMaterial({ roughness: 0.34 }),
       onLand: ({ p, size }) => {
         if (Math.random() < 0.5)
@@ -164,6 +166,16 @@ export class BloodEffects {
     this.point.copy(position);
     if (normal.y > 0.9) this.point.y = this.ground(position);
     return this.mark(pick(FLOOR), { point: this.point, normal }, size * 1.3);
+  }
+  /** What somebody who drags themselves leaves behind, along `yaw`. */
+  trail(position, yaw) {
+    this.point.copy(position);
+    this.point.y = this.ground(position);
+    return this.effects.marks.add(pick(DRAG), this.point, UP, {
+      scale: between(0.36, 0.46),
+      turn: yaw + spread(0.16),
+      depth: 0.09,
+    });
   }
   /** Blood leaving a body for good: it spreads for a while. */
   pool(position, size) {

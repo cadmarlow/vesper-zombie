@@ -133,6 +133,10 @@ export function createFeet(rig) {
     // What a swinging leg lacks to reach its goal, in the world.
     lagX: 0,
     lagZ: 0,
+    // On uneven ground: how high the floor is under this foot, in the world
+    // and above the floor under the body.
+    level: null,
+    floor: 0,
   }));
 }
 
@@ -209,7 +213,20 @@ function grip(f, body) {
     yaw = body.yaw + f.offYaw;
   f.holdX = body.x + f.offX + at[0] * cos(yaw) + at[2] * sin(yaw);
   f.holdZ = body.z + f.offZ + at[2] * cos(yaw) - at[0] * sin(yaw);
-  if (f.rolled) f.anchor.set(f.holdX, body.y, f.holdZ);
+  if (f.rolled) f.anchor.set(f.holdX, f.level ?? body.y, f.holdZ);
+}
+/** A heap raises one foot above the other: the most a leg makes up for. */
+const UNEVEN = 0.34;
+function levelFoot(f, body, dt) {
+  if (!body.ground) return;
+  const [x, z] = ballAt(f, body),
+    under = body.ground.height(x + f.offX, z + f.offZ);
+  // In the air it clears what it is about to step on; down, it stays there.
+  if (f.level === null) f.level = under;
+  else if (!f.down || Math.abs(under - f.level) > 0.02)
+    f.level += (under - f.level) * (1 - Math.exp(-(f.down ? 20 : 13) * dt));
+  f.floor = clamp(f.level - body.y, -UNEVEN, UNEVEN);
+  if (f.locked) f.anchor.y = body.y + f.floor;
 }
 function lift(f) {
   f.down = false;
@@ -259,6 +276,8 @@ export function freeFeet(feet, dt) {
     f.offZ *= keep;
     f.offYaw *= keep;
     f.rise *= keep;
+    f.level = null;
+    f.floor *= keep;
   }
 }
 
@@ -446,6 +465,7 @@ export function planFeet(feet, body, gait, dt) {
     const pace = f.down ? 26 : wanted > f.rise ? 45 : 16;
     f.rise += (wanted - f.rise) * (1 - Math.exp(-pace * dt));
     f.rise = Math.max(f.rise, -f.low);
+    levelFoot(f, body, dt);
   }
   const pause = 0.12 * body.slow;
   if (!gait && feet.every((f) => f.down && f.rest > pause)) {
@@ -476,7 +496,7 @@ function ankleGoal(f, body, model, scale, out) {
   const c = cos(model.yaw),
     s = sin(model.yaw);
   out[0] = (x * c - z * s) / scale;
-  out[1] = (f.ankle[1] + f.rise + f.arc) / scale;
+  out[1] = (f.ankle[1] + f.rise + f.arc + f.floor) / scale;
   out[2] = (z * c + x * s) / scale;
 }
 
@@ -661,10 +681,11 @@ export function solveLegs(feet, rig, body, model) {
     spin(rig.p, t, rig.q, foot * 4, o[t], o[t + 1], o[t + 2], rig.p, e);
     // Toes that would dip through the floor bend up on it.
     spin(w, 0, rig.q, toe * 4, f.tipAt.x, f.tipAt.y, f.tipAt.z);
-    if (rig.p[t + 1] + w[1] < 0) {
+    const over = rig.p[t + 1] - f.floor / body.scale;
+    if (over + w[1] < 0) {
       const n = Math.hypot(w[0], w[1], w[2]),
         flat = Math.hypot(w[0], w[2]) || 1;
-      const up = clamp(-rig.p[t + 1] / n, -0.98, 0.98),
+      const up = clamp(-over / n, -0.98, 0.98),
         rest = Math.sqrt(1 - up * up) / flat;
       swing(
         rig.q,

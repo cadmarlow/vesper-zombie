@@ -1,5 +1,5 @@
 // Shared wire contract. No DOM, Three.js or Node dependencies.
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 export const MAX_PLAYERS = 4;
 /** What a team can play. The first is what a room opens on by default. */
 export const COOP_MAPS = Object.freeze(["ward", "abbey"]);
@@ -16,6 +16,10 @@ export const PLAYER_FLAGS = Object.freeze({
   LIGHT: 128,
   /** Nobody at the controls: the horde leaves this body alone. */
   AWAY: 256,
+  /** Their menu is open. The game stops once it is everybody's. */
+  PAUSED: 512,
+  /** A needle in the arm. */
+  HEALING: 1024,
 });
 const ALL_FLAGS = Object.values(PLAYER_FLAGS).reduce((a, b) => a | b, 0);
 export const HOST_EVENTS = new Set([
@@ -30,7 +34,6 @@ export const HOST_EVENTS = new Set([
   "wave",
   "explode",
   "end",
-  "pause",
   "revived",
   "eliminated",
   "return",
@@ -50,13 +53,7 @@ export const LASTING_EVENTS = new Set([
   "eliminated",
   "return",
 ]);
-export const PEER_EVENTS = new Set([
-  "input",
-  "hit",
-  "interact",
-  "grenade",
-  "pause",
-]);
+export const PEER_EVENTS = new Set(["input", "hit", "interact", "grenade"]);
 export const isObject = (value) =>
   !!value && typeof value === "object" && !Array.isArray(value);
 export const finite = (value, min = -10000, max = 10000) =>
@@ -116,11 +113,6 @@ export function validEvent(m) {
       return (
         [m.x, m.y, m.z].every((v) => finite(v)) &&
         [m.vx, m.vy, m.vz].every((v) => finite(v, -20, 20))
-      );
-    case "pause":
-      return (
-        typeof m.paused === "boolean" &&
-        (m.by === undefined || integer(m.by, 1))
       );
     case "damage":
       return (
@@ -186,6 +178,7 @@ export function validSnapshot(s) {
     integer(s.remaining) &&
     integer(s.power, 0, 1) &&
     finite(s.extraction) &&
+    // Everybody has opened their menu: the simulation waits.
     typeof s.paused === "boolean" &&
     (s.mapState === undefined ||
       (isObject(s.mapState) &&

@@ -19,6 +19,7 @@ const VAULTERS = new Set(["walker", "runner", "spitter", "wraith"]);
 
 export const isVaultable = (o) =>
   o.active !== false &&
+  !o.pit &&
   o.h <= VAULT.maxHeight &&
   Math.min(o.w, o.d) <= VAULT.maxDepth;
 

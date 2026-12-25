@@ -243,6 +243,15 @@ fn sprayLens(p:vec2f,scale:f32,share:f32,age:f32,seed:f32)->vec3f{
  let alpha=1.-smoothstep(.3,1.25,length(n)*(1.+1.5*torn_));
  return vec3f(n*alpha,alpha);
 }
+// Earth thrown on the glass: it holds at the edges first, then closes over the
+// centre, and nothing lights it any more.
+fn buried(c:vec3f,p:vec2f,earth:f32)->vec3f{
+ let lumps=stains(p*7.+3.)*.5+stains(p*19.)*.3+stains(p*53.)*.2;
+ let level=(1.-smoothstep(.08,.95,length(p)))*.5+lumps*.5;
+ let cover=smoothstep(level-.05,level+.05,earth*1.1-.05);
+ let soil=vec3f(.032,.021,.013)*(.35+1.1*stains(p*91.))*(1.-smoothstep(.5,.95,earth));
+ return mix(c,soil,cover);
+}
 fn stroke(d:f32,w:f32,px:f32)->f32{
  return 1.-smoothstep(w*.5,w*.5+px,abs(d));
 }
@@ -385,6 +394,7 @@ fn expose(uv:vec2f,picture:texture_2d<f32>,depthTex:${depthType(samples)},
  c*=1.-edge*(.8+.2*impact)*(1.-scope.x);
  // A blow reddens the light that is there. It never paints over the picture.
  c=mix(c,c*vec3f(1.04,.3,.25)+vec3f(.014,.0005,.0003),lens.z*smoothstep(.04,.62,r2)*.86);
+ if(sight.z>.001){c=buried(c,flat,sight.z);}
  // The barrel of the lens hood closes the corners.
  let frame=abs(coord-.5);
  c*=1.-smoothstep(.478,.5005,max(frame.x,frame.y)+.09*r2*r2)*(1.-scope.x);

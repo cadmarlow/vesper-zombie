@@ -7,6 +7,11 @@ const dummy = new T.Object3D(),
   axis = new T.Vector3(),
   shade = new T.Color();
 
+/** No heap of a level is taller: above it nothing can land yet. */
+export const HEAPS = 1.5;
+/** Without a level to land on. */
+export const level = () => 0;
+
 /** A broken piece of anything: no two faces alike, no face smooth. */
 function chunk() {
   const geometry = new T.IcosahedronGeometry(1, 0),
@@ -35,8 +40,14 @@ function chunk() {
  * needed again: plaster, stone, splinters, bone, spent cases.
  */
 export class Debris {
-  constructor(parent, count, { geometry = chunk(), material, onLand = null }) {
+  /** `floor(p)`: height of what lies under a point (CombatEffects.floorAt). */
+  constructor(
+    parent,
+    count,
+    { geometry = chunk(), material, onLand = null, floor = level },
+  ) {
     this.onLand = onLand;
+    this.floor = floor;
     this.slots = Array.from({ length: count }, () => ({
       life: 0,
       still: true,
@@ -123,8 +134,12 @@ export class Debris {
           s.q.premultiply(
             step.setFromAxisAngle(axis.copy(s.w).normalize(), turn),
           );
-        if (s.p.y < s.rest && s.v.y < 0) {
-          s.p.y = s.rest;
+        const under =
+          s.v.y < 0 && s.p.y < s.rest + HEAPS
+            ? this.floor(s.p) + s.rest
+            : -Infinity;
+        if (s.p.y < under) {
+          s.p.y = under;
           if (!s.landed) {
             s.landed = true;
             this.onLand?.(s);

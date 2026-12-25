@@ -364,7 +364,7 @@ test("recent team damage opens a bounded relief window and a new world drops all
   prepare(run);
   assert.notEqual(run.enemyTactics, first);
 });
-test("intent metadata remains optional in protocol 5 and rejects malformed rows", () => {
+test("intent metadata remains optional in protocol 6 and rejects malformed rows", () => {
   const s = {
     n: 1,
     time: 10,
@@ -382,7 +382,7 @@ test("intent metadata remains optional in protocol 5 and rejects malformed rows"
     k: [],
     j: [],
   };
-  assert.equal(PROTOCOL_VERSION, 5);
+  assert.equal(PROTOCOL_VERSION, 6);
   assert.ok(validSnapshot(s));
   assert.ok(validSnapshot({ ...s, ai: [[1, INTENT.flank, 1, 9.8]] }));
   for (const row of [

@@ -740,6 +740,65 @@
 .link-status.hidden {
   display: none;
 }
-.team-list .away {
+.team-list .away,
+.team-list .paused {
   opacity: 0.5;
+}
+
+/* ---------- on the ground ---------- */
+/* Above the sights: there is still a magazine to spend. */
+.downed {
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  width: min(300px, 60vw);
+  transform: translateX(-50%);
+  text-align: center;
+}
+.downed .eyebrow {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 3px;
+  color: #f0826f;
+}
+.downed b {
+  display: block;
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+}
+.downed-life {
+  height: 2px;
+  margin: 10px 0 8px;
+  background: #f0826f2b;
+}
+.downed-life i {
+  display: block;
+  height: 100%;
+  margin: 0 auto;
+  background: var(--blood);
+  transition: width 1s linear;
+}
+.downed p {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  color: var(--faint);
+}
+.downed.out .downed-life {
+  display: none;
+}
+.boss-bar:not(.hidden) ~ .downed {
+  top: 17%;
+}
+/* What cannot be done from down there steps back. */
+.crawling .grenade-row,
+.crawling #weapon-slots {
+  opacity: 0.25;
+}
+.crawling #reserve-value {
+  font-size: 9px;
+  letter-spacing: 2px;
+  color: #f0826f;
 }

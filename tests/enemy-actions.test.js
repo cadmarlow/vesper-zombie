@@ -594,7 +594,8 @@ test("a spitter releases from its animated mouth only at the action marker", () 
     enemy: { model, spit: 0 },
     distance: 10,
     blocked: false,
-    target: new T.Vector3(2, 0, 14),
+    // The eyes of a player who stands on a mound.
+    target: new T.Vector3(2, 2, 14),
     local: false,
     run,
     view: { scene: new T.Scene() },
@@ -609,7 +610,7 @@ test("a spitter releases from its animated mouth only at the action marker", () 
   assert.ok(projectile.mesh.position.distanceTo(mouth) < 1e-10);
   // It climbs just enough for its own weight to bring it to the target.
   const { velocity, weight } = projectile,
-    aim = new T.Vector3(2, 1.7, 14),
+    aim = context.target,
     seconds = aim.distanceTo(mouth) / 7,
     landing = mouth.clone().addScaledVector(velocity, seconds);
   landing.y -= (weight * seconds ** 2) / 2;
@@ -674,7 +675,7 @@ test("snapshot action markers are validated and old enemy rows are rejected", ()
       grenades: 3,
     },
   );
-  assert.equal(PROTOCOL_VERSION, 5);
+  assert.equal(PROTOCOL_VERSION, 6);
   assert.equal(validSnapshot(state), true);
   assert.deepEqual(state.e[0].slice(11), [1, 12, 2, 0.8, 12.15]);
   const withRow = (row) => ({ ...state, e: [row] });

@@ -116,7 +116,8 @@ export class ContactShadows {
     for (const e of enemies) {
       if (i === 64) break;
       if (e.model.position.y < -0.15) continue;
-      this.dummy.position.set(e.model.position.x, 0.024, e.model.position.z);
+      const { x, y, z } = e.model.position;
+      this.dummy.position.set(x, Math.max(0, y) + 0.024, z);
       this.dummy.rotation.set(-Math.PI / 2, 0, -e.model.rotation.y);
       const s = e.model.scale.y;
       this.dummy.scale.set(
@@ -181,6 +182,8 @@ export const cinematicShader = {
     impact: { value: 0 },
     /** Signal lost by the recorder, 0 to 1. */
     loss: { value: 0 },
+    /** Earth on the glass, 0 to 1: a wearer being buried. */
+    earth: { value: 0 },
     texel: { value: new T.Vector2(1, 1) },
     sharpen: { value: 0.2 },
     // Rifle scope: coverage (0..1), eye-box offset (screen heights), the
@@ -199,7 +202,7 @@ export const cinematicShader = {
   // world camera's field of view.
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform vec2 texel;
-    uniform float bodyCam,impact,loss; uniform vec4 stain;
+    uniform float bodyCam,impact,loss,earth; uniform vec4 stain;
     uniform float time,hurt,cold,sharpen,scope,scopeOpen,scopeGlow; uniform vec2 scopeShift; varying vec2 vUv;
     float draw(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     float line(float d, float w, float px){ return 1.0 - smoothstep(w * 0.5, w * 0.5 + px, abs(d)); }
@@ -326,6 +329,14 @@ export const cinematicShader = {
         vec2 block=floor(vUv/texel/vec2(24.,16.));
         float lost=step(1.-loss*.12,draw(block*.071+mod(floor(time*.024),61.)));
         c=mix(c,vec3(dot(c,vec3(.3,.55,.15)))*vec3(.72,1.02,.95)+.02*loss,lost*.85);
+      }
+      // The twin of buried() in gpu/film.js.
+      if(earth>.001){
+        float lumps=stains(p*7.+3.)*.5+stains(p*19.)*.3+stains(p*53.)*.2;
+        float level=(1.-smoothstep(.08,.95,d))*.5+lumps*.5;
+        float cover=smoothstep(level-.05,level+.05,earth*1.1-.05);
+        vec3 soil=vec3(.2,.155,.115)*(.45+.9*stains(p*91.))*(1.-smoothstep(.5,.95,earth));
+        c=mix(c,soil,cover);
       }
       gl_FragColor=vec4(max(c,0.),1.);
     }

@@ -132,7 +132,7 @@ test("late downed inputs preserve elimination until the player respawns", () => 
       players: [{ id: 1 }, { id: 2 }],
     },
   );
-  session.context = { run: { time: 100 } };
+  session.context = { run: { time: 100 }, commands: { tellPause() {} } };
   const state = { dead: false };
   session.rescue = { status: () => state };
   const player = { id: 2, seen: 0 };

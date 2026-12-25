@@ -6,6 +6,9 @@ export const NORTH = Math.PI,
   EAST = QUARTER,
   WEST = -QUARTER;
 
+/** A shroud on a table is no ground, a sheet over a kerb is. */
+const ON_THE_FLOOR = 0.3;
+
 /**
  * Axis-aligned rectangles covering a footprint turned by `yaw`: the collision
  * system only knows such rectangles. A long bed at an angle becomes a stair of
@@ -54,6 +57,10 @@ export class Plan {
     this.machines = [];
     this.signs = [];
     this.anchors = [];
+    /** What raises the ground, as height maps: `{x, y, z, yaw, scale, map}`. */
+    this.reliefs = [];
+    /** Open graves: `{x, z, yaw, w, d, depth}`. */
+    this.pits = [];
     /** Props the map only places once built: levers, shutters, cabinets. */
     this.parts = [];
     /** Props named by the plan that the kit does not provide. */
@@ -147,46 +154,63 @@ export class Plan {
     return wall;
   }
   /**
-   * Places a prop of the kit. Its collider comes from its real bounds:
-   * `solid: false` lets bodies through, a [w, d, h] replaces the bounds,
-   * with its centre at [, , , x, z] when the prop does not turn around it.
+   * Places a prop of the kit. What a body bumps into comes from its measured
+   * shape (content/decor/shapes.js), from its bounds when they say as much:
+   * `solid: false` lets bodies through, a [w, d, h] replaces both, with its
+   * centre at [, , , x, z] when the prop does not turn around it. Whatever
+   * lies low enough on the floor raises the ground: feet walk over it.
    */
   prop(name, x, z, options = {}) {
     const { y = 0, yaw = 0, scale = 1, solid, tilt = null, ...rest } = options;
     const bounds = this.kit[name];
     const prop = { name, x, y, z, yaw, scale, tilt, ...rest };
     this.props.push(prop);
+    if (bounds?.relief && !tilt && y > -0.1 && y < ON_THE_FLOOR)
+      this.reliefs.push({ x, y, z, yaw, scale, map: bounds.relief });
     if (!bounds) {
       this.missing.add(name);
       if (!Array.isArray(solid)) return prop;
+    }
+    if (solid === undefined && bounds.boxes) {
+      prop.solids = bounds.boxes
+        .filter(([, , , , h]) => h * scale + y >= 0.3 && y <= 1.1)
+        .flatMap(([cx, cz, w, d, h]) =>
+          this.block(prop, cx, cz, w, d, h * scale + y),
+        );
+      if (!prop.solids.length) delete prop.solids;
+      return prop;
     }
     const low = bounds ? bounds.min[1] * scale + y : y,
       high = bounds ? bounds.max[1] * scale + y : y;
     if (solid === false || (solid === undefined && (high < 0.42 || low > 1.1)))
       return prop;
-    let w,
-      d,
-      h,
-      cx = 0,
-      cz = 0;
-    if (Array.isArray(solid)) [w, d, h, cx = 0, cz = 0] = solid;
-    else {
-      w = (bounds.max[0] - bounds.min[0]) * scale;
-      d = (bounds.max[2] - bounds.min[2]) * scale;
-      h = high;
-      cx = ((bounds.max[0] + bounds.min[0]) / 2) * scale;
-      cz = ((bounds.max[2] + bounds.min[2]) / 2) * scale;
+    if (Array.isArray(solid)) {
+      const [w, d, h, cx = 0, cz = 0] = solid;
+      prop.solids = this.block({ ...prop, scale: 1 }, cx, cz, w, d, h);
+    } else {
+      const { min, max } = bounds;
+      prop.solids = this.block(
+        prop,
+        (max[0] + min[0]) / 2,
+        (max[2] + min[2]) / 2,
+        max[0] - min[0],
+        max[2] - min[2],
+        high,
+      );
     }
+    return prop;
+  }
+  /** Solids for a box given in the frame of a prop, up to the height `h`. */
+  block({ name, x, z, yaw, scale }, cx, cz, w, d, h) {
     const c = Math.cos(yaw),
       s = Math.sin(yaw);
-    prop.solids = footprint(
-      x + cx * c + cz * s,
-      z - cx * s + cz * c,
-      w,
-      d,
+    return footprint(
+      x + (cx * c + cz * s) * scale,
+      z + (cz * c - cx * s) * scale,
+      w * scale,
+      d * scale,
       yaw,
     ).map(([px, pz, pw, pd]) => this.solid(px, pz, pw, pd, h, { prop: name }));
-    return prop;
   }
   /** The same prop on several spots: [x, z, yaw, options]. */
   copies(name, spots) {
@@ -261,6 +285,18 @@ export class Plan {
   /** An enamel plate. (x, y, z) is the centre of its face. */
   sign(text, x, y, z, face, width = 1.2, extra = {}) {
     this.signs.push({ text, x, y, z, face, width, ...extra });
+  }
+  /**
+   * An open grave, `size`: its width, length and depth. The horde walks round
+   * it; whoever steps in goes down. Bodies come out of it.
+   */
+  pit(x, z, yaw, [w, d, depth], extra = {}) {
+    const pit = { x, z, yaw, w, d, depth, ...extra };
+    this.pits.push(pit);
+    for (const [px, pz, pw, pd] of footprint(x, z, w, d, yaw))
+      this.solid(px, pz, pw, pd, 0, { pit });
+    this.anchor(x, z, { pit });
+    return pit;
   }
   /** Where the infected may come from. */
   anchor(x, z, extra = {}) {

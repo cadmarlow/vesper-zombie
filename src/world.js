@@ -6,6 +6,7 @@ import { createWeaponSync, weaponLoaded } from "./armory/models.js";
 import { WEAPONS } from "./content/weapons.js";
 import { disposeModel } from "./resources.js";
 import { rng } from "./logic.js";
+import { Ground } from "./ground.js";
 import { sortGround } from "./ground-squares.js";
 import { setSurfaceQuality } from "./surfaces.js";
 import { Site } from "./site/site.js";
@@ -41,8 +42,10 @@ export class World {
     this.powerLevel = 0;
     this.spawn = new T.Vector3(plan.spawn[0], 1.7, plan.spawn[1]);
     this.spawnPoints = plan.anchors.map(({ x, z }) => [x, z]);
+    /** Heaps, slabs and holes: how high the ground is under any foot. */
+    this.ground = new Ground(plan);
     /** Open graves: whoever wakes up beside one was lying in it. */
-    this.pits = plan.anchors.filter((anchor) => anchor.pit);
+    this.pits = plan.pits;
     const { x1, z1, x2, z2 } = plan.bounds;
     this.bounds = {
       x: Math.max(-x1, x2),

@@ -258,6 +258,11 @@
   border-color: #ffffffd9;
   background: #ffffff3d;
 }
+/* Something to climb or to clear, right ahead. */
+.mobile-jump.called::before {
+  border-color: #f2b35c;
+  background: #f2b35c30;
+}
 .mobile-aim .icon,
 .mobile-jump .icon {
   position: relative;
@@ -780,18 +785,6 @@
 .touch-mode .team-list small {
   font-size: 9px;
   letter-spacing: 0;
-}
-.touch-mode .downed {
-  top: 28%;
-  width: min(420px, 66vw);
-  padding: 10px;
-}
-.touch-mode .downed b {
-  font-size: 15px;
-}
-.touch-mode .downed p {
-  font-size: 12px;
-  margin-bottom: 0;
 }
 .touch-mode .rescue-progress {
   top: 61%;

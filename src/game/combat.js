@@ -13,6 +13,7 @@ import {
 import { enemyVariation } from "./enemy-actions.js";
 import { deathDuration } from "./enemy-presentation.js";
 import { maimAfterHit } from "./crawlers.js";
+import { armed, standing } from "./condition.js";
 import { aimHeld } from "./input.js";
 
 import { WEAPONS, ENEMIES } from "../config.js";
@@ -147,6 +148,18 @@ export class CombatSystem {
     if (RIGS[next.id]) vm.load(next.id, next.level || 0).catch(() => {});
     return true;
   }
+  /** What was in hand drops. `wait` seconds later a weapon comes up again. */
+  drawAgain(wait) {
+    const { run } = this,
+      vm = this.view.viewModel;
+    run.reloadTime = 0;
+    run.shellReload = null;
+    if (!vm?.weapon) return this.setGun({ draw: "quick" });
+    vm.stop();
+    vm.holster(0.16);
+    run.pendingDraw = wait;
+    run.shotTimer = Math.max(run.shotTimer, wait + 0.35);
+  }
   /** A lowered weapon has left the view: the free hands raise the next one. */
   updateDraw(dt) {
     const { run } = this;
@@ -155,7 +168,7 @@ export class CombatSystem {
     if (run.pendingDraw === 0) this.setGun({ draw: "quick" });
   }
   switchWeapon(slot) {
-    if (this.run.tonic) return;
+    if (this.run.tonic || !standing(this.run)) return;
     if (
       this.run.meleeTimer > 0 ||
       slot === this.run.slot ||
@@ -174,7 +187,7 @@ export class CombatSystem {
     if (this.run.tonic) return;
     if (
       this.run.state !== "playing" ||
-      this.run.downed ||
+      !standing(this.run) ||
       this.run.meleeTimer > 0 ||
       this.run.reloadTime > 0 ||
       this.run.pendingDraw > 0 ||
@@ -379,7 +392,7 @@ export class CombatSystem {
       wayX = direction.x * max,
       wayZ = direction.z * max;
     for (const o of along(this.run.world.obstacles, x, z, wayX, wayZ, 0)) {
-      if (o.active === false) continue;
+      if (o.active === false || o.pit) continue;
       aabb.min.set(o.x - o.w / 2, 0, o.z - o.d / 2);
       aabb.max.set(o.x + o.w / 2, o.h, o.z + o.d / 2);
       const hit = ray.intersectBox(aabb, point);
@@ -413,7 +426,7 @@ export class CombatSystem {
     }
     if (
       this.run.state !== "playing" ||
-      this.run.downed ||
+      !armed(this.run) ||
       this.run.reloadTime > 0 ||
       this.run.shotTimer > 0 ||
       this.run.meleeTimer > 0
@@ -426,12 +439,20 @@ export class CombatSystem {
       if (w.reserve === 0 && this.run.shotTimer <= 0) {
         if (!this.sound.weaponCue("dryfire", w.id)) this.sound.click();
         this.run.shotTimer = 0.3;
-        this.emit("toast", {
-          title: "Munitions épuisées",
-          text: this.run.touch
-            ? "Utilise le couteau ou rejoins le ravitaillement."
-            : "Passez au couteau [V] ou rejoignez le ravitaillement.",
-        });
+        this.emit(
+          "toast",
+          this.run.downed
+            ? {
+                title: "Chargeur vide",
+                text: "Rampez vers vos coéquipiers. Ils peuvent encore vous relever.",
+              }
+            : {
+                title: "Munitions épuisées",
+                text: this.run.touch
+                  ? "Utilise le couteau ou rejoins le ravitaillement."
+                  : "Passez au couteau [V] ou rejoignez le ravitaillement.",
+              },
+        );
       }
       return;
     }
@@ -872,7 +893,7 @@ export class CombatSystem {
       !vm ||
       vm.busy ||
       this.run.state !== "playing" ||
-      this.run.downed ||
+      !standing(this.run) ||
       this.run.reloadTime > 0 ||
       this.run.meleeTimer > 0 ||
       this.run.throwTimer > 0 ||
@@ -887,7 +908,7 @@ export class CombatSystem {
     if (
       this.run.meleeTimer > 0 ||
       this.run.state !== "playing" ||
-      this.run.downed
+      !standing(this.run)
     )
       return;
     // The hand that throws draws the knife: the grenade leaves it now.
@@ -966,7 +987,7 @@ export class CombatSystem {
       run.throwTimer > 0 ||
       run.player.grenades <= 0 ||
       run.state !== "playing" ||
-      run.downed
+      !standing(run)
     )
       return;
     run.player.grenades--;

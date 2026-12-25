@@ -9,12 +9,40 @@ import * as T from "three";
 export const deathDuration = (enemy) =>
   enemy.model.userData.horde ? CORPSE_TIME : 2.4;
 
-function animateBodyDeath(enemy, dt) {
+const hips = new T.Vector3();
+/** Shot at the edge of an open grave, a body goes back into it. */
+function fallInto(enemy, dt, ground) {
+  const { model, climb } = enemy;
+  if (!enemy.grave) {
+    // Halfway out it lets go at once; standing, once it has come down.
+    let pit = null;
+    if (climb) pit = ground.pitAt(climb.from.x, climb.from.z, 0.1);
+    else if (enemy.deathAge > 0.7 && enemy.deathAge < 1.6) {
+      model.userData.torso?.getWorldPosition(hips);
+      pit = ground.pitAt(hips.x, hips.z, -0.12);
+    }
+    if (!pit) return;
+    enemy.grave = { pit, speed: 0 };
+  }
+  const { pit } = enemy.grave,
+    bottom = 0.12 - pit.depth;
+  if (enemy.deathBaseY <= bottom) return;
+  enemy.grave.speed += 9.8 * dt;
+  const before = enemy.deathBaseY;
+  enemy.deathBaseY = Math.max(bottom, before - enemy.grave.speed * dt);
+  // It slides toward the middle of the hole on its way down.
+  const share = Math.min(1, (before - enemy.deathBaseY) / pit.depth);
+  model.position.x += (pit.x - model.position.x) * share;
+  model.position.z += (pit.z - model.position.z) * share;
+}
+
+function animateBodyDeath(enemy, dt, ground) {
   enemy.deathTime -= dt;
   enemy.deathAge = (enemy.deathAge || 0) + dt;
   const model = enemy.model;
   enemy.deathBaseY ??= model.position.y;
   animateHordeDeath(enemy, dt);
+  if (ground?.pits.length) fallInto(enemy, dt, ground);
   // The last moments sink the corpse through the floor.
   model.position.y =
     enemy.deathBaseY -
@@ -42,8 +70,8 @@ function deathPose(enemy) {
 }
 
 /** Both host simulation and peer interpolation share the same death animation. */
-export function animateDeath(enemy, dt) {
-  if (enemy.model.userData.horde) return animateBodyDeath(enemy, dt);
+export function animateDeath(enemy, dt, ground) {
+  if (enemy.model.userData.horde) return animateBodyDeath(enemy, dt, ground);
   enemy.deathTime -= dt;
   const data = enemy.model.userData,
     pose = (enemy.deathPose ||= deathPose(enemy)),
@@ -151,8 +179,20 @@ export function emergenceDirt(enemy, view) {
   enemy.dirtStage = Math.max(enemy.dirtStage ?? -1, stage);
 }
 
+/** The edge of a grave gives way under the hands that take hold of it. */
+export function climbDirt(enemy, view) {
+  const { climb, model } = enemy,
+    fx = view?.combatEffects;
+  if (!climb || !fx || climb.dirt || model.position.y < -climb.depth * 0.68)
+    return;
+  climb.dirt = true;
+  const { from, to } = climb;
+  soil.set(from.x * 0.7 + to.x * 0.3, 0, from.z * 0.7 + to.z * 0.3);
+  fx.soil(soil, 2, model.scale.y);
+}
+
 /** Blood leaving a fallen body: two pools that spread and meet. */
-export function corpseBlood(enemy, view) {
+export function corpseBlood(enemy, view, ground) {
   const blood = view?.combatEffects?.blood;
   const model = enemy.model;
   const count = enemy.pools ?? 0;
@@ -161,7 +201,8 @@ export function corpseBlood(enemy, view) {
   const chest = model.userData.torso;
   if (!chest) return;
   chest.getWorldPosition(soil);
-  soil.y = 0;
+  if (enemy.grave || ground?.pitAt(soil.x, soil.z)) return;
+  soil.y = ground?.height(soil.x, soil.z) ?? 0;
   blood.pool(soil, (count ? 1.25 : 0.8) * model.scale.y);
   enemy.pools = count + 1;
 }

@@ -1,5 +1,6 @@
 import * as T from "three";
 import { PLAYER_FLAGS } from "../../server/protocol.js";
+import { standing } from "../game/condition.js";
 import { fireHeld } from "../game/input.js";
 
 export const REVIVE_SECONDS = 3;
@@ -59,7 +60,7 @@ export class Rescue {
   nearby() {
     const s = this.session,
       g = s.context;
-    if (g.run.downed || g.run.state !== "playing") return null;
+    if (!standing(g.run) || g.run.state !== "playing") return null;
     const a = { position: g.run.player.position };
     return (
       [...s.players.values()]

@@ -3,6 +3,7 @@ import { LIFE } from "../content/drops.js";
 import { animatePickup, createPickup, restingPlace } from "../maps/drops.js";
 import { reserveCapacity, canStand } from "../logic.js";
 import { flyBile } from "../effects/bile.js";
+import { standing } from "./condition.js";
 import {
   burstPoint,
   clank,
@@ -151,7 +152,7 @@ export class EffectsSystem {
       p.life -= dt;
       animatePickup(p.mesh, this.run.time);
       if (
-        !this.run.downed &&
+        standing(this.run) &&
         p.mesh.position.distanceTo(this.run.player.position) < 1.8
       )
         this.collect(p);
