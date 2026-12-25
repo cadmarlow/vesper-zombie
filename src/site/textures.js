@@ -4,7 +4,7 @@ import { rng } from "../logic.js";
 
 // Architecture is seen at arm's length along whole walls: twice the pixels.
 const LARGE = new Set(
-  "peel tiles lino ceiling formwork render mud masonry cobble limestone ossuary shroud floor stone ashlar plaster concrete metal wood cloth steel".split(
+  "peel tiles lino ceiling formwork render mud masonry cobble limestone ossuary skulls shroud floor stone ashlar plaster concrete metal wood cloth steel".split(
     " ",
   ),
 );

@@ -793,6 +793,15 @@
   top: 17%;
 }
 /* What cannot be done from down there steps back. */
+/* In the grave there is only the camera left, and it goes on recording. */
+.buried #hud > :not(.hud-top-left),
+.buried #hud .wave-line,
+.buried #hud-feedback,
+.buried #touch-controls {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s;
+}
 .crawling .grenade-row,
 .crawling #weapon-slots {
   opacity: 0.25;

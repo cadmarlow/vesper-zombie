@@ -1,11 +1,12 @@
 import abbey from "./abbey.js";
 import annex from "./annex.js";
 import machines from "./machines.js";
+import remains from "./remains.js";
 import shapes from "./shapes.js";
 import ward from "./ward.js";
 import yard from "./yard.js";
 
-const BOUNDS = { abbey, annex, machines, ward, yard };
+const BOUNDS = { abbey, annex, machines, remains, ward, yard };
 
 /** Bounds of the props of a file, with the shapes measured in shapes.js. */
 const measured = (file) =>
@@ -24,5 +25,5 @@ const kit = (...files) => ({
 /** Props a map can place, with what they occupy. */
 export const KITS = {
   ward: kit("ward", "annex"),
-  abbey: kit("abbey", "yard", "machines"),
+  abbey: kit("abbey", "yard", "remains", "machines"),
 };

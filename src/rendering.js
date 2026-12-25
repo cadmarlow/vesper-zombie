@@ -224,6 +224,32 @@ export const cinematicShader = {
       float alpha=1.-smoothstep(.3,1.25,length(n)*(1.+1.5*torn));
       return vec3(n*alpha,alpha);
     }
+    // The twins of grains and buried in gpu/film.js.
+    vec3 grains(vec2 p){
+      vec2 cell=floor(p),at=p-cell;
+      float near=9.,next=9.,own=0.;
+      for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+        vec2 k=vec2(float(x),float(y)),id=cell+k;
+        float d=length(k+.1+.8*vec2(draw(id+2.3),draw(id+11.9))-at);
+        if(d<near){next=near;near=d;own=draw(id+5.1);}else next=min(next,d);
+      }
+      return vec3(near,next-near,own);
+    }
+    vec3 buried(vec3 c,vec2 p,float earth){
+      vec2 q=mat2(.82,-.57,.57,.82)*p+.09*(vec2(stains(p*8.),stains(p*8.+19.))-.5);
+      vec3 clod=grains(q*3.6),lump=grains(q*10.+.2*vec2(stains(q*26.),stains(q*26.+7.)));
+      float grit=stains(q*58.)*.5+stains(q.yx*131.+3.)*.32+stains(q*263.)*.18;
+      float far=smoothstep(.05,1.,length(p)),due=earth*1.18;
+      float a=smoothstep(0.,.16,due-(1.-far)*.5-clod.z*.5);
+      float b=smoothstep(0.,.1,due-(1.-far)*.45-lump.z*.5-.02);
+      float torn=(lump.z-.5)*.22+(grit-.5)*.34;
+      float cover=max(smoothstep(0.,.07,a*.98-clod.x+torn),smoothstep(0.,.1,b*.9-lump.x+torn*.5));
+      cover=max(cover,smoothstep(.86,1.,earth));
+      float heap=(.36+.64*smoothstep(-.05,.5,lump.y+.5*grit-.2))*(.55+.45*lump.z)*(.7+.3*clod.z);
+      vec3 soil=vec3(.2,.155,.115)*heap*(.25+1.3*grit);
+      soil=mix(soil,vec3(.3,.27,.235)*(.5+.7*grit),step(.95,lump.z)*(1.-smoothstep(.2,.32,lump.x)));
+      return mix(c,soil*(1.-smoothstep(.5,.95,earth)),cover);
+    }
     void main(){
       vec3 c;
       float aspect = texel.y / texel.x;
@@ -330,14 +356,7 @@ export const cinematicShader = {
         float lost=step(1.-loss*.12,draw(block*.071+mod(floor(time*.024),61.)));
         c=mix(c,vec3(dot(c,vec3(.3,.55,.15)))*vec3(.72,1.02,.95)+.02*loss,lost*.85);
       }
-      // The twin of buried() in gpu/film.js.
-      if(earth>.001){
-        float lumps=stains(p*7.+3.)*.5+stains(p*19.)*.3+stains(p*53.)*.2;
-        float level=(1.-smoothstep(.08,.95,d))*.5+lumps*.5;
-        float cover=smoothstep(level-.05,level+.05,earth*1.1-.05);
-        vec3 soil=vec3(.2,.155,.115)*(.45+.9*stains(p*91.))*(1.-smoothstep(.5,.95,earth));
-        c=mix(c,soil,cover);
-      }
+      if(earth>.001)c=buried(c,p,earth);
       gl_FragColor=vec4(max(c,0.),1.);
     }
   `,

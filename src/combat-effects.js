@@ -693,8 +693,8 @@ export class CombatEffects {
         onset: 0.02,
       });
   }
-  /** Clods and fine earth that come down from an edge. */
-  pour(point, count) {
+  /** Clods and fine earth that come down from an edge, round whoever looks. */
+  pour(point, count, eyes) {
     const {
       dust,
       chips: [, color, size],
@@ -705,9 +705,16 @@ export class CombatEffects {
         point.y + spread(0.05),
         point.z + spread(0.22),
       );
+      // A clod a finger away from the lens is only a flat polygon.
+      const off = Math.hypot(from.x - eyes.x, from.z - eyes.z);
+      if (off < 0.2) {
+        const out = between(0.2, 0.34) / Math.max(off, 1e-3);
+        from.x = eyes.x + (from.x - eyes.x) * out;
+        from.z = eyes.z + (from.z - eyes.z) * out;
+      }
       this.after(between(0, 0.45), () => {
         this.chips.add(from, spread(0.3), between(-1.2, 0), spread(0.3), {
-          size: size * between(0.5, 3.2),
+          size: size * between(0.4, 2.1),
           color,
           bounce: 0.08,
           life: 30,

@@ -1,4 +1,4 @@
-# The mass grave: open pits, thrown-up earth, coffins, the cart of the dead and
+# The mass grave: thrown-up earth, coffins, the cart of the dead and
 # the tools that were left behind when the diggers ran.
 import math, random
 import numpy as np
@@ -10,7 +10,6 @@ from craft import M, TAU, Skin, bloodied, done, drop_faces, engrave, grimed, hol
 from fabric import creased, drape, tuck
 from graves import Weather, axes, bites, box2, disc, dome, grain, roll, slab, step
 from joinery import bar, beam, snapped
-from plants import Tubes
 from stone import build, chip, gather, rock, stain, tint_faces, uv_box, uv_grain
 
 NEEDS = ("graves", "plants", "fabric")
@@ -81,55 +80,6 @@ def rope_over(heap, points, r=0.011, slot="burlap.rope", lift=0.012, sides=5):
     for _ in range(2):
         pts = [pts[0]] + [Vector((q.x, q.y, max(q.z, (a.z + q.z + b.z) / 3))) for a, q, b in zip(pts, pts[1:], pts[2:])] + [pts[-1]]
     return f.tube(M(slot), pts, r, sides)
-
-
-def grave_open():
-    """Open grave: a ragged rim of thrown-up earth round a hole without end.
-    The ground of the map is flat, so the walls sink into plain black."""
-    random.seed("grave-open")
-    heap = Heap((1.16, 1.72), 0.0155, 0.5)
-    X, Y = heap.x, heap.y
-    q = np.stack([X, Y, 0 * X], axis=-1)
-    s = box2(X, Y, 0, 0, 0.5, 1.05, 0.07) + 0.06 * clay.fbm(q * 2.7, 2, 3) + 0.022 * clay.noise3(q * 9, 5)
-    a = np.arctan2(Y / 1.05, X / 0.5)
-    around = clay.noise3(np.stack([np.cos(a) * 1.4, np.sin(a) * 1.4, 0 * a], axis=-1), 2)
-    H = 0.235 + 0.07 * around + 0.07 * np.clip(-X / 0.5, 0, 1)
-    # The front end was trodden down by what came out of it.
-    H *= 1 - 0.5 * step(-Y - 0.86, 0.4) * step(0.45 - np.abs(X + 0.05), 0.3)
-    wide = 0.4 + 0.1 * around
-    out = np.clip((s - 0.09) / wide, 0, 1)
-    h = np.where(s > 0.07, H * (1 - out * out * (3 - 2 * out)), H * np.clip((s + 0.05) / 0.12, 0, 1) ** 0.55)
-    earth = heap.mesh(h, "mud.dark", 2300, 4.0)
-    hole = lambda x, y: max(abs(x) - 0.5, abs(y) - 1.05)
-    dark = lambda c: max(0, min(1, (0.21 - c.z) / 0.17)) ** 0.8 if hole(c.x, c.y) < 0.035 else 0.0
-    tones(earth, dark)
-    stain(earth, lambda c: 0.5 * max(0, 0.35 + noise.noise(c * 2.6)))
-    floor = build([(-0.62, -1.17, 0.012), (0.62, -1.17, 0.012), (0.62, 1.17, 0.012), (-0.62, 1.17, 0.012)], [[0, 1, 2, 3]], M("steel.pit"))
-    parts = [earth, hollow(floor)]
-    # Roots cut by the spade hang out of the walls.
-    t = Tubes("bark.dead")
-    for k in range(15):
-        side = random.choice((-1, 1))
-        if k < 11:
-            root, d = Vector((side * 0.56, rand(-0.95, 0.95), rand(0.1, 0.2))), Vector((-side, rand(-0.6, 0.6), 0.1))
-        else:
-            root, d = Vector((rand(-0.4, 0.4), 1.12, rand(0.1, 0.18))), Vector((rand(-0.6, 0.6), -1, 0.1))
-        pts, r, p = [], rand(0.004, 0.011), root
-        for i in range(5):
-            pts.append(p.copy())
-            d = (d + Vector((rand(-0.35, 0.35), rand(-0.35, 0.35), -0.32))).normalized()
-            p = p + d * rand(0.05, 0.1)
-            p.z = max(p.z, 0.02)
-        t.add(pts, [r * (1 - 0.18 * i) for i in range(5)], 3, tip=True, tone=0.25)
-    parts.append(t.done())
-    parts += pebbles(heap, 26, (1.0, 1.5))
-    # The bearers' ropes still run down into it, and their board is across.
-    parts.append(rope_over(heap, [(1.1, 0.52), (0.86, 0.4), (0.66, 0.44), (0.44, 0.4), (0.4, 0.38)]))
-    parts.append(rope_over(heap, [(-1.12, -0.32), (-0.98, -0.52), (-0.72, -0.44), (-0.5, -0.5), (-0.42, -0.47)]))
-    plank = beam(M("oldwood.dark"), (1.72, 0.2, 0.034), b=0.005, warp=0.02, cuts=3)
-    snapped(plank, 1, 0.05)
-    parts.append(f.place(plank, (0.06, 0.8, 0.305), (3, -2.5, 7)))
-    return done(gather(parts), "grave-open", ao=0.3, samples=32)
 
 
 def dead_hand(at, rot, side=1, grip=0.9, arm=0.24, slot="flesh.dead", triangles=430):
@@ -688,7 +638,6 @@ def cart():
 
 
 PROPS = {
-    "grave-open": grave_open,
     "dirt-mound": dirt_mound,
     "coffin-a": coffin_a,
     "coffin-b": coffin_b,

@@ -29,7 +29,7 @@ class Sheet {
  * The opening of a grave in the grid of a terrain: which squares it takes, and
  * two outlines turning the same way, along those squares and along the hole.
  */
-function mouth({ x, z, yaw, w, d }, { x1, z1, step }) {
+function mouth({ x, z, yaw, w, d }, { origin, side }) {
   const c = Math.cos(yaw),
     s = Math.sin(yaw);
   const place = (u, v) => [x + u * c + v * s, z - u * s + v * c];
@@ -47,23 +47,18 @@ function mouth({ x, z, yaw, w, d }, { x1, z1, step }) {
     return list;
   };
   const inner = around(w / 2, d / 2, 3, 6).map(([u, v]) => place(u, v));
-  const spread = (k, origin, out) => {
-    const values = inner.map((p) => (p[k] - origin) / step);
-    return out < 0
-      ? Math.floor(Math.min(...values) - 0.12)
-      : Math.ceil(Math.max(...values) + 0.12);
-  };
-  const [i1, i2, j1, j2] = [
-    spread(0, x1, -1),
-    spread(0, x1, 1),
-    spread(1, z1, -1),
-    spread(1, z1, 1),
-  ];
-  const cx = x1 + ((i1 + i2) / 2) * step,
-    cz = z1 + ((j1 + j2) / 2) * step;
+  const [[i1, i2], [j1, j2]] = [0, 1].map((k) => {
+    const squares = inner.map((p) => (p[k] - origin[k]) / side[k]);
+    return [
+      Math.floor(Math.min(...squares) - 0.12),
+      Math.ceil(Math.max(...squares) + 0.12),
+    ];
+  });
+  const cx = origin[0] + ((i1 + i2) / 2) * side[0],
+    cz = origin[1] + ((j1 + j2) / 2) * side[1];
   const outer = around(
-    ((i2 - i1) / 2) * step,
-    ((j2 - j1) / 2) * step,
+    ((i2 - i1) / 2) * side[0],
+    ((j2 - j1) / 2) * side[1],
     i2 - i1,
     j2 - j1,
   ).map(([u, v]) => [cx + u, cz + v]);
@@ -217,9 +212,13 @@ export class Shell {
     const x = (k) => x1 + ((x2 - x1) * k) / nx,
       z = (k) => z1 + ((z2 - z1) * k) / nz;
     // Open graves: the squares they touch are drawn as a ring around the hole.
+    const grid = {
+      origin: [x1, z1],
+      side: [(x2 - x1) / nx, (z2 - z1) / nz],
+    };
     const holes = this.plan.pits
       .filter((pit) => pit.x > x1 && pit.x < x2 && pit.z > z1 && pit.z < z2)
-      .map((pit) => mouth(pit, { x1, z1, step }));
+      .map((pit) => mouth(pit, grid));
     const dug = (i, j) =>
       holes.some((h) => i >= h.i1 && i < h.i2 && j >= h.j1 && j < h.j2);
     // One vertex per corner and cell of the level: neighbours share them.

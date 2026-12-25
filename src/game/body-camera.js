@@ -195,6 +195,12 @@ export class BodyCamera {
         )
         .normalize();
     }
+    // Hands on the harness: in a grave the lamp swings to whoever pulls at it.
+    const face = run.burial?.face;
+    if (face?.pull)
+      dir
+        .lerp(point.copy(face.position).sub(cam.position).normalize(), 0.7)
+        .normalize();
     this.beam.lerp(dir, 1 - Math.exp(-dt * (aim ? 29 : 13))).normalize();
     lamp.position
       .copy(cam.position)
@@ -253,7 +259,7 @@ export class BodyCamera {
       power *
       strong *
       (1 - this.impact * 0.3) *
-      (1 - body * 0.72) *
+      (1 - body * (grave ? 0.2 : 0.72)) *
       ((world.echo ?? 1) * (4.4 / (1 + reach * reach * 0.03)));
     if (gpu) {
       // The meter in the image adapts by itself; only spare the highlights

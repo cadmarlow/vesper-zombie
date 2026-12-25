@@ -5,7 +5,7 @@ const CELL = 2;
 const MATTER = new Map(
   Object.entries({
     plaster:
-      "paint render panels plaster concrete formwork screed bone ossuary wax",
+      "paint render panels plaster concrete formwork screed bone ossuary skulls wax",
     ceramic: "tiles tilefloor ceramic",
     stone: "slate cobble masonry ashlar limestone stone",
     metal: "painted steel iron rust brass metal",

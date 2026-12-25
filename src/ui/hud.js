@@ -35,6 +35,7 @@ export function createHUD() {
     const ward = map.mission ? h.mapStatus : null;
     reliquary(h.reliquary);
     document.body.classList.toggle("locked", !!document.pointerLockElement);
+    document.body.classList.toggle("buried", !!h.buried);
     $("#record-time").textContent = timecode(h.time);
     $("#hud-map").textContent = [map.short, h.sector?.toUpperCase()]
       .filter(Boolean)

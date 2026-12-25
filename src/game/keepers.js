@@ -247,6 +247,8 @@ export class Keepers {
     this.bodies = [];
     /** Metres between the lens and the nearest face. */
     this.nearest = Infinity;
+    /** The face that came out last, and how much it draws the lamp. */
+    this.face = { position: new T.Vector3(), pull: 0 };
   }
   get detail() {
     return this.run.touch || this.run.settings.quality === "low"
@@ -286,6 +288,7 @@ export class Keepers {
     const { r, y, f } = this.grave.within(lens),
       held = [r, y, f];
     this.nearest = Infinity;
+    this.face.pull = 0;
     for (const body of this.bodies) {
       const { part, model, motion, hands } = body;
       if (t < part.from) continue;
@@ -320,6 +323,11 @@ export class Keepers {
         this.nearest,
         head.getWorldPosition(eye).distanceTo(lens),
       );
+      const pull = ramp(t, part.from + 0.1, part.from + 0.35);
+      if (pull > 0) {
+        this.face.position.copy(eye);
+        this.face.pull = pull;
+      }
     }
   }
   /** The earth gives way, and what was behind it is heard. */

@@ -243,14 +243,44 @@ fn sprayLens(p:vec2f,scale:f32,share:f32,age:f32,seed:f32)->vec3f{
  let alpha=1.-smoothstep(.3,1.25,length(n)*(1.+1.5*torn_));
  return vec3f(n*alpha,alpha);
 }
-// Earth thrown on the glass: it holds at the edges first, then closes over the
-// centre, and nothing lights it any more.
+// The lump of a heap a point falls in: how near its middle, how far from the
+// next one, and a number of its own.
+fn grains(p:vec2f)->vec3f{
+ let cell=floor(p);
+ let at=p-cell;
+ var near=9.;
+ var next=9.;
+ var own=0.;
+ for(var y=-1;y<=1;y++){
+  for(var x=-1;x<=1;x++){
+   let k=vec2f(f32(x),f32(y));
+   let id=cell+k;
+   let d=length(k+.1+.8*vec2f(mottling(id+2.3),mottling(id+11.9))-at);
+   if(d<near){next=near;near=d;own=mottling(id+5.1);}else{next=min(next,d);}
+  }
+ }
+ return vec3f(near,next-near,own);
+}
+// Earth thrown on the glass, clod after clod: it holds at the edges first, then
+// closes over the centre, and nothing lights it any more.
 fn buried(c:vec3f,p:vec2f,earth:f32)->vec3f{
- let lumps=stains(p*7.+3.)*.5+stains(p*19.)*.3+stains(p*53.)*.2;
- let level=(1.-smoothstep(.08,.95,length(p)))*.5+lumps*.5;
- let cover=smoothstep(level-.05,level+.05,earth*1.1-.05);
- let soil=vec3f(.032,.021,.013)*(.35+1.1*stains(p*91.))*(1.-smoothstep(.5,.95,earth));
- return mix(c,soil,cover);
+ let warp=vec2f(stains(p*8.),stains(p*8.+19.))-.5;
+ let q=vec2f(.82*p.x+.57*p.y,.82*p.y-.57*p.x)+.09*warp;
+ let clod=grains(q*3.6);
+ let lump=grains(q*10.+.2*vec2f(stains(q*26.),stains(q*26.+7.)));
+ let grit=stains(q*58.)*.5+stains(q.yx*131.+3.)*.32+stains(q*263.)*.18;
+ let far=smoothstep(.05,1.,length(p));
+ let due=earth*1.18;
+ let a=smoothstep(0.,.16,due-(1.-far)*.5-clod.z*.5);
+ let b=smoothstep(0.,.1,due-(1.-far)*.45-lump.z*.5-.02);
+ let ragged=(lump.z-.5)*.22+(grit-.5)*.34;
+ var cover=max(smoothstep(0.,.07,a*.98-clod.x+ragged),smoothstep(0.,.1,b*.9-lump.x+ragged*.5));
+ cover=max(cover,smoothstep(.86,1.,earth));
+ let heap=(.36+.64*smoothstep(-.05,.5,lump.y+.5*grit-.2))*(.55+.45*lump.z)*(.7+.3*clod.z);
+ var soil=vec3f(.034,.022,.0135)*heap*(.25+1.3*grit);
+ let stone=step(.95,lump.z)*(1.-smoothstep(.2,.32,lump.x));
+ soil=mix(soil,vec3f(.075,.06,.046)*(.5+.7*grit),stone);
+ return mix(c,soil*(1.-smoothstep(.5,.95,earth)),cover);
 }
 fn stroke(d:f32,w:f32,px:f32)->f32{
  return 1.-smoothstep(w*.5,w*.5+px,abs(d));

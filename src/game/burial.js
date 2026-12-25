@@ -119,6 +119,7 @@ export class BurialSystem {
     this.move(dt, scene);
     this.keepers.update(dt, t, this.view.camera.position);
     scene.nearest = this.keepers.nearest;
+    scene.face = this.keepers.face;
     this.film(scene);
     this.commands.holdWeapon(dt);
     if (t >= SCENE.end) this.finish();
@@ -217,8 +218,9 @@ export class BurialSystem {
   }
   /** Clods that come down from the edge. */
   trickle([r, y, f], count) {
-    const { grave } = this.run.burial;
-    this.view.combatEffects?.pour(grave.at(r, y, f, spot).clone(), count);
+    const { camera, combatEffects } = this.view,
+      from = this.run.burial.grave.at(r, y, f, spot).clone();
+    combatEffects?.pour(from, count, camera.position);
   }
   finish() {
     const { run } = this,

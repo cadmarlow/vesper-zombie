@@ -114,7 +114,8 @@ const lift = (top, floor) =>
 
 export async function save(s, name, layers, { out, sizes, gain = 1 }) {
   const { color, height, rough, blue, reach, strength, floor = FLOOR } = layers;
-  const [nx, ny, nz] = normals(s, height, layers.gain ?? gain);
+  // Heights that do not stand on the sheet bring their own normals.
+  const [nx, ny, nz] = layers.normal ?? normals(s, height, layers.gain ?? gain);
   const ao = layers.ao ?? occlusion(s, height, reach, strength);
   fs.mkdirSync(path.dirname(path.join(out, name)), { recursive: true });
   const report = [];

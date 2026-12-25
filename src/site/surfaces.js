@@ -167,6 +167,8 @@ export const SURFACES = {
   },
   bone: { set: "bone", metres: 0.3, edge: 0x9a8a63, rub: 0.4, dust: 0.6 },
   ossuary: { set: "ossuary", metres: 1, edge: 0x9a8a63, rub: 0, dust: 0.3 },
+  // Four skulls on a sheet: each knows its place on it.
+  skulls: { set: "skulls", metres: 1, edge: 0x9a8a63, rub: 0, dust: 0.3 },
   wax: { set: "wax", metres: 0.3, edge: 0xb7a57d, rub: 0.2, dust: 0.3 },
   bark: {
     porous: true,

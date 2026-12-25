@@ -623,6 +623,179 @@ const SOUNDS = {
     },
   },
   ...COMBAT,
+  // A body in heavy clothes, close to the ear: it jumps, lands, wriggles.
+  cloth: {
+    takes: 4,
+    peak: 0.6,
+    make(random) {
+      const seconds = random.range(0.34, 0.6),
+        out = tape(seconds + 0.15),
+        rub = wander(random, 34),
+        fold = wander(random, 11);
+      const level = (t) =>
+        ramp(t, 0, 0.05) * (1 - t / seconds) ** 1.5 * (0.35 + rub(t));
+      air(out, random, {
+        seconds,
+        kind: "band",
+        q: 0.9,
+        level: (t) => level(t) * fold(t) * 1.4,
+        hz: (t) => 700 + 2300 * fold(t),
+      });
+      air(out, random, {
+        seconds,
+        level: (t) => 0.7 * level(t),
+        hz: (t) => 240 + 260 * fold(t + 3),
+      });
+      // Buckles and pouches follow a little later.
+      for (let i = 0; i < 3; i++)
+        strike(
+          out,
+          random.range(0.04, 0.24),
+          body(random, 1500, 5200, 4, 0.05, 1.8),
+          random.range(0.02, 0.07),
+          random,
+        );
+      return out;
+    },
+  },
+  // Somebody who can no longer stand pulls themselves along the ground.
+  drag: {
+    takes: 4,
+    peak: 0.7,
+    make(random) {
+      const seconds = random.range(0.75, 1.05),
+        out = tape(seconds + 0.3),
+        catches = wander(random, 21),
+        weight = wander(random, 5);
+      const pull = (t) =>
+        Math.sin(Math.PI * Math.min(1, t / seconds) ** 0.7) ** 1.2;
+      air(out, random, {
+        seconds,
+        level: (t) => pull(t) * (0.4 + 0.8 * catches(t)),
+        hz: (t) => 260 + 520 * weight(t),
+      });
+      air(out, random, {
+        seconds,
+        kind: "band",
+        q: 1.3,
+        level: (t) => 0.32 * pull(t) * catches(t + 2),
+        hz: (t) => 1500 + 1700 * weight(t + 1),
+      });
+      grit(out, random, 90, seconds, 0.22, [900, 5200]);
+      strike(out, 0.02, [[random.range(66, 84), 0.14, 1]], 0.5, random);
+      return out;
+    },
+  },
+  // Something comes out of a wall of earth, all at once.
+  burst: {
+    takes: 3,
+    peak: 0.95,
+    make(random) {
+      const out = tape(1.9);
+      strike(
+        out,
+        0,
+        [
+          [random.range(44, 56), 0.34, 1],
+          [random.range(74, 96), 0.2, 0.8],
+          [random.range(150, 190), 0.1, 0.4],
+        ],
+        1.1,
+        random,
+      );
+      const tear = wander(random, 40);
+      air(out, random, {
+        seconds: 0.55,
+        level: (t) => 1.5 * Math.exp(-t * 8) * (0.5 + tear(t)),
+        hz: (t) => 420 + 1700 * Math.exp(-t * 14),
+      });
+      // Roots snap one after the other.
+      for (let i = 0; i < 7; i++) {
+        const at = random() ** 1.3 * 0.5;
+        strike(
+          out,
+          at,
+          body(random, random.range(420, 900), 5400, 7, 0.05, 1.9),
+          random.range(0.2, 0.62),
+          random,
+        );
+        air(out, random, {
+          at,
+          seconds: 0.02,
+          level: (t) => 0.7 * Math.exp(-t * 320),
+          hz: () => 7000,
+        });
+      }
+      // What it pushed out of its way rains down.
+      grit(out, random, 260, 1.7, 0.34, [380, 2900]);
+      for (let i = 0; i < 16; i++)
+        strike(
+          out,
+          0.12 + random() ** 1.4 * 1.4,
+          [[random.range(110, 260), 0.05, 1]],
+          random.range(0.05, 0.24),
+          random,
+        );
+      return out;
+    },
+  },
+  // Spadefuls that close over the microphone. Each takes some of the world
+  // away; after the last one there is only the blood in the ears.
+  bury: {
+    takes: 1,
+    peak: 0.95,
+    make(random) {
+      const seconds = 2.6,
+        out = tape(seconds);
+      const falls = [0.03, 0.27, 0.46, 0.66, 0.85, 1.04, 1.27];
+      falls.forEach((at, k) => {
+        // Under more and more earth, the next one is duller.
+        const over = k / (falls.length - 1),
+          dull = 1 - 0.86 * over ** 0.7;
+        strike(
+          out,
+          at,
+          [
+            [random.range(48, 62), 0.3, 1],
+            [random.range(84, 112), 0.16, 0.7],
+          ],
+          0.75 + 0.45 * over,
+          random,
+        );
+        air(out, random, {
+          at,
+          seconds: 0.5,
+          level: (t) =>
+            (1.35 - 0.4 * over) * ramp(t, 0, 0.012) * Math.exp(-t * 11),
+          hz: (t) => 160 + 2900 * dull * Math.exp(-t * 9),
+        });
+        for (let i = 0; i < 46 * dull; i++) {
+          const late = at + random() ** 1.6 * 0.42,
+            length = random.range(0.004, 0.013),
+            hz = random.range(260, 700 + 3800 * dull),
+            gain = 0.34 * dull * random.range(0.3, 1);
+          air(out, random, {
+            at: late,
+            seconds: length,
+            kind: "band",
+            q: 1.5,
+            level: (t) => gain * Math.sin((Math.PI * t) / length),
+            hz: () => hz,
+          });
+        }
+      });
+      // The weight settles.
+      const settle = wander(random, 7);
+      air(out, random, {
+        at: 0.9,
+        seconds: 1.6,
+        level: (t) =>
+          0.9 * ramp(t, 0, 0.3) * (1 - t / 1.6) ** 1.4 * (0.4 + settle(t)),
+        hz: () => 130,
+      });
+      return out;
+    },
+  },
 };
 
 const manifest = {};

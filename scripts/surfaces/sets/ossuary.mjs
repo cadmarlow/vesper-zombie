@@ -1,245 +1,58 @@
 // Wall of an ossuary: the ends of long bones stacked in courses, the way monks
 // did it. Knees, hips, shins, shoulders, snapped shafts, and smaller bones
-// pushed into what was left. Every bone is shaped on its own, then the heap is
-// shaken until they hold each other.
-import { clamp, hash, mix, random, step } from "../sheet.mjs";
+// pushed into what was left. Each is sculpted whole (relics.mjs), leans its
+// own way, and the heap is shaken until they hold each other.
+import { ENDS } from "../relics.mjs";
 import { patchwork, scan } from "../scan.mjs";
+import { wall } from "../sculpt.mjs";
+import { clamp, hash, mix, random, step } from "../sheet.mjs";
 
 export const metres = 1;
-/** The heights that shape the walls themselves (scripts/decor/abbey). */
-export const relief = { file: "../decor/abbey/ossuary.png", deep: 62 };
+/** The heights that shape the walls themselves (scripts/decor/remains). */
+export const relief = { file: "../decor/remains/ossuary.png", deep: 78 };
+/** Past this depth, in millimetres, there is only the dark. */
+const LOW = -58;
 
-const OUT = -99;
-// How far inside an ellipse, in millimetres; negative outside.
-const oval = (u, v, a, b) =>
-  (1 - Math.sqrt((u / a) ** 2 + (v / b) ** 2)) * Math.min(a, b);
-const turned = (u, v, t) => {
-  const c = Math.cos(t),
-    s = Math.sin(t);
-  return [u * c + v * s, v * c - u * s];
-};
-// Smooth union, k in millimetres.
-const melt = (a, b, k) => {
-  const t = clamp(0.5 + (0.5 * (a - b)) / k);
-  return mix(b, a, t) + k * t * (1 - t);
-};
-// Border of a bone: how high it stands at a depth `d` inside its outline.
-const round = (d, radius, high, p = 2.3) =>
-  d <= 0 ? OUT : high * (1 - (1 - Math.min(1, d / radius)) ** p) ** (1 / p);
-const bump = (u, v, a, b) => Math.exp(-((u / a) ** 2) - (v / b) ** 2);
-
-// Every shape gives a height in millimetres. `discs` (x, y, radius) is the
-// room it takes, `k` its own luck.
-const SHAPES = {
-  // Knee end of a femur: two runners joined by the groove of the kneecap.
-  condyles: {
-    discs: [
-      [-21, 0, 19],
-      [21, 0, 19],
-      [-20, -16, 14],
-      [20, -14, 14],
-      [0, 14, 17],
-    ],
-    at(u, v, k) {
-      const [a, b] = turned(u + 20.5, v + 2, 0.13),
-        [c, d] = turned(u - 20.5, v + 1, -0.17);
-      const left = oval(a, b, 18 + 2 * k, 31.5),
-        right = oval(c, d, 19.5 - 2 * k, 28.5 + 2 * k),
-        front = oval(u, v - 14, 35, 17.5);
-      const h = round(melt(melt(left, right, 3), front, 6), 17, 27);
-      if (h < 0) return OUT;
-      return (
-        h +
-        5.5 * bump(a, b + 5, 13, 22) +
-        4.8 * bump(c, d + 4, 14, 20) -
-        5 * bump(u, v - 17, 10, 15) -
-        3.5 * bump(Math.abs(u) - 39, v - 3, 4, 6)
-      );
-    },
-  },
-  // Hip end: a ball with the pit of its ligament, the neck, a rough horn.
-  head: {
-    discs: [
-      [-21, 2, 23.5],
-      [3, 0, 16],
-      [25, 0, 19],
-      [28, -13, 11],
-    ],
-    at(u, v, k) {
-      const ball = 1 - ((u + 21) / 24.5) ** 2 - ((v - 2) / 24.5) ** 2;
-      const neck = round(oval(u - 3, v, 28, 16), 13, 17),
-        horn = round(
-          melt(
-            oval(u - 25, v + 1, 18, 22 + 3 * k),
-            oval(u - 27, v + 13, 13, 12),
-            6,
-          ),
-          12,
-          23,
-        );
-      let h = Math.max(neck, OUT);
-      if (horn > 0) h = h > 0 ? melt(h, horn, 5) : horn;
-      if (ball > 0) {
-        const top = 9 + 27 * Math.sqrt(ball);
-        h = h > 0 ? melt(h, top, 3) : top;
-        h -= 4.6 * bump(u + 24, v + 1.5, 3.8, 4.6);
-      }
-      return h;
-    },
-  },
-  // Top of a shin: two shallow saucers, the spines, the bump of the tendon.
-  plateau: {
-    discs: [
-      [-19, 0, 20.5],
-      [19, 0, 20.5],
-      [0, 5, 22],
-      [0, 20, 10],
-    ],
-    at(u, v, k) {
-      const d = melt(
-        melt(
-          oval(u + 17, v + 1, 23, 24.5),
-          oval(u - 17, v + 1, 23, 22 + 2 * k),
-          5,
-        ),
-        oval(u, v - 12, 22, 17),
-        6,
-      );
-      const h = round(d, 9, 25, 2.6);
-      if (h < 0) return OUT;
-      const side = Math.abs(u);
-      return (
-        h -
-        5 * bump(side - 18.5, v + 1, 11, 14) +
-        5.5 * bump(side - 4.5, v + 1, 3, 6) -
-        2.6 * bump(u, v - 10, 7, 5) -
-        3 * step(8, 27, v)
-      );
-    },
-  },
-  // Shoulder: a flattened ball, its two knobs and the gutter between them.
-  shoulder: {
-    discs: [
-      [-8, 0, 23],
-      [15, 6, 14],
-      [14, -9, 13],
-    ],
-    at(u, v, k) {
-      const ball = 1 - ((u + 8) / 24.5) ** 2 - (v / 24) ** 2;
-      const knobs = round(
-        melt(
-          oval(u - 17, v - 8, 14, 14 + 2 * k),
-          oval(u - 14, v + 12, 12, 10),
-          2.5,
-        ),
-        9,
-        21,
-      );
-      if (ball <= 0) return knobs;
-      const top = 6 + 23 * Math.sqrt(ball);
-      return knobs > 0 ? melt(top, knobs, 2.5) : top;
-    },
-  },
-  // Elbow: a spool, and the button beside it.
-  elbow: {
-    discs: [
-      [-17, 0, 13],
-      [2, 0, 11],
-      [19, 0, 12.5],
-    ],
-    at(u, v, k) {
-      const wide = 13 - 2.6 * Math.cos((u + 17) / 5.6) * (u < 9 ? 1 : 0);
-      const spool = round(
-          Math.min(wide - Math.abs(v), 31 - Math.abs(u + 1)),
-          12,
-          20 + 3 * k,
-        ),
-        button = 1 - ((u - 18.5) / 13) ** 2 - (v / 13) ** 2;
-      if (button <= 0) return spool;
-      const top = 6 + 17 * Math.sqrt(button);
-      return spool > 0 ? melt(spool, top, 3) : top;
-    },
-  },
-  // Ankle end of a shin: a hollow square and its peg.
-  ankle: {
-    discs: [
-      [-7, 0, 20],
-      [10, 0, 19],
-      [27, -3, 9],
-    ],
-    at(u, v, k) {
-      const box = Math.hypot(Math.abs(u) * 0.94, v) * 0.5,
-        square = 0.5 * Math.max(Math.abs(u) * 1.02, Math.abs(v) * 1.15);
-      const h = round(23 - box - square, 8, 22, 2.4),
-        peg = round(oval(u - 27, v + 3, 9.5, 11 + k), 7, 27);
-      if (h < 0) return peg;
-      const face = h - 5 * bump(u, v, 14, 11);
-      return peg > 0 ? melt(face, peg, 2) : face;
-    },
-  },
-  // Snapped in the middle: a ring of hard bone around the hollow.
-  shaft: {
-    discs: [[0, 0, 15]],
-    at(u, v, k) {
-      const a = Math.atan2(v, u),
-        r = Math.hypot(u / 1.08, v) + 0.8 * Math.sin(a * 3 + k * 9);
-      if (r > 15) return OUT;
-      const snap =
-        4 * Math.sin(a * 2 + k * 40) + 1.6 * Math.sin(a * 7 + k * 71);
-      return r < 8 + 0.7 * Math.sin(a * 4 + k * 23)
-        ? 2
-        : 25 + snap - 4 * step(12.2, 15, r) ** 2;
-    },
-  },
-  // Wrist, heel, end of a rib: whatever was small enough to be wedged in.
-  knob: {
-    discs: [
-      [-5, 0, 10],
-      [7, 0, 9],
-    ],
-    at(u, v, k) {
-      return round(
-        melt(oval(u + 5, v, 11.5, 11.5), oval(u - 7, v + 2 * k, 10, 9), 4),
-        9,
-        15,
-        2.1,
-      );
-    },
-  },
-};
+// What each course is made of, and what is pushed into the holes.
 const COURSE = [
-  ["condyles", 0.36],
-  ["head", 0.23],
-  ["plateau", 0.19],
+  ["knee", 0.42],
+  ["hip", 0.2],
+  ["shin", 0.2],
   ["shoulder", 0.12],
-  ["elbow", 0.05],
-  ["ankle", 0.05],
+  ["elbow", 0.06],
 ];
 const FILL = [
-  ["knob", 0.55],
-  ["shaft", 0.3],
-  ["elbow", 0.15],
+  ["knob", 0.5],
+  ["shaft", 0.34],
+  ["elbow", 0.16],
 ];
 const pick = (table, luck) => {
   for (const [name, share] of table) if ((luck -= share) < 0) return name;
   return table[0][0];
 };
+/** Room taken by each bone, in millimetres. */
+const ROOM = Object.fromEntries(
+  Object.entries(ENDS).map(([name, { discs }]) => [
+    name,
+    discs.map((disc) => disc.map((v) => v * 10)),
+  ]),
+);
 
 /** Lays the courses, then shakes them until nobody stands in anybody. */
 function stack(wide, tall, seed, base) {
   const r = random(seed),
     bell = () => (r() + r() + r() - 1.5) / 0.87;
-  const rows = 17,
+  const rows = 16,
     pitch = tall / rows,
     bones = [];
   for (let row = 0; row < rows; row++) {
     const line = [];
     let sum = 0;
-    while (sum < wide * 1.06 - 34) {
+    while (sum < wide * 1.05 - 34) {
       const shape = pick(COURSE, r()),
-        upright = r() < 0.16,
-        scale = 0.88 + 0.2 * r();
-      const discs = SHAPES[shape].discs,
+        upright = r() < 0.12,
+        scale = 0.9 + 0.2 * r();
+      const discs = ROOM[shape],
         at = upright ? 1 : 0;
       const size =
         (Math.max(...discs.map((d) => d[at] + d[2])) -
@@ -261,8 +74,11 @@ function stack(wide, tall, seed, base) {
           bell() * 0.2 +
           (r() < 0.42 ? Math.PI : 0) +
           (upright ? Math.PI / 2 : 0),
-        deep: base + bell() * 4 - (r() < 0.08 ? 10 : 0),
+        // Some were pushed in, some have slid out.
+        deep: base + bell() * 6 - (r() < 0.12 ? 9 + 12 * r() : 0),
         flip: r() < 0.5 ? -1 : 1,
+        lean: [bell() * 0.13, bell() * 0.13],
+        luck: r(),
       });
       x += share;
     }
@@ -270,11 +86,11 @@ function stack(wide, tall, seed, base) {
   const wrap = (d, size) => d - Math.round(d / size) * size;
   for (let turn = 0; turn < 260; turn++) {
     // The room each one wants grows until the gaps are gone.
-    const grow = 0.9 + 0.09 * Math.min(1, turn / 180);
+    const grow = 0.9 + 0.07 * Math.min(1, turn / 180);
     for (const b of bones) {
       const c = Math.cos(b.turn),
         s = Math.sin(b.turn);
-      b.discs = SHAPES[b.shape].discs.map(([x, y, q]) => [
+      b.discs = ROOM[b.shape].map(([x, y, q]) => [
         (x * b.flip * c - y * s) * b.scale,
         (x * b.flip * s + y * c) * b.scale,
         q * b.scale * grow,
@@ -334,15 +150,17 @@ function wedge(bones, wide, tall) {
         room,
         Math.hypot(wrap(b.x - x, wide), wrap(b.y - y, tall)) - 13 * b.scale,
       );
-    if (room < 2.6) continue;
+    if (room < 3.4) continue;
     fill.push({
       shape: pick(FILL, r()),
-      scale: clamp(room / 8, 0.6, 1.25),
+      scale: clamp(room / 9, 0.55, 1.15),
       x,
       y,
       turn: r() * 6.283,
-      deep: -6 + r() * 12,
+      deep: -14 + r() * 12,
       flip: 1,
+      lean: [(r() - 0.5) * 0.4, (r() - 0.5) * 0.4],
+      luck: r(),
     });
   }
   return fill;
@@ -368,155 +186,130 @@ export default async function ossuary(s) {
     even: 90,
     seed: 4,
   });
-  const sponge = s.cells(2.4, { seed: 10, jitter: 1 }),
-    pore = s.cells(5.2, { seed: 11, jitter: 1 }),
+  const sponge = s.cells(1.7, { seed: 10, jitter: 1 }),
+    pore = s.cells(4.6, { seed: 11, jitter: 1 }),
     split = s.fracture(38, { seed: 9, wobble: 0.2, spread: 1.2 });
 
-  const z = s.field(OUT),
-    id = new Int32Array(s.n).fill(-1),
-    tall = s.field();
   // The wall is thick: behind the first bones, others show in the dark.
-  const front = stack(w / mm, h / mm, 4127, 10),
-    behind = stack(w / mm, h / mm, 91, -15),
-    bones = [...behind, ...front, ...wedge(front, w / mm, h / mm)];
-  bones.forEach((bone, k) => {
-    const { at, discs } = SHAPES[bone.shape],
-      reach =
-        Math.ceil(
-          Math.max(...discs.map(([x, y, q]) => Math.hypot(x, y) + q * 1.35)) *
-            bone.scale *
-            mm,
-        ) + 2,
-      c = Math.cos(bone.turn),
-      q = Math.sin(bone.turn),
-      long = 0.94 + 0.13 * hash(k, 2),
-      thick = 0.94 + 0.13 * hash(k, 3);
-    const x0 = Math.round(bone.x * mm),
-      y0 = Math.round(bone.y * mm),
-      luck = hash(k, 1),
-      lean = [(hash(k, 11) - 0.5) * 0.22, (hash(k, 12) - 0.5) * 0.22];
-    for (let dy = -reach; dy <= reach; dy++)
-      for (let dx = -reach; dx <= reach; dx++) {
-        const x = (((x0 + dx) % w) + w) % w,
-          y = (((y0 + dy) % h) + h) % h,
-          i = y * w + x;
-        // Nothing here was ever symmetrical.
-        const px = dx / mm + lump[i] * 1.5 + rag[i] * 0.35,
-          py = dy / mm + mid[i] * 1.3 - lump[i] * 0.8;
-        const u = ((px * c + py * q) / (bone.scale * long)) * bone.flip,
-          v = (py * c - px * q) / (bone.scale * thick);
-        const up = at(u, v, luck);
-        if (up <= 0) continue;
-        const top =
-          up * bone.scale +
-          bone.deep +
-          (dx * lean[0] + dy * lean[1]) / mm +
-          lump[i] * 0.9;
-        if (top <= z[i]) continue;
-        z[i] = top;
-        id[i] = k;
-        tall[i] = clamp(up / 28);
-      }
-  });
+  const front = stack(w / mm, h / mm, 4127, 12),
+    behind = stack(w / mm, h / mm, 91, -24),
+    bones = [...front, ...wedge(front, w / mm, h / mm), ...behind];
+  const strip = ({ discs, push, ...bone }) => bone;
+  const { z, down, id } = await wall(bones.map(strip), w, h, mm, LOW);
 
-  const open = s.rank(s.field((i) => mid[i] + 0.3 * lump[i] + 0.4 * rag[i]));
+  const open = s.rank(s.field((i) => mid[i] + 0.3 * lump[i] + 0.4 * rag[i])),
+    near = s.blur(z, 5 * mm),
+    wide = s.blur(z, 22 * mm);
   const height = s.field(),
     rough = s.field(),
     color = [s.field(), s.field(), s.field()];
-  // Tea, honey, old ivory, umber, and a few that have been through a fire.
+  // Tea, ash, old ivory, umber, and a few that have been through a fire.
   const palette = [
-    [0.335, 0.232, 0.127],
-    [0.375, 0.268, 0.152],
-    [0.425, 0.325, 0.2],
-    [0.27, 0.176, 0.092],
-    [0.345, 0.254, 0.152],
-    [0.15, 0.094, 0.05],
+    [0.318, 0.238, 0.15],
+    [0.29, 0.238, 0.172],
+    [0.378, 0.302, 0.2],
+    [0.245, 0.173, 0.103],
+    [0.33, 0.262, 0.178],
+    [0.13, 0.088, 0.054],
   ];
-  const LOW = -26;
-  for (let i = 0; i < s.n; i++) {
-    const k = id[i],
-      on = k >= 0 && z[i] > LOW,
-      up = tall[i],
-      depth = clamp((z[i] + 2) / 34),
-      // Below the joint itself the bone is rough and full of holes.
-      flank = on ? 1 - step(0.42, 0.62, up + 0.05 * rag[i]) : 0;
-    // The shell goes first where hands and other bones rubbed it.
-    const worn = on
-      ? step(0.79, 0.9, open[i] + 0.2 * (hash(k, 4) - 0.55) + 0.06 * up)
-      : 0;
-    const hole =
-      worn *
-      step(0.12, 0.5, sponge.edge[i]) *
-      (0.4 + 0.6 * hash(sponge.id[i], 1));
-    const pin =
-      on && hash(pore.id[i], 1) < 0.16 + 0.4 * flank
-        ? 1 - step(0.2, 0.4 + 0.75 * hash(pore.id[i], 2) ** 2, pore.near[i])
+  for (let y = 0, i = 0; y < h; y++)
+    for (let x = 0; x < w; x++, i++) {
+      const k = id[i],
+        on = k >= 0,
+        depth = clamp((z[i] + 34) / 46),
+        // Below the joint itself the bone is rough and full of holes.
+        flank = on ? step(14, 30, down[i] + 3 * rag[i]) : 0;
+      // How it faces the sky: rows climb the wall.
+      const up = clamp((z[i] - z[((y + 3) % h) * w + x]) / (6 / mm), -1, 1),
+        proud = clamp((z[i] - near[i]) / 7, -1, 1),
+        sunk = clamp((wide[i] - z[i]) / 26);
+      const worn = on
+        ? step(0.84, 0.95, open[i] + 0.16 * (hash(k, 4) - 0.6) + 0.05 * proud)
         : 0;
-    const crack =
-      on && hash(k, 6) > 0.45
-        ? (1 - step(0.05, 0.3, split.major[i])) *
-          step(-0.3, 0.4, mid[i] + lump[i] * 0.5)
-        : 0;
-    height[i] = on
-      ? z[i] -
-        flank * 0.9 +
-        rag[i] * (0.24 + 0.5 * flank) +
-        fine[i] * 0.1 +
-        film.height[i] * 0.36 -
-        worn * (0.8 + 0.4 * rag[i]) -
-        hole * 1.1 -
-        pin * 0.9 -
-        crack * 0.9
-      : LOW + mid[i] * 2 + rag[i] * 1.6 + soil.height[i];
-    const base = palette[hash(k, 9) < 0.035 ? 5 : Math.floor(hash(k, 8) * 5)],
-      tone = (0.6 + 0.5 * hash(k, 10)) * (1 - 0.14 * flank);
-    const stain = step(
-      0.15,
-      1,
-      0.45 +
-        0.5 * lump[i] +
-        0.85 * (1 - film.l[i]) +
-        0.3 * rag[i] +
-        0.25 * wave[i] +
-        0.35 * flank,
-    );
-    // What stands out kept its polish. Dust, soot and damp have the rest.
-    const deep =
-      (0.03 + 0.97 * step(0.04, 0.9, depth)) * (0.34 + 0.66 * step(0, 0.7, up));
-    for (let c = 0; c < 3; c++) {
-      const chroma = mix(film.l[i], [film.r, film.g, film.b][c][i], 0.7);
-      let v = base[c] * tone * (0.52 + 0.48 * chroma) * (1 + 0.06 * fine[i]);
-      v *= 1 + 0.2 * step(0.8, 1, up);
-      v = mix(
-        v,
-        [0.15, 0.092, 0.045][c] * (0.4 + 0.6 * soil.l[i]),
-        stain * 0.66,
+      const hole =
+        worn *
+        step(0.1, 0.45, sponge.edge[i]) *
+        (0.35 + 0.65 * hash(sponge.id[i], 1));
+      const pin =
+        on && hash(pore.id[i], 1) < 0.12 + 0.4 * flank
+          ? 1 - step(0.2, 0.4 + 0.75 * hash(pore.id[i], 2) ** 2, pore.near[i])
+          : 0;
+      const crack =
+        on && hash(k, 6) > 0.5
+          ? (1 - step(0.05, 0.3, split.major[i])) *
+            step(-0.3, 0.4, mid[i] + lump[i] * 0.5)
+          : 0;
+      height[i] = on
+        ? z[i] +
+          lump[i] * 0.5 +
+          rag[i] * (0.2 + 0.4 * flank) +
+          fine[i] * 0.08 +
+          film.height[i] * 0.34 -
+          worn * (0.7 + 0.3 * rag[i]) -
+          hole * 0.9 -
+          pin * 0.8 -
+          crack * 0.8
+        : LOW + mid[i] * 2 + rag[i] * 1.4 + soil.height[i];
+      const tint = palette[hash(k, 9) < 0.03 ? 5 : Math.floor(hash(k, 8) * 5)],
+        tone = 0.62 + 0.52 * hash(k, 10);
+      const stain = step(
+        0.12,
+        1,
+        0.36 +
+          0.45 * lump[i] +
+          0.85 * (1 - film.l[i]) +
+          0.28 * rag[i] +
+          0.25 * wave[i] +
+          0.4 * flank +
+          0.5 * sunk -
+          0.22 * up,
       );
-      v = mix(v, [0.3, 0.205, 0.115][c] * tone, worn * 0.55);
-      v *= mix(1, [0.2, 0.15, 0.12][c], clamp(hole * 0.95 + crack * 0.8 + pin));
-      v *= mix([0.62, 0.5, 0.42][c], 1, deep) * deep;
-      color[c][i] = on ? v : [0.011, 0.0085, 0.0065][c] * (0.5 + soil.l[i]);
+      // What stands out kept its polish. Dust, soot and damp have the rest.
+      const lit = step(0.05, 0.95, depth) * (1 - 0.55 * sunk);
+      for (let c = 0; c < 3; c++) {
+        const chroma = mix(film.l[i], [film.r, film.g, film.b][c][i], 0.6);
+        let v = tint[c] * tone * (0.5 + 0.5 * chroma) * (1 + 0.06 * fine[i]);
+        v *= 1 + 0.3 * Math.max(0, proud);
+        v = mix(
+          v,
+          [0.122, 0.079, 0.043][c] * (0.4 + 0.6 * soil.l[i]),
+          stain * 0.72,
+        );
+        v = mix(
+          v,
+          [0.31, 0.28, 0.232][c] * (0.7 + 0.3 * soil.l[i]),
+          0.45 * step(0.15, 0.8, up + 0.2 * lump[i]) * depth,
+        );
+        v = mix(v, [0.3, 0.212, 0.122][c] * tone, worn * 0.5);
+        v *= 0.82 + 0.18 * step(-0.9, 0.1, up);
+        v *= mix(
+          1,
+          [0.2, 0.15, 0.12][c],
+          clamp(hole * 0.9 + crack * 0.8 + pin),
+        );
+        v *= mix([0.52, 0.42, 0.34][c], 1, lit) * (0.05 + 0.95 * lit);
+        color[c][i] = on ? v : [0.009, 0.007, 0.0055][c] * (0.5 + soil.l[i]);
+      }
+      rough[i] = on
+        ? clamp(
+            0.72 -
+              0.22 * step(0.1, 0.8, proud) * (1 - worn) * (1 - 0.6 * stain) +
+              0.16 * stain +
+              0.16 * worn +
+              0.14 * (1 - depth) +
+              0.05 * fine[i],
+            0.42,
+            0.97,
+          )
+        : 0.97;
     }
-    rough[i] = on
-      ? clamp(
-          0.7 -
-            0.22 * step(0.75, 1, up) * (1 - worn) * (1 - 0.6 * stain) +
-            0.16 * stain +
-            0.18 * worn +
-            0.14 * (1 - depth) +
-            0.05 * fine[i],
-          0.4,
-          0.97,
-        )
-      : 0.97;
-  }
   return {
     color,
     height,
     rough,
-    reach: 38,
-    strength: 1.3,
+    reach: 60,
+    strength: 1.35,
     gain: 1,
-    floor: 0.006,
+    floor: 0.004,
   };
 }

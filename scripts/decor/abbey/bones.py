@@ -1,16 +1,15 @@
 # The dead of the ossuary: one skull sculpted for good, long bones, and the
-# walls, heaps and litter built from their lighter copies.
-import math, os, random
-import bmesh, bpy
+# heaps and litter built from their lighter copies. The walls they are stacked
+# in have their own kit: remains/charnel.py.
+import math, random
+import bpy
 import numpy as np
 from mathutils import Vector
 import clay
 import forge as f
-from stone import M, PALETTE, done, gather, inside, loft, tint_faces, uv_box
+from stone import M, done, gather, loft, tint_faces, uv_box
 
 TAU = math.pi * 2
-# Stacked bones: a relief and its picture (scripts/surfaces/sets/ossuary.mjs).
-PALETTE["ossuary"] = ((0.9, 0.86, 0.78), 0.62, 1.0)
 
 
 # --------------------------------------------------------------------- skull
@@ -23,16 +22,16 @@ def arch_point(t):
 TEETH = (-77, -64, -52, -41, -31, -21, -11.5, -3.5, 3.5, 11.5, 21, 31, 41, 52, 64, 77)
 
 
-def tooth(t, long, size, up=True, reach=1.0, plain=False):
+def tooth(t, long, size, up=True, reach=1.0):
     """One tooth of the arch: a short crown, wider at its edge than at its
-    neck. Lower ones point upward. plain: four corners, for the walls."""
+    neck. Lower ones point upward."""
     x, y = arch_point(t)
     front = abs(t) < 28
     w, d = size, (0.24 if front else 0.42)
     s = -1 if up else 1
     rings = []
-    across = ((-1, -0.8), (1, -0.8), (0.8, 1), (-0.8, 1)) if plain else ((-1, -0.7), (-0.6, -1), (0.6, -1), (1, -0.7), (0.8, 1), (-0.8, 1))
-    for h, k, deep in ((0, 0.78, 0.8), (0.55, 1.0, 1.0), (1, 0.92 if not front else 0.96, 0.55 if front else 0.85))[:: 2 if plain else 1]:
+    across = ((-1, -0.7), (-0.6, -1), (0.6, -1), (1, -0.7), (0.8, 1), (-0.8, 1))
+    for h, k, deep in ((0, 0.78, 0.8), (0.55, 1.0, 1.0), (1, 0.92 if not front else 0.96, 0.55 if front else 0.85)):
         rings.append([Vector((a * w * k, b * d * deep, s * h * long)) for a, b in across])
     o = loft(M("bone"), rings, cap=(False, True), smooth=50, flip=up)
     f.place(o, rot=(random.uniform(-7, 7), random.uniform(-7, 7), t + random.uniform(-6, 6)))
@@ -245,197 +244,9 @@ def vertebra(size=1.0):
     return f.place(ob, scale=size)
 
 
-# ---------------------------------------------------------------- bone walls
-# Depth of the picture's relief: scripts/surfaces/sets/ossuary.mjs.
-DEEP, CREST = 0.062, -0.085
-_relief = []
-
-
-def relief(x, z):
-    """Height of the `ossuary` surface at (x, z), in metres from its deepest
-    point. The game turns pictures over: their top row lies at z = 0."""
-    if not _relief:
-        img = bpy.data.images.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ossuary.png"))
-        img.colorspace_settings.name = "Non-Color"
-        w, h = img.size
-        px = np.empty(w * h * img.channels, dtype=np.float32)
-        img.pixels.foreach_get(px)
-        _relief.append(px.reshape(h, w, img.channels)[::-1, :, 0] * DEEP)
-    a = _relief[0]
-    h, w = a.shape
-    u, v = x * w - 0.5, z * h - 0.5
-    i, j = np.floor(u).astype(int), np.floor(v).astype(int)
-    s, t = u - i, v - j
-    at = lambda q, p: a[q % h, p % w]
-    return (at(j, i) * (1 - s) + at(j, i + 1) * s) * (1 - t) + (at(j + 1, i) * (1 - s) + at(j + 1, i + 1) * s) * t
-
-
-def within(outline, x, z):
-    """Signed distance to a polygon, positive inside, for arrays."""
-    best, odd = np.full(x.shape, 1e9), np.zeros(x.shape, dtype=bool)
-    for (ax, az), (bx, bz) in zip(outline, outline[1:] + outline[:1]):
-        dx, dz = bx - ax, bz - az
-        t = np.clip(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1)
-        best = np.minimum(best, np.hypot(x - ax - t * dx, z - az - t * dz))
-        with np.errstate(divide="ignore", invalid="ignore"):
-            odd ^= ((az > z) != (bz > z)) & (x < ax + (z - az) * dx / dz)
-    return np.where(odd, best, -best)
-
-
-def ease(a, b, x):
-    t = np.clip((x - a) / (b - a), 0, 1)
-    return t * t * (3 - 2 * t)
-
-
-def stacked(bands, skulls, collapse, x0, x1, top, triangles):
-    """The bones themselves. bands: heights where the picture jumps to another
-    place, hidden by a row of skulls. The mesh follows the relief and keeps the
-    normals of the wall: the picture already holds those of the bones."""
-    step = 0.0075
-    nx, nz = int(round((x1 - x0) / step)) + 1, int(round(top / step)) + 1
-    xs, zs = np.linspace(x0, x1, nx), np.linspace(0, top, nz)
-    x, z = np.meshgrid(xs, zs)
-    shift = [(random.random(), random.random()) for _ in range(len(bands) + 1)]
-    band = np.searchsorted(bands, z)
-    du, dv = (np.array([s[k] for s in shift])[band] for k in (0, 1))
-    seed = random.random() * 40
-    # The courses sank unevenly, the wall bulges, its borders turn away.
-    p = np.stack([x * 1.6 + seed, z * 1.4, np.full(x.shape, 3.3)], axis=-1)
-    slow = -0.02 * clay.fbm(p, 2, 5)
-    for d in (x - x0, x1 - x, top - z):
-        slow += 0.075 * (1 - np.sqrt(1 - (1 - np.clip(d / 0.05, 0, 1)) ** 2))
-    hollow = np.zeros(x.shape)
-    for c in collapse:
-        ragged = within(c, x, z) + 0.035 * clay.fbm(p * 5, 3, 11)
-        hollow = np.maximum(hollow, ease(-0.05, 0.12, ragged))
-    slow += 0.1 * hollow
-    y = CREST + slow + DEEP - relief(x + du, z + dv)
-    for a, b, r in skulls:
-        y += 0.06 * (1 - ease(0.62, 0.95, np.hypot((x - a) / r, (z - b - 0.008) / (r * 1.12))))
-
-    def sheet(depth):
-        points = np.stack([x, depth, z], axis=-1).reshape(-1, 3)
-        k = np.arange(nx * nz).reshape(nz, nx)
-        quads = np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:], k[1:, :-1]], axis=-1).reshape(-1, 4)
-        return clay.from_arrays(points, quads, M("ossuary"))
-    calm = sheet(CREST + slow)
-    lean = clay.normals(calm).reshape(nz, nx, 3)
-    bpy.data.objects.remove(calm)
-    ob = sheet(y)
-    m = ob.modifiers.new("d", "DECIMATE")
-    m.ratio = triangles / f.count(ob)
-    f.apply(ob)
-    me = ob.data
-    co = clay.coords(ob)
-    i = np.clip(np.rint((co[:, 0] - x0) / (x1 - x0) * (nx - 1)).astype(int), 0, nx - 1)
-    j = np.clip(np.rint(co[:, 2] / top * (nz - 1)).astype(int), 0, nz - 1)
-    loops = np.empty(len(me.loops), dtype=np.int32)
-    me.loops.foreach_get("vertex_index", loops)
-    uv = np.empty((len(loops), 2), dtype=np.float32)
-    for q in me.polygons:
-        own = slice(q.loop_start, q.loop_start + q.loop_total)
-        uv[own] = co[loops[own]][:, (0, 2)] + shift[int(np.searchsorted(bands, q.center.z))]
-        q.use_smooth = True
-    me.uv_layers.new(name="uv").data.foreach_set("uv", uv.ravel())
-    me.normals_split_custom_set_from_vertices(lean[j, i].tolist())
-    # Old soot, damp from the floor, and the dark of the cave.
-    dark = 0.5 * hollow[j, i] + 0.3 * ease(0.5, 0, co[:, 2]) + 0.25 * np.clip(clay.fbm(np.stack([co[:, 0] * 2 + seed, co[:, 2] * 2, co[:, 2] * 0], axis=-1), 2, 23), 0, 1)
-    first = np.array([q.loop_start for q in me.polygons])
-    tone = me.attributes.new("tone", "FLOAT", "FACE")
-    tone.data.foreach_set("value", np.clip(dark[loops[first]], 0, 0.8).astype(np.float32))
-    return ob
-
-
-def wall_skull(kind):
-    """What the wall lets out of a skull: its back is left in the mortar."""
-    def make():
-        ob = skull(voxel=0.0023, blobs=False, **SKULLS[kind])
-        bm = bmesh.new()
-        bm.from_mesh(ob.data)
-        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.y > 0.05], context="VERTS")
-        bm.to_mesh(ob.data)
-        bm.free()
-        clay.reduce(ob, 400, angle=75, spare=lambda c: (c[:, 1] < -0.03) & (c[:, 2] < 0.02))
-        parts = [uv_box(ob)]
-        for t in TEETH:
-            if abs(t) < 60 and random.random() < SKULLS[kind]["teeth"]:
-                size = 0.45 if abs(t) > 45 else 0.31 if abs(t) > 6 else 0.4
-                parts.append(f.place(tooth(t, random.uniform(0.75, 1.0), size, plain=True), (0, 0, -0.0655)))
-        return gather(parts)
-    return STOCK.take(("wall", kind), make)
-
-
-def bone_wall(rows, collapse=(), pattern=(), x0=-1.0, x1=1.0, top=2.36, triangles=8200):
-    """Stacked bones between x0 and x1. rows: heights of the bands of skulls.
-    collapse: outlines where the wall caved in. pattern: more skulls (x, z)."""
-    parts, spots = [], []
-    for z in rows:
-        x = x0 + 0.085 + random.uniform(0, 0.03)
-        while x < x1 - 0.07:
-            if not any(inside(c, x, z) for c in collapse) and random.random() > 0.05:
-                spots.append((x, z))
-            x += random.uniform(0.148, 0.166)
-    taken = []
-    for x, z in [*spots, *pattern]:
-        o = wall_skull(random.choices(range(4), (5, 2, 5, 2))[0])
-        s = random.uniform(0.94, 1.08)
-        z += random.gauss(0, 0.009)
-        f.place(o, rot=(random.gauss(-4, 6), random.gauss(0, 7), random.gauss(0, 15)), scale=s)
-        # Older or younger as a whole.
-        tint_faces(o, 0.08 + random.random() ** 1.6 * 0.55)
-        parts.append(f.place(o, (x, -0.088 + random.uniform(-0.014, 0.02), z)))
-        taken.append((x, z, 0.082 * s))
-    parts.append(stacked(sorted(rows), taken, collapse, x0, x1, top, triangles))
-    return parts
-
-
 def lying(kind, x, y, z, yaw, roll=0.0, pitch=0.0, triangles=150):
     o = f.place(long_bone(kind, triangles), rot=(roll, pitch, 0))
     return tint_faces(f.place(o, (x, y, z), (0, 0, yaw)), 0.12 + random.random() ** 1.5 * 0.5)
-
-
-def ossuary_a():
-    random.seed("ossuary-a")
-    parts = bone_wall((0.66, 1.62))
-    x = -0.82
-    while x < 0.85:
-        # Loose bones thrown on top of the wall.
-        parts.append(lying(random.choice(("femur", "tibia", "femur")), x + 0.1, random.uniform(-0.02, 0.07), 2.375 + random.uniform(0, 0.03), random.uniform(-25, 25), random.uniform(0, 360)))
-        x += random.uniform(0.24, 0.36)
-    ob = gather(parts)
-    return done(ob, "ossuary-a", ao=0.22, wear=0.0)
-
-
-def ossuary_b():
-    random.seed("ossuary-b")
-    # A cross of skulls in the middle of the wall, a frieze above it.
-    cross = [(0.0, z) for z in (0.62, 0.81, 1.0, 1.19, 1.38, 1.57)] + [(x, 1.19) for x in (-0.48, -0.32, -0.16, 0.16, 0.32, 0.48)]
-    parts = bone_wall((2.08,), pattern=cross)
-    for x in (-0.7, -0.35, 0.1, 0.6):
-        parts.append(lying("femur", x, 0.04, 2.38, random.uniform(-14, 14), random.uniform(0, 360)))
-    ob = gather(parts)
-    return done(ob, "ossuary-b", ao=0.22, wear=0.0)
-
-
-def ossuary_c():
-    random.seed("ossuary-c")
-    cave = [(0.12, 0.7), (0.3, 0.42), (0.78, 0.34), (1.1, 0.5), (1.1, 1.9), (0.72, 1.82), (0.5, 1.5), (0.2, 1.42), (0.02, 1.05)]
-    parts = bone_wall((0.6, 1.98), collapse=[cave])
-    # Whole bones showing in the cave, then the slide at the foot of it.
-    for k in range(17):
-        x, z = random.uniform(0.2, 0.98), random.uniform(0.42, 1.7)
-        if inside(cave, x, z):
-            parts.append(lying(random.choice(("femur", "tibia", "humerus")), x, 0.02, z, random.uniform(-30, 30) + 90 * (k % 2), random.uniform(0, 360), random.uniform(-25, 25)))
-    for k in range(13):
-        x, y = random.uniform(-0.05, 1.0), -random.uniform(0.12, 0.46)
-        parts.append(lying(random.choice(("femur", "tibia", "humerus", "radius")), x, y, 0.035 + 0.16 * random.random() * (1 + y * 1.8), random.uniform(0, 180), random.uniform(0, 360), random.uniform(-9, 9)))
-    for x, y, z, yaw, tilt in ((0.42, -0.3, 0.1, 24, 14), (0.74, -0.22, 0.13, -38, -20), (0.14, -0.42, 0.075, 150, 65)):
-        o = f.place(a_skull(random.randrange(4), 380), rot=(tilt, random.uniform(-20, 20), yaw))
-        parts.append(f.place(o, (x, y, z)))
-    for x, y in ((0.55, -0.42), (0.2, -0.24)):
-        parts.append(f.place(rib_bone(random.uniform(0.9, 1.1)), (x, y, 0.02), (random.uniform(-15, 15), 0, random.uniform(0, 360))))
-    ob = gather(parts)
-    return done(ob, "ossuary-c", ao=0.22, wear=0.0)
 
 
 def resting(ob, x, y, rot):
@@ -495,9 +306,6 @@ def bone_scatter():
 
 PROPS = {
     "skull": skull_prop,
-    "ossuary-a": ossuary_a,
-    "ossuary-b": ossuary_b,
-    "ossuary-c": ossuary_c,
     "bones-pile": bones_pile,
     "bone-scatter": bone_scatter,
 }
