@@ -88,3 +88,24 @@ export async function openGameAudit(
     };
   }, !!process.env.VESPER_BLIND);
 }
+
+/**
+ * Waits until the game keeps time. The first seconds of a run share the machine
+ * with all that is being loaded: a check that counts in seconds would measure
+ * the loading.
+ */
+export const steady = (page) =>
+  page.waitForFunction(
+    () => {
+      const { time } = window.__vesper,
+        now = performance.now(),
+        pace = (window.auditPace ||= { now, time, kept: 0 }),
+        passed = (now - pace.now) / 1000;
+      if (passed < 1) return false;
+      const kept = time - pace.time > 0.9 * passed ? pace.kept + 1 : 0;
+      window.auditPace = { now, time, kept };
+      return kept >= 2;
+    },
+    null,
+    { timeout: 60000, polling: 100 },
+  );

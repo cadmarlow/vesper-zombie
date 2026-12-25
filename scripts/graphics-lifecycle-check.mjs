@@ -2,7 +2,7 @@ import { chromiumOptions } from "./browser.mjs";
 import { chromium } from "@playwright/test";
 import fs from "node:fs";
 import assert from "node:assert/strict";
-import { openGameAudit } from "./game-audit.mjs";
+import { openGameAudit, steady } from "./game-audit.mjs";
 process.env.VESPER_URL ||= "http://localhost:4173";
 const browser = await chromium.launch({
   headless: true,
@@ -46,6 +46,7 @@ try {
       g.phaseTimer = 10000;
       g.player.invulnerable = 1e8;
     });
+    await steady(page);
     check(
       `${mobile}: correct texture resolution loaded`,
       await page.evaluate((mobile) => {
@@ -176,11 +177,11 @@ try {
     await page.waitForTimeout(80);
     const marked = await page.evaluate(() => {
       const g = window.__vesper,
-        { marks } = g.combatEffects,
-        before = marks.serial;
+        { holes } = g.combatEffects,
+        before = holes.serial;
       g.shoot();
       g.combatEffects.update(0.016);
-      return marks.serial > before;
+      return holes.serial > before;
     });
     check(`${mobile}: real shot marks the ground`, marked);
     // The case leaves with the slide, a few frames later.

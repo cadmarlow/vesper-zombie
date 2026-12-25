@@ -7,7 +7,7 @@ import { chromiumOptions } from "./browser.mjs";
 import { chromium } from "@playwright/test";
 import fs from "node:fs";
 import assert from "node:assert/strict";
-import { openGameAudit } from "./game-audit.mjs";
+import { openGameAudit, steady } from "./game-audit.mjs";
 
 process.env.VESPER_URL ||= "http://localhost:4173";
 const out = `artifacts/crawlers-${Date.now()}`;
@@ -42,6 +42,8 @@ try {
       null,
       { timeout: 30000 },
     );
+    await page.evaluate(() => (window.__vesper.phaseTimer = 1e6));
+    await steady(page);
     // Four tough walkers in front of the player, a grenade among them.
     const blast = await page.evaluate(() => {
       const g = window.__vesper;

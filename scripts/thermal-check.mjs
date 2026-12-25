@@ -2,7 +2,7 @@ import { chromiumOptions } from "./browser.mjs";
 import { chromium } from "@playwright/test";
 import fs from "node:fs";
 import assert from "node:assert/strict";
-import { openGameAudit } from "./game-audit.mjs";
+import { openGameAudit, steady } from "./game-audit.mjs";
 
 process.env.VESPER_URL ||= "http://localhost:4173";
 const out = `artifacts/thermal-check-${Date.now()}`;
@@ -48,6 +48,8 @@ try {
       };
     }
   });
+  // A machine that cannot follow steps the game several times for one picture.
+  await steady(page);
   async function sample(ms = 650) {
     return page.evaluate(async (ms) => {
       const before = { ...window.thermal },
