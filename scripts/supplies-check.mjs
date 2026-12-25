@@ -310,7 +310,7 @@ try {
         });
         check(
           `${profile}/${map}: collection preserves all four effects`,
-          result.health === 70 &&
+          result.health === 100 &&
             result.ammo &&
             result.double === 25 &&
             result.insta === 18,

@@ -23,7 +23,7 @@ import { roundOf } from "../content/impacts.js";
 import { THROW } from "../content/rules.js";
 import { createGrenade, throwSound, worldPlace } from "../effects/grenade.js";
 import {
-  canStand,
+  caught,
   clamp,
   magazine,
   damageMultiplier,
@@ -1026,7 +1026,7 @@ export class CombatSystem {
     if (near) {
       worldPlace(near, view, position, quaternion);
       // Against a wall the hand is seen through it: not the grenade.
-      if (!canStand(position.x, position.z, run.world.obstacles, 0.05)) {
+      if (caught(position, run.world.obstacles, 0.05)) {
         position.copy(camera.position);
         near.visible = false;
         near = null;

@@ -122,21 +122,33 @@ await host.evaluate(() => {
 await peer.waitForFunction(
   () => window.__vesper.world.interactions.find((i) => i.kind === "box").busy,
 );
+// A menu stops nobody but its player: the draw goes on, even without the host.
+const draw = () =>
+  host.evaluate(
+    () =>
+      window.__vesper.world.interactions.find((i) => i.kind === "box").timer,
+  );
 await host.evaluate(() => window.__vesper.pause());
-await peer.waitForFunction(() => window.__vesper.state === "paused");
-const frozen = await host.evaluate(
-  () => window.__vesper.world.interactions.find((i) => i.kind === "box").timer,
-);
+const drawing = await draw();
 await host.waitForTimeout(200);
 check(
-  "Co-op pause freezes the Reliquary draw",
-  frozen ===
-    (await host.evaluate(
-      () =>
-        window.__vesper.world.interactions.find((i) => i.kind === "box").timer,
-    )),
+  "The world goes on while the host alone is paused",
+  (await draw()) !== drawing &&
+    (await peer.evaluate(() => window.__vesper.state === "playing")),
 );
-await host.evaluate(() => window.__vesper.resume());
+await peer.evaluate(() => window.__vesper.pause());
+for (const page of [host, peer])
+  await page.waitForFunction(() => window.__vesper.session.frozen);
+const frozen = await draw();
+await host.waitForTimeout(200);
+check("It stops once both are paused", frozen === (await draw()));
+await peer.evaluate(() => window.__vesper.resume(false));
+await host.waitForFunction(() => !window.__vesper.session.frozen);
+check(
+  "The first who comes back starts it again",
+  await host.evaluate(() => window.__vesper.state === "paused"),
+);
+await host.evaluate(() => window.__vesper.resume(false));
 await peer.waitForFunction(
   () =>
     !!window.__vesper.world.interactions.find((i) => i.kind === "box").offered,
@@ -459,7 +471,7 @@ await peer.evaluate(() => {
   g.player.invulnerable = 1e9;
   g.player.position.set(-10, 1.7, 26);
 });
-await peer.waitForFunction(() => window.__vesper.player.health >= 75);
+await peer.waitForFunction(() => window.__vesper.player.health > 25);
 await peer.waitForFunction(
   () =>
     ![...window.__vesper.session.remotePickups.values()].some(
@@ -468,7 +480,10 @@ await peer.waitForFunction(
 );
 check(
   "A guest collects the host's relic once, with its real effect",
-  await peer.evaluate(() => window.__vesper.player.health === 75),
+  await peer.evaluate(() => {
+    const { health, maxHealth } = window.__vesper.player;
+    return health === maxHealth;
+  }),
 );
 await peer.evaluate(() => {
   const g = window.__vesper,
@@ -640,6 +655,36 @@ check(
     () => window.__vesper.downed && window.__vesper.state === "playing",
   ),
 );
+// On the ground they crawl, and shoot the only magazine they have left.
+const crawl = await peer.evaluate(async () => {
+  const g = window.__vesper,
+    from = g.player.position.clone(),
+    { ammo } = g.weapon;
+  g.keys.add("KeyW");
+  await new Promise((done) => setTimeout(done, 1500));
+  g.keys.clear();
+  g.mouse.fire = true;
+  g.shoot();
+  g.mouse.fire = false;
+  return {
+    weapons: g.weapons.length,
+    reserve: g.weapon.reserve,
+    shot: ammo - g.weapon.ammo,
+    moved: g.player.position.distanceTo(from),
+    height: g.player.position.y - (g.world.ground?.height(from.x, from.z) ?? 0),
+    owned: g.run.carried?.weapons.length,
+  };
+});
+check(
+  "A player on the ground crawls and fires their last magazine",
+  crawl.weapons === 1 &&
+    crawl.reserve === 0 &&
+    crawl.shot === 1 &&
+    crawl.moved > 0.2 &&
+    crawl.moved < 3 &&
+    crawl.owned === 2,
+  JSON.stringify(crawl),
+);
 await host.evaluate(() => {
   const g = window.__vesper;
   g.phase = "rest";
@@ -648,6 +693,12 @@ await host.evaluate(() => {
 await settled(
   peer,
   () => !window.__vesper.downed && window.__vesper.wave === 1,
+);
+check(
+  "Back on their feet they have everything again",
+  await peer.evaluate(
+    () => window.__vesper.weapons.length === 2 && !window.__vesper.run.carried,
+  ),
 );
 check(
   "Peer respawns on the next wave",

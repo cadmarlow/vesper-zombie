@@ -150,6 +150,11 @@ export class Ground {
         deeper = Math.min(deeper, (Math.sign(speed) * half - at) / speed);
     return Math.min(most, flat + deeper);
   }
+  /** Where something that falls comes to rest, down a grave if there is one. */
+  floor(x, z) {
+    const pit = this.pitAt(x, z);
+    return pit ? -pit.depth : this.height(x, z);
+  }
   /** The open grave under a point; `margin` widens its mouth. */
   pitAt(x, z, margin = 0) {
     for (const pit of this.pits) {

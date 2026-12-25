@@ -44,7 +44,26 @@ function declared(source) {
 }
 const missing = (wanted, given) => [...wanted].filter((n) => !given.has(n));
 
+/** Every command that a file wants, from its constructor and from its text. */
+const wants = (source) =>
+  new Set([
+    ...declared(source).taken,
+    ...used(source, String.raw`(?:\bthis\.|\b)commands`),
+  ]);
+
 const game = read("game.js");
+/** What a system builds with its own commands, given as they are. */
+const HEIRS = {
+  RunLifecycle: [
+    "game/body-camera.js",
+    ...fs
+      .readdirSync(new URL("../src/maps/", import.meta.url))
+      .map((map) => `maps/${map}/gameplay.js`)
+      .filter((file) =>
+        fs.existsSync(new URL(`../src/${file}`, import.meta.url)),
+      ),
+  ],
+};
 
 test("the game hands each system the commands it gives", () => {
   const systems = [...game.matchAll(/= new (\w+)\(context, \{/g)];
@@ -57,13 +76,26 @@ test("the game hands each system the commands it gives", () => {
       given = names(block(game, index)),
       { taken, kept } = declared(source),
       uses = used(source, String.raw`this\.commands`),
-      wanted = new Set([...taken, ...uses]);
+      heirs = (HEIRS[name] ?? []).flatMap((heir) => [...wants(read(heir))]),
+      wanted = new Set([...taken, ...uses, ...heirs]);
     assert.deepEqual(missing(wanted, given), [], `${name} lacks`);
     if (kept.length)
       assert.deepEqual(missing(uses, new Set(kept)), [], `${name} drops`);
     // Nothing is handed over for a use that went away.
     assert.deepEqual(missing(given, wanted), [], `${name} ignores`);
   }
+});
+
+test("the heirs of a system are those it builds with its commands", () => {
+  const lifecycle = read("game/lifecycle.js"),
+    handed = [
+      ...lifecycle.matchAll(/(\w+)\(\s*\{[^{}]*\},\s*this\.commands,/g),
+    ];
+  assert.deepEqual(
+    handed.map((m) => m[1]),
+    ["BodyCamera", "createMapGameplay"],
+  );
+  assert.ok(HEIRS.RunLifecycle.some((file) => file.includes("ward")));
 });
 
 test("a session receives every command that its parts give", () => {

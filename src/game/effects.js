@@ -1,7 +1,8 @@
 import { disposeModel } from "../resources.js";
 import { LIFE } from "../content/drops.js";
 import { animatePickup, createPickup, restingPlace } from "../maps/drops.js";
-import { reserveCapacity, canStand } from "../logic.js";
+import { FLAT } from "../ground.js";
+import { caught, reserveCapacity } from "../logic.js";
 import { flyBile } from "../effects/bile.js";
 import { standing } from "./condition.js";
 import { DropLabels } from "./drop-labels.js";
@@ -11,6 +12,9 @@ import {
   flyGrenade,
   fuseSmoke,
 } from "../effects/grenade.js";
+
+/** Metres between the heart of a clot of bile and the ground it bursts on. */
+const SPLASH = 0.11;
 
 /** effects owns its rules; commands are the explicit cross-system operations. */
 export class EffectsSystem {
@@ -128,34 +132,24 @@ export class EffectsSystem {
       p.mesh.position.addScaledVector(p.velocity, dt);
       flyBile(p.mesh, p.velocity, this.run.time);
       this.view.combatEffects.trail(p, dt);
-      if (p.mesh.position.y < 0.11) {
-        p.mesh.position.y = 0.11;
-        p.velocity.y = Math.abs(p.velocity.y) * 0.35;
-        p.velocity.x *= 0.72;
-        p.velocity.z *= 0.72;
-      }
+      // It bursts on the first thing it meets: the ground is one of them.
+      const { obstacles, ground = FLAT } = this.run.world,
+        at = p.mesh.position;
       if (
-        !canStand(
-          p.mesh.position.x,
-          p.mesh.position.z,
-          this.run.world.obstacles,
-          0.12,
-        )
+        at.y < ground.floor(at.x, at.z) + SPLASH ||
+        caught(at, obstacles, 0.12)
       ) {
-        p.mesh.position.copy(prev);
-        p.velocity.x *= -0.5;
-        p.velocity.z *= -0.5;
-        if (p.type === "acid") p.life = 0;
+        at.copy(prev);
+        p.life = 0;
       }
       if (
-        p.type === "acid" &&
-        p.mesh.position.distanceTo(this.view.camera.position) <
-          (this.run.player.crouched ? 0.43 : 0.65)
+        at.distanceTo(this.view.camera.position) <
+        (this.run.player.crouched ? 0.43 : 0.65)
       ) {
         this.commands.hurt(13, null, { bile: true });
         p.life = 0;
       }
-      if (p.type === "acid" && p.life > 0 && this.run.session?.host)
+      if (p.life > 0 && this.run.session?.host)
         for (const other of this.run.session.players.values()) {
           if (!other.model || other.flags & 8) continue;
           const dy = p.mesh.position.y - (other.ty || 1.7);
@@ -174,7 +168,7 @@ export class EffectsSystem {
             p.life = 0;
           }
         }
-      if (p.life <= 0 && p.type === "acid")
+      if (p.life <= 0)
         this.view.combatEffects.splatter(p.mesh.position, p.velocity);
     }
     for (const p of this.run.pickups) {

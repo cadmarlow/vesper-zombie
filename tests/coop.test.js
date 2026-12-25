@@ -143,11 +143,42 @@ const input = (x, z, f = 0) => ({
 const walk = (host, id, x, z, f) =>
   host.session.onEvent({ ...input(x, z, f), from: id });
 const show = (host, guest) => {
-  host.session.tick++;
   const s = JSON.parse(JSON.stringify(host.session.snapshot()));
   assert.ok(validSnapshot(s), "a snapshot the relay lets through");
   guest.session.applySnapshot({ ...s, from: host.session.id, run: 4 });
 };
+
+test("the picture that stops the world is never taken for an old one", () => {
+  const host = page(1, 1),
+    guest = page(2, 1);
+  const deliver = () => {
+    for (const m of host.sent.splice(0))
+      if (m.t === "state")
+        guest.session.applySnapshot({
+          ...JSON.parse(JSON.stringify(m)),
+          from: 1,
+          run: 4,
+        });
+  };
+  const { PAUSED } = PLAYER_FLAGS;
+  walk(host, 3, 0, 3, PAUSED);
+  host.run.state = guest.run.state = "paused";
+  host.net.relay("all", host.session.snapshot());
+  deliver();
+  assert.equal(guest.session.frozen, false);
+  // Within the same frame, the last of them opens their menu.
+  walk(host, 2, 0, 4, PAUSED);
+  assert.equal(host.session.frozen, true);
+  deliver();
+  assert.equal(guest.session.frozen, true);
+  // The first who is back tells the host, who sends pictures again.
+  guest.run.state = "playing";
+  walk(host, 2, 0, 4);
+  assert.equal(host.session.frozen, false);
+  host.net.relay("all", host.session.snapshot());
+  deliver();
+  assert.equal(guest.session.frozen, false);
+});
 
 test("ward: a guest works a circuit, and every page sees the building change", () => {
   const host = page(1, 1),

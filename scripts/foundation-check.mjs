@@ -177,15 +177,24 @@ try {
       map + ": competing purchases charge exactly one player",
       balances[0] + balances[1] === 9050,
     );
+    const clock = () => host.evaluate(() => window.__vesper.time);
     await peer.evaluate(() => window.__vesper.pause());
-    await host.waitForFunction(() => window.__vesper.state === "paused");
-    const time = await host.evaluate(() => window.__vesper.time);
+    const before = await clock();
     await host.waitForTimeout(150);
     check(
-      map + ": co-op pause freezes the shared simulation",
-      (await host.evaluate(() => window.__vesper.time)) === time,
+      map + ": one paused player does not stop the other",
+      (await clock()) > before && (await state(host)) === "playing",
     );
-    await peer.evaluate(() => window.__vesper.resume());
+    await host.evaluate(() => window.__vesper.pause());
+    await host.waitForFunction(() => window.__vesper.session.frozen);
+    const time = await clock();
+    await host.waitForTimeout(150);
+    check(
+      map + ": a team that is all paused freezes the shared simulation",
+      (await clock()) === time,
+    );
+    for (const page of [host, peer])
+      await page.evaluate(() => window.__vesper.resume());
     await Promise.all([playing(host), playing(peer)]);
     await peer.evaluate(() => {
       const g = window.__vesper;
@@ -197,17 +206,16 @@ try {
     const downPosition = await peer.evaluate(() =>
       window.__vesper.player.position.toArray(),
     );
-    await peer.waitForTimeout(300);
+    await peer.waitForTimeout(1500);
     check(
-      map + ": a downed player cannot move or regenerate",
-      await peer.evaluate((position) => {
-        const g = window.__vesper;
-        return (
-          g.player.health === 0 &&
-          g.player.position
-            .toArray()
-            .every((v, i) => Math.abs(v - position[i]) < 0.001)
-        );
+      map + ": a downed player crawls, and does not regenerate",
+      await peer.evaluate(([x, , z]) => {
+        const g = window.__vesper,
+          { position, health } = g.player,
+          way = Math.hypot(position.x - x, position.z - z);
+        g.keys.clear();
+        g.touchMove = { x: 0, y: 0 };
+        return health === 0 && way > 0.15 && way < 3;
       }, downPosition),
     );
     await host.evaluate(() => window.__vesper.beginWave());
@@ -302,17 +310,11 @@ try {
   );
   const afterDisconnect = await state(leader);
   console.log("State after closing an invited browser:", afterDisconnect);
-  // Closing a browser may blur it first, which correctly pauses the team.
-  // The remaining players must still be able to resume and finish the run.
-  if (afterDisconnect === "paused") {
-    await leader.evaluate(() => window.__vesper.resume());
-    // A guest whose own window lost the focus has stepped aside alone.
-    for (const page of [squad[1], squad[3]])
-      await page.evaluate(() => {
-        if (window.__vesper.aside) window.__vesper.resume();
-      });
-    await Promise.all([leader, squad[1], squad[3]].map(playing));
-  }
+  // Closing a browser may take the focus from the others, each of whom then
+  // opens their own menu. They must still be able to resume and finish the run.
+  for (const page of [leader, squad[1], squad[3]])
+    await page.evaluate(() => window.__vesper.resume());
+  await Promise.all([leader, squad[1], squad[3]].map(playing));
   check(
     "an invited player's disconnect leaves the remaining team in play",
     (await state(leader)) === "playing",

@@ -241,7 +241,7 @@ try {
         await page.waitForTimeout(150);
       }
     }
-    await page.evaluate(() => window.__vesper.resume(false, false));
+    await page.evaluate(() => window.__vesper.resume(false));
     await page.waitForTimeout(300);
     check(
       `${mobile}: a paused game takes new sizes, smoke and all`,

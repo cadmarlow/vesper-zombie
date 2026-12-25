@@ -83,6 +83,7 @@ export class Game {
       setGun: (...args) => this.setGun(...args),
       sessionLost: (...args) => this.sessionLost(...args),
       applyDetail: (...args) => this.applyDetail(...args),
+      spawnEnemy: (...args) => this.spawnEnemy(...args),
       damageEnemy: (...args) => this.damageEnemy(...args),
       hurt: (...args) => this.hurt(...args),
       creditKill: (...args) => this.creditKill(...args),

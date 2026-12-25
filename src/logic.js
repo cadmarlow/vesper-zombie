@@ -69,6 +69,11 @@ export function inside(x, z, o, r = 0.38) {
 export function canStand(x, z, obstacles, r = 0.38) {
   return !near(obstacles, x, z, r).some((o) => inside(x, z, o, r));
 }
+/** Whether something in flight is stopped there: it goes over what is lower. */
+export const caught = ({ x, y, z }, obstacles, r) =>
+  near(obstacles, x, z, r).some(
+    (o) => !o.pit && !(o.h < y) && inside(x, z, o, r),
+  );
 export function moveSlide(position, dx, dz, obstacles, r = 0.38) {
   const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.2));
   for (let i = 0; i < steps; i++) {

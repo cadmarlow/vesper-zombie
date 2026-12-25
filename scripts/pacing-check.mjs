@@ -137,9 +137,8 @@ try {
       g.updateEffects(0.01);
     });
     check(
-      `${profile}: max ammo replaces the wave announcement immediately`,
-      (await page.locator("#toast-container strong").textContent()) ===
-        "Munitions maximales",
+      `${profile}: max ammo has a picture of its own, at once`,
+      /munitions max/i.test(await page.locator("#bonus").textContent()),
     );
     await page.evaluate(() => {
       const g = window.__vesper;

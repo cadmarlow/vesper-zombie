@@ -76,6 +76,7 @@ export class Session {
     this.remoteProjectiles = new Map();
     this.snapshotTimer = 0;
     this.inputTimer = 0;
+    /** Pictures of the world sent so far. */
     this.tick = 0;
     this.lastSnapshotTick = -1;
     this.unsubscribe = [];
@@ -388,7 +389,6 @@ export class Session {
   // ---------- per-frame ----------
   update(dt) {
     const g = this.context;
-    this.tick++;
     this.watch();
     this.rescue.update(dt);
     this.updateRemotePlayers(dt);
@@ -526,12 +526,13 @@ export class Session {
     }));
   }
   // ---------- host: snapshot ----------
+  /** Each picture has its own number: two may leave within one frame. */
   snapshot() {
     return snapshot(
       this.context,
       this.players,
       this.id,
-      this.tick,
+      ++this.tick,
       this.myState(),
     );
   }
