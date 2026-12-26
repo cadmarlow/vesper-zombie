@@ -124,6 +124,40 @@ test("moving parts are struck where they are now", () => {
   assert.equal(site.cast(v(0, 1, 3), v(0, 0, -1)).matter, "plaster");
 });
 
+test("many looks at one place see what a single one would", () => {
+  const group = new T.Group(),
+    lid = {
+      group,
+      reach: 1.2,
+      parts: [{ kind: "oldwood", geometry: new T.BoxGeometry(1.4, 0.1, 0.8) }],
+    },
+    far = block("steel", -3, 0.5, 3);
+  group.position.set(0.6, 1.1, 0.2);
+  group.rotation.set(0.2, 0.5, 0);
+  group.updateMatrixWorld();
+  const site = level(
+      [block("slate", 0, 0.4, 0, 0.7, 0.8), block("linen", 1, 0.3, -0.6), far],
+      [lid],
+    ),
+    place = new T.Box3(v(-1.2, -0.2, -1.2), v(1.6, 1.8, 1.2)),
+    near = site.around(place),
+    seen = new Set(),
+    down = v(0, -1, 0);
+  for (let x = -1.15; x < 1.6; x += 0.11)
+    for (let z = -1.15; z < 1.2; z += 0.13) {
+      const from = v(x, 1.75, z),
+        [one, other] = [site, near].map((s) => s.cast(from, down, 1.9));
+      assert.deepEqual(other, one, `at ${x}, ${z}`);
+      seen.add(one.matter);
+    }
+  assert.deepEqual([...seen].sort(), ["cloth", "earth", "stone", "wood"]);
+  // Out of the box there is nothing to see, whatever stands there.
+  assert.equal(near.cast(v(-3, 1.75, 3), down, 1.5), null);
+  group.visible = false;
+  assert.notEqual(site.around(place).cast(v(0.6, 1.75, 0.2), down, 1.9), null);
+  assert.ok(!site.around(place).cast(v(0.6, 1.75, 0.2), down, 1.9).thing);
+});
+
 test("a mark covers exactly its stamp on a flat wall", () => {
   const site = level(),
     count = site.drape(stamp({ point: v(0.1, 1.5, -4) }));

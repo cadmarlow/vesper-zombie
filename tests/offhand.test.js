@@ -280,6 +280,9 @@ test("the hand that leans keeps to the stone while the body goes over", () => {
   // One vault, one gesture: it does not start again by itself.
   show(hand, { lean });
   assert.equal(hand.gesture, lean);
+  // Struck down on the way, the body does not leave its hand behind.
+  show(hand, {});
+  assert.equal(hand.gesture, null);
 });
 
 test("the lever and the ring are found inside the model, whatever its depth", () => {

@@ -1,4 +1,4 @@
-import { Matrix4, Vector3 } from "three";
+import { Box3, Matrix4, Vector3 } from "three";
 
 const CELL = 2;
 /** How a surface answers a blow, whatever its look (see surfaces.js). */
@@ -31,6 +31,7 @@ const THIN = new Set(
 const GRAINED = new Set(["wood", "bark"]);
 
 const inverse = new Matrix4(),
+  inside = new Box3(),
   edge = new Vector3(),
   other = new Vector3();
 
@@ -77,6 +78,27 @@ function nearest(mesh, list, from, to, ray, reach) {
     }
   }
   return face;
+}
+/** Which triangles of a mesh reach into a box, out of `list[from…to]`. */
+function reaching({ position: p, index }, list, from, to, { min, max }) {
+  const kept = [];
+  for (let q = from; q < to; q++) {
+    const face = list ? list[q] : q,
+      a = index[face * 3] * 3,
+      b = index[face * 3 + 1] * 3,
+      c = index[face * 3 + 2] * 3;
+    if (
+      (p[a] < min.x && p[b] < min.x && p[c] < min.x) ||
+      (p[a] > max.x && p[b] > max.x && p[c] > max.x) ||
+      (p[a + 2] < min.z && p[b + 2] < min.z && p[c + 2] < min.z) ||
+      (p[a + 2] > max.z && p[b + 2] > max.z && p[c + 2] > max.z) ||
+      (p[a + 1] < min.y && p[b + 1] < min.y && p[c + 1] < min.y) ||
+      (p[a + 1] > max.y && p[b + 1] > max.y && p[c + 1] > max.y)
+    )
+      continue;
+    kept.push(face);
+  }
+  return kept;
 }
 /** Does a ray enter a box before `limit`? */
 function enters(box, o, [x, y, z, dx, dy, dz], limit) {
@@ -402,8 +424,77 @@ export class Strikes {
         row += stepZ;
       }
     }
-    if (!struck) return null;
-    const point = new Vector3().copy(origin).addScaledVector(direction, best.t),
+    return struck && this.answer(struck, origin, direction, best.t);
+  }
+  /**
+   * What stands in a small box of the world, for whoever looks at one place
+   * many times over. Its `cast` answers like the one above, as long as the ray
+   * stays in the box, and only goes through the triangles that are there.
+   */
+  around(box) {
+    const { walls, props } = this,
+      found = [];
+    const gather = (mesh, list, from, to, limits, rest) => {
+      const near = reaching(mesh, list, from, to, limits);
+      if (near.length) found.push({ mesh, list: near, ...rest });
+    };
+    const parts = (list, back, place, thing) => {
+      inside.copy(box).applyMatrix4(back);
+      for (const part of list) {
+        const mesh = this.mesh(part),
+          rest = { back, place, thing, name: part.kind };
+        gather(mesh, null, 0, mesh.index.length / 3, inside, rest);
+      }
+    };
+    for (const thing of this.loose) {
+      const { matrixWorld: place, visible } = thing.group;
+      edge.setFromMatrixPosition(place);
+      if (visible && box.distanceToPoint(edge) <= thing.reach)
+        parts(thing.parts, place.clone().invert(), place, thing);
+    }
+    this.turn++;
+    for (let r = this.row(box.min.z); r <= this.row(box.max.z); r++)
+      for (let c = this.column(box.min.x); c <= this.column(box.max.x); c++) {
+        const cell = r * this.columns + c,
+          shell = { back: null, place: null, thing: null, name: null };
+        gather(
+          this.shell,
+          walls.list,
+          walls.at[cell],
+          walls.at[cell + 1],
+          box,
+          shell,
+        );
+        for (let q = props.at[cell]; q < props.at[cell + 1]; q++) {
+          const k = props.list[q];
+          if (this.seen[k] === this.turn) continue;
+          this.seen[k] = this.turn;
+          inside.min.fromArray(this.box, k * 6);
+          inside.max.fromArray(this.box, k * 6 + 3);
+          if (!inside.intersectsBox(box)) continue;
+          const copy = this.copies[k];
+          this.back[k] ||= copy.place.clone().invert();
+          parts(copy.parts, this.back[k], copy.place, null);
+        }
+      }
+    const cast = (origin, direction, reach) => {
+      const ray = [...origin.toArray(), ...direction.toArray()],
+        best = { t: reach };
+      let struck = null;
+      for (const { mesh, list, back, place, thing, name } of found) {
+        const local = back ? carry(back, ray) : ray,
+          face = nearest(mesh, list, 0, list.length, local, best);
+        if (face < 0) continue;
+        struck = { mesh, face, place, thing, name };
+        struck.name ??= this.finishes[mesh.finish[face]];
+      }
+      return struck && this.answer(struck, origin, direction, best.t);
+    };
+    return { cast };
+  }
+  /** What is told about a triangle that was struck: see `cast`. */
+  answer(struck, origin, direction, t) {
+    const point = new Vector3().copy(origin).addScaledVector(direction, t),
       normal = this.facing(struck);
     // The back of a sheet or of a pane answers like its front.
     if (normal.dot(direction) > 0) normal.negate();
@@ -411,7 +502,7 @@ export class Strikes {
     if (normal.y > 0.7 && point.y < 0.12 && this.wet(point.x, point.z))
       matter = "water";
     return {
-      t: best.t,
+      t,
       point,
       normal,
       matter,

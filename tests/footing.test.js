@@ -85,16 +85,22 @@ test("a jump that comes too soon still ends on the other side", () => {
 
 /** What a hand feels from above, over boxes with flat tops. */
 const strikes = (boxes) => ({
-  cast({ x, y, z }, _, reach) {
-    const tops = boxes
-      .filter((o) => Math.abs(x - o.x) < o.w / 2 && Math.abs(z - o.z) < o.d / 2)
-      .map((o) => o.h)
-      .filter((h) => h <= y && y - h <= reach);
-    if (!tops.length) return null;
-    const top = Math.max(...tops),
-      point = new T.Vector3(x, top, z);
-    return { t: y - top, point, normal: UP, matter: "stone", name: "slab" };
-  },
+  around: (place) => ({
+    cast(from, _, reach) {
+      const { x, y, z } = from;
+      assert.ok(place.containsPoint(from), "it looks where it said");
+      const tops = boxes
+        .filter(
+          (o) => Math.abs(x - o.x) < o.w / 2 && Math.abs(z - o.z) < o.d / 2,
+        )
+        .map((o) => o.h)
+        .filter((h) => h <= y && y - h <= reach);
+      if (!tops.length) return null;
+      const top = Math.max(...tops),
+        point = new T.Vector3(x, top, z);
+      return { t: y - top, point, normal: UP, matter: "stone", name: "slab" };
+    },
+  }),
 });
 /** Goes over one box, `away` metres from its near side, with a free hand. */
 function lean(w, h, away, busy = {}) {
@@ -107,6 +113,15 @@ function lean(w, h, away, busy = {}) {
   assert.ok(legs.jump({ x: 1, z: 0 }, 0));
   return { vault: p.vault, p, go, pressed };
 }
+
+test("whoever is struck down in a jump takes hold of nothing", () => {
+  const { legs, p, go } = walker([box(1.55, 0, 0.3, 3, 1.1)]);
+  assert.ok(legs.jump({ x: 1, z: 0 }, 3.65));
+  assert.ok(!go(0.1, 3.65, 0).has("vault"), "not there yet");
+  legs.settle();
+  assert.ok(!go(1, 1, 0, { crawling: true }).has("vault"));
+  assert.ok(p.grounded && p.position.x < 1.4, "in front of the stone");
+});
 
 test("a free hand comes down where the eyes can see it", () => {
   for (const w of [0.2, 0.5, 1, 1.8])
@@ -310,18 +325,17 @@ test("a free hand finds its hold on what the body goes over", () => {
   // A slab with a cross on its left half, seen by its top.
   const stone = box(2, 0, 0.8, 2, 0.8);
   let cross = 0.8;
-  const strikes = {
-    cast: (from, way, reach) => {
-      const on = Math.abs(from.x - 2) < 0.4 && Math.abs(from.z) < 1,
-        top = !on ? 0 : from.z < -0.15 ? cross : 0.8;
-      if (from.y - top > reach) return null;
-      return {
-        t: from.y - top,
-        point: new T.Vector3(from.x, top, from.z),
-        normal: new T.Vector3(0, 1, 0),
-      };
-    },
+  const cast = (from, way, reach) => {
+    const on = Math.abs(from.x - 2) < 0.4 && Math.abs(from.z) < 1,
+      top = !on ? 0 : from.z < -0.15 ? cross : 0.8;
+    if (from.y - top > reach) return null;
+    return {
+      t: from.y - top,
+      point: new T.Vector3(from.x, top, from.z),
+      normal: new T.Vector3(0, 1, 0),
+    };
   };
+  const strikes = { around: () => ({ cast }) };
   const over = (run = {}) => {
     const { legs, p } = walker([stone]);
     Object.assign(legs.run, run);

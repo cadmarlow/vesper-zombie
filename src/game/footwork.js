@@ -38,6 +38,9 @@ const ASIDE = [0.2, 0.07, 0.32],
   AHEAD = 0.8;
 /** Nobody bends down to what is no higher than a thigh: one strides over it. */
 const LOW = 0.6;
+/** How far down a hand feels for a hold, and how far on for its edge. */
+const DOWNWARDS = 0.75,
+  BEYOND = 0.09;
 const UP = new T.Vector3(0, 1, 0),
   DOWN = new T.Vector3(0, -1, 0);
 
@@ -198,18 +201,23 @@ export class Footwork {
     const dx = (x - position.x) / length,
       dz = (z - position.z) / length,
       origin = new T.Vector3();
-    const feel = (ahead, left) =>
-      strikes.cast(
-        origin.set(
-          position.x + dx * ahead + dz * left,
-          over + 0.25,
-          position.z + dz * ahead - dx * left,
-        ),
-        DOWN,
-        0.75,
+    const above = (ahead, left) =>
+      origin.set(
+        position.x + dx * ahead + dz * left,
+        over + 0.25,
+        position.z + dz * ahead - dx * left,
       );
     const deep = Math.min(hold.depth, 0.8),
-      tries = clamp(Math.ceil(deep / 0.14), 1, 6),
+      end = hold.from + deep + BEYOND,
+      place = new T.Box3();
+    for (const left of ASIDE)
+      for (const ahead of [hold.from, end])
+        place.expandByPoint(above(ahead, left));
+    place.min.y -= DOWNWARDS;
+    // Up to twenty looks at one place: only through what stands there.
+    const near = strikes.around(place.expandByScalar(0.01)),
+      feel = (ahead, left) => near.cast(above(ahead, left), DOWN, DOWNWARDS);
+    const tries = clamp(Math.ceil(deep / 0.14), 1, 6),
       places = Array.from(
         { length: tries },
         (_, i) => hold.from + (deep * (i + 0.5)) / tries,
@@ -230,7 +238,7 @@ export class Footwork {
     const { point, normal, matter, name, ahead, left } = best;
     // Fingers ahead and outwards, over the edge of what is too thin for a palm.
     const heading = new T.Vector3(dx, 0, dz).applyAxisAngle(UP, 0.35),
-      beyond = feel(ahead + 0.09, left),
+      beyond = feel(ahead + BEYOND, left),
       edge = !beyond || point.y - beyond.point.y > 0.06;
     return { point, normal, matter, name, heading, edge };
   }
@@ -281,7 +289,7 @@ export class Footwork {
     }
     p.fold = T.MathUtils.damp(p.fold || 0, 0, 11, dt);
     if (p.leap && !p.grounded) ({ x: vx, z: vz } = p.leap);
-    if (this.catches(vx, vz)) return "vault";
+    if (!crawling && this.catches(vx, vz)) return "vault";
     // Going up a heap costs speed, a tall step more than a slope.
     const slow = 1 / (1 + 0.85 * clamp(p.grade || 0, 0, 1.4));
     const { x, z } = p.position;

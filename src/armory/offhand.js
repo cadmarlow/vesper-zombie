@@ -454,6 +454,9 @@ export class OffHand {
     if (melee != null && !this.striking)
       this.begin(BLOWS[this.count++ % BLOWS.length]);
     if (lean && lean !== this.leaning) this.begin(lean);
+    // Struck down on the way over, the body does not leave its hand behind.
+    const off = !lean && this.leaning;
+    if (off && this.gesture === off && this.clock < off.away[0]) this.cancel();
     this.throwing = thrown != null;
     this.striking = melee != null;
     this.leaning = lean;

@@ -220,13 +220,14 @@ export const vaultTime = ({ over, length, onto }, feet, running) =>
   (onto ? 1.1 : 1) *
   (running ? 0.84 : 1);
 
+/** 0 when a vault starts from an arm away, 1 when right against the thing. */
+export const closeness = ({ hold }) => clamp((0.85 - hold.from) / 0.4, 0, 1);
+
 /**
  * Where the body is at `t` (0 to 1) of a vault that left `from`: its feet, and
  * how far it folds over the obstacle. The hand goes down first, the hips
  * follow, the legs swing last.
  */
-/** 0 when a vault starts from an arm away, 1 when right against the thing. */
-export const closeness = ({ hold }) => clamp((0.85 - hold.from) / 0.4, 0, 1);
 export function vaultPose({ from, to, close = 0 }, t) {
   const eased = t * t * (3 - 2 * t),
     // From right against it the body goes up first, bent over its hands.
