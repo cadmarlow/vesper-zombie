@@ -70,6 +70,18 @@ const S = {
   frame: { f: new T.Vector3(), l: new T.Vector3(), n: new T.Vector3() },
 };
 
+const ONE = new T.Vector3(1, 1, 1);
+/** Everything `k` times longer along one unit axis, and only along it. */
+const drawnOut = ({ x, y, z }, k, out) => {
+  const s = k - 1;
+  return out.set(
+    ...[1 + s * x * x, s * x * y, s * x * z, 0],
+    ...[s * x * y, 1 + s * y * y, s * y * z, 0],
+    ...[s * x * z, s * y * z, 1 + s * z * z, 0],
+    ...[0, 0, 0, 1],
+  );
+};
+
 /** Rotation mapping an orthonormal frame (f, l, n) to (F, L, N). */
 function frameRotation(f, l, n, F, L, N, target) {
   const a = m1.makeBasis(f, l, n);
@@ -203,11 +215,13 @@ export class Arms {
   /**
    * Place one hand. target: position of the wrist and frame of the hand in
    * the arms root frame ({ position, forward, lateral }), pole: elbow hint
-   * direction, pose: finger curls.
+   * direction, pose: finger curls. `target.stretch`: how many times its length
+   * the arm may take to get there, once.
    */
   solve(side, target, pole, pose) {
     const r = this.sides[side];
     const root = this.root;
+    for (const bone of [r.upper, r.fore, r.hand]) bone.matrixAutoUpdate = true;
     // A grip may give the middle knuckle instead of the wrist.
     const reach = target.knuckle
       ? S.wrist
@@ -220,8 +234,13 @@ export class Arms {
     const shoulder = v1.copy(r.shoulder).add(offset);
     const toTarget = v2.copy(reach).sub(shoulder);
     let d = toTarget.length();
-    const a = r.a,
-      b = r.b;
+    const drawn = T.MathUtils.clamp(
+      d / ((r.a + r.b) * REACH),
+      1,
+      target.stretch ?? 1,
+    );
+    const a = r.a * drawn,
+      b = r.b * drawn;
     // The virtual shoulders sit far back to keep the forearms out of the
     // sights; when that leaves the grip out of reach, the shoulder follows
     // the hand rather than the hand stopping short of the grip.
@@ -329,7 +348,27 @@ export class Arms {
         .multiply(handTarget),
     );
     r.hand.updateMatrixWorld(true);
+    if (drawn > 1) this.lengthen(r, drawn);
     this.pose(r, pose);
+  }
+
+  /**
+   * Draws an arm out along its bones: the sleeve lengthens, the hand keeps its
+   * shape. Each bone gets a matrix of its own, for a rotation under a scale
+   * that is not the same every way is no longer a rotation.
+   */
+  lengthen({ upper, fore, hand, upperAxis, foreAxis }, k) {
+    for (const bone of [upper, fore, hand]) {
+      bone.matrixAutoUpdate = false;
+      v1.copy(bone.position);
+      if (bone !== upper) v1.multiplyScalar(k);
+      bone.matrix.compose(v1, bone.quaternion, ONE);
+    }
+    upper.matrix.multiply(drawnOut(upperAxis, k, m1));
+    fore.matrix.premultiply(drawnOut(upperAxis, 1 / k, m1));
+    fore.matrix.multiply(drawnOut(foreAxis, k, m1));
+    hand.matrix.premultiply(drawnOut(foreAxis, 1 / k, m1));
+    upper.updateMatrixWorld(true);
   }
 
   handRotation(r, target, out) {

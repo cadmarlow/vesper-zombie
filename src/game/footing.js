@@ -15,7 +15,7 @@ export const STRIDE = 0.46,
   TUCK = 0.26;
 /** Nobody gets over what is higher than this, whatever they stand on. */
 export const WALL = 1.45;
-const RADIUS = 0.38;
+export const RADIUS = 0.38;
 /** Tops narrower than this give no balance: a gravestone, the back of a pew. */
 const NARROW = 0.42;
 
@@ -190,7 +190,7 @@ export function vaultAhead(position, dir, feet, obstacles, ground = FLAT) {
       if (s - from > depth) return finish();
       if (ground.pitAt(x, z, 0.35)) continue;
       const y = footholdAt(ground, obstacles, x, z, feet + low).height;
-      return { x, z, y, over, length: s, onto: false, hand: hand() };
+      return { x, z, y, over, length: s, onto: false, hold: hold() };
     }
   }
   return finish();
@@ -205,16 +205,12 @@ export function vaultAhead(position, dir, feet, obstacles, ground = FLAT) {
       over: height,
       length: Math.hypot(on.x - position.x, on.z - position.z),
       onto: true,
-      hand: hand(),
+      hold: hold(),
     };
   }
-  /** Where a hand leans, in metres: on a slab, some way in from its edge. */
-  function hand() {
-    const across = far - from - 0.2;
-    return {
-      at: from + 0.1 + clamp(0.45 * across, 0.04, 0.36),
-      thin: across < 0.24,
-    };
+  /** What a hand can lean on: how far it begins and how deep it is. */
+  function hold() {
+    return { from: from + 0.1, depth: Math.max(0.04, far - from - 0.2) };
   }
 }
 
@@ -229,8 +225,13 @@ export const vaultTime = ({ over, length, onto }, feet, running) =>
  * how far it folds over the obstacle. The hand goes down first, the hips
  * follow, the legs swing last.
  */
-export function vaultPose({ from, to }, t) {
-  const travel = t * 0.7 + 0.3 * t * t * (3 - 2 * t);
+/** 0 when a vault starts from an arm away, 1 when right against the thing. */
+export const closeness = ({ hold }) => clamp((0.85 - hold.from) / 0.4, 0, 1);
+export function vaultPose({ from, to, close = 0 }, t) {
+  const eased = t * t * (3 - 2 * t),
+    // From right against it the body goes up first, bent over its hands.
+    held = 0.85 * close,
+    travel = (1 - held) * (t * 0.7 + 0.3 * eased) + held * eased;
   const rise = clamp(t / 0.42, 0, 1),
     up = rise * rise * (3 - 2 * rise);
   const fall = clamp((t - 0.56) / 0.44, 0, 1),
@@ -244,8 +245,38 @@ export function vaultPose({ from, to }, t) {
     x: from.x + (to.x - from.x) * travel,
     z: from.z + (to.z - from.z) * travel,
     feet,
-    fold: Math.sin(Math.PI * clamp(t * 1.04, 0, 1)) ** 0.8,
+    // It bends its knees a little before it leaves, not all at once.
+    fold:
+      Math.sin(Math.PI * clamp(t * 1.04, 0, 1)) ** (0.8 - 0.3 * close) *
+      (0.55 + 0.2 * close + (0.45 - 0.2 * close) * up),
   };
+}
+
+/** Metres by which a body that folds brings its eyes down. */
+export const FOLD = 0.66;
+/** The eyes of somebody who leans on one hand pass this far above it. */
+const CHEST = 0.92,
+  /** And never lower than this over the ground: bent, not on all fours. */
+  BENT = 1.5;
+/** How far a body folds over something: down to its hand, if one leans. */
+export const tuckOver = ({ over }, feet, palm) =>
+  palm
+    ? (over + 0.05 + EYES - Math.max(palm.point.y + CHEST, feet + BENT)) / FOLD
+    : clamp(over - feet, 0.5, 1.2);
+
+/**
+ * When the palm is on the stone, as a share of the vault. `below` and `ahead`:
+ * where the eyes then see it, in metres.
+ */
+export function landing(vault, { x, y, z }) {
+  for (let share = 0.19; ; share += 0.02) {
+    const pose = vaultPose(vault, share),
+      below = pose.feet + EYES - pose.fold * vault.tuck * FOLD - y,
+      ahead = Math.hypot(x - pose.x, z - pose.z);
+    // At arm's length, and before the body hides it from the eyes.
+    if (share > 0.33 || Math.hypot(below, ahead) < 1 || below > 1.6 * ahead)
+      return { share, below, ahead };
+  }
 }
 
 /** Seconds a jump spends in the air on flat ground. */

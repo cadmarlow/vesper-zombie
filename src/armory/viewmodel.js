@@ -978,6 +978,7 @@ export class ViewModel {
       ACTION_WRIST,
       this.workT,
     );
+    target.stretch = 1;
     vec(pole, h.pole).normalize();
     if (side === "left")
       pose = this.offhand.take(h, target, pose, this.arms.shoulderOffset.left);

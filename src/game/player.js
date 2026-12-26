@@ -5,6 +5,7 @@ import { ENEMIES, WEAPONS } from "../config.js";
 import { THROW } from "../content/rules.js";
 import { clamp, magazine } from "../logic.js";
 import { armed, aside, crawling, running, standing } from "./condition.js";
+import { FOLD } from "./footing.js";
 import { BRINK, Footwork } from "./footwork.js";
 import { SCENE } from "./grave.js";
 import { aimHeld, fireHeld } from "./input.js";
@@ -43,7 +44,10 @@ export class PlayerSystem {
   ) {
     Object.assign(this, { run, view, input, sound, emit });
     /** Ground, jumps, vaults and falls. */
-    this.legs = new Footwork({ run, sound }, { bury });
+    this.legs = new Footwork(
+      { run, sound },
+      { bury, press: (palm) => view.combatEffects?.impacts.press(palm) },
+    );
     this.commands = {
       end,
       updateHUD,
@@ -444,7 +448,7 @@ export class PlayerSystem {
     this.view.camera.position.y -= p.downAmount * (1.17 - p.haul * 0.07);
     // Stairs, heaps and landings reach the eyes softened by the knees; over an
     // obstacle the body folds, and the head hardly rises.
-    this.view.camera.position.y -= p.lag + p.fold * 0.66;
+    this.view.camera.position.y -= p.lag + p.fold * FOLD;
     // A blow snaps the head away from the attacker, then springs back.
     let kickPitch = 0,
       kickYaw = 0,
@@ -472,10 +476,9 @@ export class PlayerSystem {
       const { vault, brink } = p;
       if (vault) {
         const t = Math.min(1, vault.time / vault.duration);
-        kickPitch -= 0.13 * Math.sin(Math.PI * Math.min(1, t * 1.7));
-        // The eyes go to the hand that comes down on the stone.
-        if (vault.palm)
-          kickPitch -= 0.2 * Math.sin(Math.PI * Math.min(1, t / 0.6) ** 0.62);
+        // A hand that leans takes the eyes with it: see lean.js.
+        if (!vault.palm)
+          kickPitch -= 0.13 * Math.sin(Math.PI * Math.min(1, t * 1.7));
         kickRoll += vault.side * 0.12 * Math.sin(Math.PI * t) ** 1.5;
         kickYaw += vault.side * 0.04 * Math.sin(Math.PI * t);
       }
@@ -664,7 +667,7 @@ export class PlayerSystem {
     const { vault } = this.run.player;
     if (!vault?.palm) return null;
     if (this.support?.vault !== vault)
-      this.support = new Lean(vault, this.view);
+      this.support = new Lean(vault, this.view, this.input.pitch);
     return this.support;
   }
   /** Out of sight: behind a scope, or no longer in any hand. */

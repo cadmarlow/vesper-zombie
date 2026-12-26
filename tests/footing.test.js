@@ -5,6 +5,7 @@ import { GRAVE } from "../src/content/graves.js";
 import { Footwork } from "../src/game/footwork.js";
 import {
   EYES,
+  RADIUS,
   STRIDE,
   TUCK,
   WALL,
@@ -22,6 +23,7 @@ import { abbeyPlan } from "../src/maps/abbey/plan.js";
 import { wardPlan } from "../src/maps/ward/plan.js";
 
 const DT = 1 / 60;
+const UP = new T.Vector3(0, 1, 0);
 const box = (x, z, w, d, h) => ({ x, z, w, d, h, active: true });
 const [w, d, depth] = GRAVE;
 const pit = { x: 0, z: 0, yaw: 0, w, d, depth };
@@ -60,6 +62,128 @@ test("a knee lifts over a step, a gravestone stops, a jump clears it", () => {
   assert.ok(did.has("vault"));
   assert.ok(p.position.x > 5.6, "on the other side");
   assert.equal(p.position.y, EYES);
+});
+
+test("a jump that comes too soon still ends on the other side", () => {
+  for (const speed of [2.6, 3.65, 5.6])
+    for (const h of [0.6, 0.9, 1.1, 1.3])
+      for (let away = 0.6; away < 2.6; away += 0.1) {
+        const { legs, p, go } = walker([box(away + 0.15, 0, 0.3, 3, h)]);
+        assert.ok(legs.jump({ x: 1, z: 0 }, speed));
+        go(1.6, speed, 0);
+        const what = `${h} m, from ${away.toFixed(1)} m, ${speed} m/s`;
+        assert.ok(p.position.x > away + 0.3, what);
+        assert.ok(p.grounded, what);
+        assert.equal(p.position.y, EYES, what);
+      }
+  // From much too far away one comes down in front of it, on both feet.
+  const { legs, p, go } = walker([box(4, 0, 0.3, 3, 0.9)]);
+  legs.jump({ x: 1, z: 0 }, 2.6);
+  assert.ok(!go(1.6, 2.6, 0).has("vault"));
+  assert.ok(p.grounded && p.position.x < 4 - RADIUS);
+});
+
+/** What a hand feels from above, over boxes with flat tops. */
+const strikes = (boxes) => ({
+  cast({ x, y, z }, _, reach) {
+    const tops = boxes
+      .filter((o) => Math.abs(x - o.x) < o.w / 2 && Math.abs(z - o.z) < o.d / 2)
+      .map((o) => o.h)
+      .filter((h) => h <= y && y - h <= reach);
+    if (!tops.length) return null;
+    const top = Math.max(...tops),
+      point = new T.Vector3(x, top, z);
+    return { t: y - top, point, normal: UP, matter: "stone", name: "slab" };
+  },
+});
+/** Goes over one box, `away` metres from its near side, with a free hand. */
+function lean(w, h, away, busy = {}) {
+  const stone = box(away + w / 2, 0, w, 3, h),
+    { legs, p, go } = walker([stone]),
+    pressed = [];
+  legs.run.world.site = { strikes: strikes([stone]) };
+  legs.press = (palm) => pressed.push([palm, p.vault.time]);
+  Object.assign(legs.run, busy);
+  assert.ok(legs.jump({ x: 1, z: 0 }, 0));
+  return { vault: p.vault, p, go, pressed };
+}
+
+test("a free hand comes down where the eyes can see it", () => {
+  for (const w of [0.2, 0.5, 1, 1.8])
+    for (const h of [0.65, 0.9, 1.3])
+      for (const away of [0.4, 0.6, 0.85]) {
+        const { vault, go, pressed } = lean(w, h, away),
+          { palm, duration } = vault,
+          what = `${w} m deep, ${h} m high, from ${away} m`;
+        assert.ok(palm, what);
+        assert.equal(palm.point.y, h);
+        assert.ok(palm.point.x > away && palm.point.x < away + w, what);
+        // Not hidden by the body yet: no more than some 60 degrees down.
+        assert.ok(palm.below < 1.9 * palm.ahead, what);
+        assert.ok(palm.time > 0.1 && palm.time < duration * 0.36, what);
+        go(1.4, 0, 0);
+        assert.equal(pressed.length, 1, "it lands once");
+        assert.equal(pressed[0][0], palm);
+        assert.ok(Math.abs(pressed[0][1] - palm.time) <= DT, "and on time");
+      }
+  // At arm's length on what is deep, over the edge of what is thin.
+  assert.ok(Math.abs(lean(1.8, 1, 0.4).vault.palm.point.x - 0.8) < 0.1);
+  assert.equal(lean(1.8, 1, 0.4).vault.palm.edge, false);
+  assert.equal(lean(0.12, 1, 0.4).vault.palm.edge, true);
+});
+
+test("a busy hand, or a low bench: one goes over without leaning", () => {
+  for (const busy of [
+    { reloadTime: 1 },
+    { meleeTimer: 0.3 },
+    { throwTimer: 0.3 },
+    { tonic: {} },
+  ]) {
+    const { vault, go, p } = lean(0.4, 1, 0.5, busy);
+    assert.ok(vault && !vault.palm);
+    go(1.4, 0, 0);
+    assert.ok(p.position.x > 1.2);
+  }
+  assert.equal(lean(0.4, 0.55, 0.5).vault.palm, null);
+});
+
+test("from right against it a body goes up before it goes on", () => {
+  const near = lean(0.3, 1.1, 0.4).vault,
+    far = lean(0.3, 1.1, 0.9).vault;
+  assert.equal(near.close, 1);
+  assert.equal(far.close, 0);
+  const along = (vault, t) =>
+    (vaultPose(vault, t).x - vault.from.x) / (vault.to.x - vault.from.x);
+  assert.ok(along(near, 0.15) < along(far, 0.15) * 0.75);
+  for (const vault of [near, far]) {
+    let last = 0;
+    for (let t = 0; t <= 1; t += 0.02) {
+      assert.ok(along(vault, t) >= last, "never backwards");
+      last = along(vault, t);
+    }
+    const end = vaultPose(vault, 1);
+    assert.ok(Math.abs(end.x - vault.to.x) < 1e-9 && end.feet === vault.to.y);
+    assert.ok(end.fold < 0.2, "and stands up again");
+  }
+});
+
+test("a jump takes hold only of what a jump goes over", () => {
+  // Higher than the hands reach from the ground: still a wall.
+  const wall = walker([box(2, 0, 0.3, 3, 1.42)]);
+  wall.legs.jump({ x: 1, z: 0 }, 3.65);
+  assert.ok(!wall.go(1.5, 3.65, 0).has("vault"));
+  assert.ok(wall.p.position.x < 1.6);
+  // Straight up, or away from it: nothing happens.
+  for (const vx of [0, -3]) {
+    const { legs, go } = walker([box(1, 0, 0.3, 3, 1.1)]);
+    legs.jump({ x: 0, z: 1 }, 0);
+    assert.ok(!go(1.2, vx, 0).has("vault"));
+  }
+  // Somebody who falls off something did not jump.
+  const ledge = walker([box(0, 0, 2, 3, 1), box(2.6, 0, 0.3, 3, 1.1)]);
+  ledge.p.position.y = EYES + 1;
+  const did = ledge.go(1.2, 3.65, 0);
+  assert.ok(did.has("air") && !did.has("vault"));
 });
 
 test("what is deep is climbed onto, what is tall stays a wall", () => {

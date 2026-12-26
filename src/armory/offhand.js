@@ -547,6 +547,7 @@ export class OffHand {
       lerp(from.limit, g.wrist ?? 0.85, k),
       w,
     );
+    target.stretch = lerp(1, g.stretch ?? 1, k * w);
     if (held?.visible) {
       held.matrix.compose(h.pa, h.qa, ONE).multiply(g.seat);
       held.matrixWorldNeedsUpdate = true;

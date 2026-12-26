@@ -247,6 +247,8 @@ test("the hand that leans keeps to the stone while the body goes over", () => {
         heading: new T.Vector3(-0.3, 0, -0.95).normalize(),
         edge: false,
         time: 0.16,
+        below: 0.7,
+        ahead: 0.6,
       },
     },
     lean = new Lean(vault, view),

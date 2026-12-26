@@ -10,7 +10,11 @@ import { clench, path } from "./gesture.js";
 const THICK = 0.021;
 /** Shares of a vault: the palm leaves the stone, the weapon has it back. */
 const OFF = 0.6,
-  HOME = 1.12;
+  HOME = 1.12,
+  /** The eyes are up again. */
+  RAISED = 0.66;
+/** How far under the middle of the view the eyes keep the hand, in radians. */
+const UNDER = 0.42;
 
 /** Flat on a slab, the fingers wide. */
 const FLAT = {
@@ -23,12 +27,12 @@ const FLAT = {
 };
 /** Over the edge of a headstone. */
 const HOOKED = {
-  index: [0.62, 0.5, 0.24],
-  middle: [0.7, 0.5, 0.24],
-  ring: [0.7, 0.5, 0.24],
-  pinky: [0.62, 0.5, 0.24],
-  thumb: [0.2, 0.3, 0.2, 0.1],
-  spread: 0.5,
+  index: [0.26, 0.42, 0.24],
+  middle: [0.3, 0.44, 0.24],
+  ring: [0.32, 0.44, 0.24],
+  pinky: [0.28, 0.46, 0.26],
+  thumb: [0.12, 0.46, 0.1, 0.06],
+  spread: 0.7,
 };
 /** On its way: open, a little raised. */
 const OPEN = {
@@ -48,8 +52,11 @@ const f = new T.Vector3(),
 
 /** One vault, as a gesture of the support hand: see offhand.js. */
 export class Lean {
-  /** `vault`: see Footwork.startVault; `view`: its two cameras. */
-  constructor(vault, view) {
+  /**
+   * `vault`: see Footwork.startVault; `view`: its two cameras; `pitch`: where
+   * the player looks, who may already have the stone before the eyes.
+   */
+  constructor(vault, view, pitch = 0) {
     const { palm, duration } = vault;
     this.vault = vault;
     this.view = view;
@@ -60,6 +67,16 @@ export class Lean {
     this.length = HOME * duration;
     /** The hand of somebody who leans on it is square to the arm. */
     this.wrist = 1.35;
+    /**
+     * Among the hands the depth of the world is drawn out (see places.js), and
+     * so is an arm that goes from one to the other.
+     */
+    this.stretch = 3.4;
+    const seen = Math.atan2(palm.below, palm.ahead);
+    this.bow = Math.max(0.1, Math.min(0.5, seen - UNDER + Math.min(0, pitch)));
+    /** Lowest just after the palm lands. */
+    const lowest = Math.min(0.8, (palm.time + 0.04) / (RAISED * duration));
+    this.sway = Math.log(0.5) / Math.log(lowest);
     this.fingers = clench(
       [0, OPEN],
       [0.7 * this.taken, OPEN],
@@ -85,9 +102,11 @@ export class Lean {
       [HOME * d, 0, 0, 0, 0, 0, 0],
     ]);
   }
-  /** The camera already goes with the body: see PlayerMovement. */
-  lean(_, out) {
-    out[0] = out[1] = out[2] = 0;
+  /** The eyes go down to the hand; the body already tips over it. */
+  lean(t, out) {
+    const k = Math.min(1, t / (RAISED * this.vault.duration));
+    out[0] = -this.bow * Math.sin(Math.PI * k ** this.sway);
+    out[1] = out[2] = 0;
     return out;
   }
   /** Knuckles, forward and lateral axes of the hand among the hands. */

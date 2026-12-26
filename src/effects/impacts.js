@@ -168,6 +168,38 @@ export class Impacts {
     if (!blade && !fragment) this.sound(hit, blow, rings);
   }
 
+  /** A palm that comes down on something: dust jumps off it, crumbs roll away. */
+  press(hold) {
+    const { effects, at } = this,
+      { smoke, chips, share } = effects,
+      { cloud, chips: [crumbs = 0, plain] = [] } = MATTERS[hold.matter],
+      { linear, hex } = rawOf(hold);
+    at.copy(hold.point).addScaledVector(hold.normal, 0.015);
+    for (let i = 0; i < 8 * share; i++) {
+      const way = between(0, Math.PI * 2),
+        speed = between(0.5, 1.7);
+      smoke.add(at, {
+        vx: Math.cos(way) * speed,
+        vy: between(0.1, 0.5),
+        vz: Math.sin(way) * speed,
+        from: 0.03,
+        to: between(0.12, 0.26),
+        life: between(0.4, 1),
+        alpha: 0.3 * Math.min(1, 0.2 + cloud),
+        tint: linear,
+        drag: 5,
+        rise: -0.1,
+        onset: 0.01,
+      });
+    }
+    for (let i = 0; i < Math.min(5, crumbs) * share; i++)
+      chips.add(at, spread(0.9), between(0.3, 1.1), spread(0.9), {
+        size: cut("plate", 0.004),
+        color: hex ?? plain,
+        flat: true,
+      });
+  }
+
   // ------------------------------------------------------------- the surface
   mark(hit, direction, { round, traits, raw, facing, skims }) {
     if (!traits.holes) return;

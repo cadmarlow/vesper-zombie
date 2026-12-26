@@ -3,14 +3,18 @@ import { FLAT, footholdAt } from "../ground.js";
 import { clamp } from "../logic.js";
 import {
   EYES,
+  RADIUS,
   STRIDE,
   TUCK,
   airtime,
   besidePit,
+  closeness,
   easeOut,
   gapAhead,
+  landing,
   moveFeet,
   tipOff,
+  tuckOver,
   vaultAhead,
   vaultPose,
   vaultTime,
@@ -28,17 +32,12 @@ const LATE = 0.13;
 const TAKEN = 0.3;
 /** What somebody who crawls still drags themselves over. */
 const DRAG = 0.24;
-/** Where a hand feels for a hold: metres further than the best, to its left. */
-const HOLDS = [
-  [0, 0.24],
-  [0, 0.12],
-  [-0.08, 0.2],
-  [0.08, 0.2],
-  [0, 0],
-  [-0.08, 0.05],
-];
-/** Share of a vault after which the palm is on the stone. */
-const PALM = 0.23;
+/** Where a hand feels for a hold, in metres to the left of the body. */
+const ASIDE = [0.2, 0.07, 0.32],
+  /** And ahead of it, if it has the choice: an arm away once it gets there. */
+  AHEAD = 0.8;
+/** Nobody bends down to what is no higher than a thigh: one strides over it. */
+const LOW = 0.6;
 const UP = new T.Vector3(0, 1, 0),
   DOWN = new T.Vector3(0, -1, 0);
 
@@ -48,8 +47,12 @@ const UP = new T.Vector3(0, 1, 0),
  * makes of it is read from there (`lag`, `fold`, `brink`).
  */
 export class Footwork {
-  constructor({ run, sound }, { bury }) {
-    Object.assign(this, { run, sound, bury });
+  /**
+   * `bury()`: the player went down a grave. `press(palm)`: a hand came down on
+   * what they go over, to push on it.
+   */
+  constructor({ run, sound }, { bury, press }) {
+    Object.assign(this, { run, sound, bury, press });
     this.way = { x: 0, z: 0 };
   }
   get ground() {
@@ -63,6 +66,7 @@ export class Footwork {
     Object.assign(this.run.player, {
       vy: 0,
       grounded: true,
+      sprung: null,
       vault: null,
       leap: null,
       lag: 0,
@@ -108,6 +112,8 @@ export class Footwork {
         return true;
       }
     }
+    /** Where the feet left from, as long as a jump lasts. */
+    p.sprung = this.feet;
     p.crouched = false;
     p.vy = RISE;
     p.grounded = false;
@@ -126,23 +132,51 @@ export class Footwork {
       ? "over"
       : null;
   }
+  /**
+   * A jump that would end against something: the hands take hold of it on the
+   * way. Never of more than what a jump from there goes over.
+   */
+  catches(vx, vz) {
+    const p = this.run.player,
+      speed = Math.hypot(vx, vz);
+    if (p.grounded || p.leap || (p.sprung ?? null) === null || speed < 0.5)
+      return false;
+    const { obstacles } = this.run.world,
+      heading = { x: vx / speed, z: vz / speed },
+      to = vaultAhead(p.position, heading, p.sprung, obstacles, this.ground);
+    if (!to) return false;
+    // High enough once it gets there: it needs no hand.
+    const t = Math.max(0, to.hold.from - RADIUS) / speed,
+      feet = this.feet + p.vy * t - (GRAVITY * t * t) / 2;
+    if (to.over <= feet + TUCK) return false;
+    this.startVault(to, speed);
+    return true;
+  }
   startVault(to, speed) {
     const p = this.run.player,
       { x, z } = p.position,
-      duration = vaultTime(to, this.feet, speed > 5),
-      palm = this.lean(to, PALM * duration);
+      from = { x, z, feet: this.feet },
+      duration = vaultTime(to, from.feet, speed > 5),
+      palm = this.lean(to);
     this.vaults++;
     p.crouched = false;
-    p.vault = {
-      from: { x, z, feet: this.feet },
+    const vault = (p.vault = {
+      from,
       to,
       time: 0,
       duration,
       palm,
+      tuck: tuckOver(to, from.feet, palm),
+      close: closeness(to),
       // The body tips over the hand that leans, else one way or the other.
       side: palm || this.vaults % 3 ? 1 : -1,
-    };
+    });
+    if (palm) {
+      const { share, below, ahead } = landing(vault, palm.point);
+      Object.assign(palm, { time: share * duration, below, ahead });
+    }
     p.grounded = false;
+    p.sprung = null;
     p.vy = 0;
     this.sound.place?.play("cloth", { gain: 0.3, echo: 0.08 });
     this.sound.place?.play("thud", {
@@ -152,10 +186,10 @@ export class Footwork {
     });
   }
   /**
-   * The support hand on the obstacle, when it is free and finds a hold. It is
-   * there after `time`, in seconds.
+   * The support hand on what the body goes over: the highest place that it
+   * finds on the real stone, or null when it is busy or finds none.
    */
-  lean({ x, z, over, length, hand }, time) {
+  lean({ x, z, over, length, hold }) {
     const { run } = this,
       { position } = run.player,
       strikes = run.world.site?.strikes;
@@ -163,22 +197,42 @@ export class Footwork {
     if (run.throwTimer > 0 || run.tonic) return null;
     const dx = (x - position.x) / length,
       dz = (z - position.z) / length,
-      from = new T.Vector3();
-    for (const [further, left] of HOLDS) {
-      const s = hand.at + further;
-      from.set(
-        position.x + dx * s + dz * left,
-        over + 0.3,
-        position.z + dz * s - dx * left,
+      origin = new T.Vector3();
+    const feel = (ahead, left) =>
+      strikes.cast(
+        origin.set(
+          position.x + dx * ahead + dz * left,
+          over + 0.25,
+          position.z + dz * ahead - dx * left,
+        ),
+        DOWN,
+        0.75,
       );
-      const hold = strikes.cast(from, DOWN, 0.6);
-      if (!hold || hold.normal.y < 0.75 || hold.t < 0.08) continue;
-      const { point, normal } = hold;
-      // Fingers ahead and outwards.
-      const heading = new T.Vector3(dx, 0, dz).applyAxisAngle(UP, 0.35);
-      return { point, normal, heading, edge: hand.thin, time };
+    const deep = Math.min(hold.depth, 0.8),
+      tries = clamp(Math.ceil(deep / 0.14), 1, 6),
+      places = Array.from(
+        { length: tries },
+        (_, i) => hold.from + (deep * (i + 0.5)) / tries,
+      ).sort((a, b) => Math.abs(a - AHEAD) - Math.abs(b - AHEAD));
+    let best = null;
+    for (const left of ASIDE) {
+      for (const ahead of places) {
+        const found = feel(ahead, left);
+        if (!found || found.t < 0.05 || found.normal.y < 0.6) continue;
+        if (found.point.y < (best?.point.y ?? this.feet + LOW) + 0.02) continue;
+        best = { ...found, ahead, left };
+        // No need to look further than the first good place.
+        if (over - found.point.y < 0.05) break;
+      }
+      if (best && over - best.point.y < 0.12) break;
     }
-    return null;
+    if (!best) return null;
+    const { point, normal, matter, name, ahead, left } = best;
+    // Fingers ahead and outwards, over the edge of what is too thin for a palm.
+    const heading = new T.Vector3(dx, 0, dz).applyAxisAngle(UP, 0.35),
+      beyond = feel(ahead + 0.09, left),
+      edge = !beyond || point.y - beyond.point.y > 0.06;
+    return { point, normal, matter, name, heading, edge };
   }
   /** Struck down over an obstacle or an open grave: beside it, not in it. */
   settle() {
@@ -191,12 +245,14 @@ export class Footwork {
   }
   updateVault(dt) {
     const p = this.run.player,
-      { vault } = p;
+      { vault } = p,
+      { palm, time } = vault;
     vault.time += dt;
+    if (palm && time < palm.time && vault.time >= palm.time) this.press?.(palm);
     const t = Math.min(1, vault.time / vault.duration),
       pose = vaultPose(vault, t);
     p.position.set(pose.x, EYES + pose.feet, pose.z);
-    p.fold = pose.fold * clamp(vault.to.over - vault.from.feet, 0.5, 1.2);
+    p.fold = pose.fold * vault.tuck;
     p.floor = pose.feet;
     if (t < 1) return;
     p.vault = null;
@@ -207,7 +263,7 @@ export class Footwork {
     const p = this.run.player;
     p.grounded = true;
     p.vy = 0;
-    p.leap = null;
+    p.sprung = p.leap = null;
     /** Read once by the view model: the weapon dips with the knees. */
     p.landed = speed;
   }
@@ -225,6 +281,7 @@ export class Footwork {
     }
     p.fold = T.MathUtils.damp(p.fold || 0, 0, 11, dt);
     if (p.leap && !p.grounded) ({ x: vx, z: vz } = p.leap);
+    if (this.catches(vx, vz)) return "vault";
     // Going up a heap costs speed, a tall step more than a slope.
     const slow = 1 / (1 + 0.85 * clamp(p.grade || 0, 0, 1.4));
     const { x, z } = p.position;
