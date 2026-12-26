@@ -3,6 +3,27 @@
 // are also published in version.json so an open game can announce them.
 export const RELEASES = [
   {
+    version: "7.0.1",
+    date: "2026-12-26",
+    title: "La main sur la pierre",
+    tagline: "Une main sur la stèle, et vous êtes de l’autre côté.",
+    art: "/art/abbey.webp",
+    highlights: [
+      "La main gauche prend appui sur ce que vous franchissez",
+      "Un saut lancé trop tôt ne vous laisse plus bloqué devant une stèle",
+    ],
+    sections: [
+      {
+        title: "Franchir",
+        items: [
+          "La main gauche lâche l’arme, se pose sur la pierre, le banc ou le lit, et pousse. L’autre garde l’arme prête.",
+          "Une main déjà prise par un rechargement, le couteau ou une grenade ne s’appuie pas : on passe quand même.",
+          "Un saut qui allait buter contre un obstacle s’y agrippe au passage. Sur les deux cartes, on reste beaucoup moins souvent coincé.",
+        ],
+      },
+    ],
+  },
+  {
     version: "7.0.0",
     date: "2026-12-25",
     title: "La terre s’ouvre",

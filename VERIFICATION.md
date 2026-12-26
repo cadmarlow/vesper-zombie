@@ -2,6 +2,37 @@
 
 Les rapports et captures mentionnés dans l’historique sont des fichiers de travail locaux, exclus de Git. Les scripts conservés dans `scripts/` permettent de générer de nouveaux rapports dans `artifacts/`.
 
+## Version 7.0.1 — La main sur la pierre
+
+Vérifié le 26 décembre 2026 sous Node.js 24, dans un conteneur Linux sans carte graphique.
+
+- 356 tests unitaires et réseau réussis, imports, formatage et compilation de production.
+- Sauts lancés trop tôt vers les obstacles des deux cartes. À l’Abbaye, 226 essais sur 3 226 laissaient le joueur bloqué devant l’obstacle ; il en reste 13. Au Pavillon 13, on passe de 118 à 42 sur 3 988. Les cas suivis un par un sont des murs.
+- Main visible à l’écran pendant au moins cinq images : dans tous les franchissements mesurés, y compris collé à l’obstacle, où elle manquait auparavant une fois sur deux à l’Abbaye.
+- Recherche de l’appui : 0,2 ms en médiane à l’Abbaye et 0,4 ms au Pavillon 13 sur cette machine, 1,1 ms au plus dans 95 % des cas. Sur 2 383 franchissements, elle donne le même point que la recherche exhaustive.
+- Images regardées en WebGL, avec un rendu logiciel : les six armes tenues d’une main, stèles, bancs, gravats, chariot, matelas et chaises, et le format d’un téléphone.
+- Le geste joué par les vraies règles sur un banc d’essai WebGPU, avec une stèle et un pistolet : la paume tombe sur la pierre et y reste, sans erreur de compilation ni de rendu.
+- 26 audits du navigateur réussis sur la même compilation : les 23 cités pour la 7.0.0, dont les 80 vagues, plus `updates-check`, `smoke` et `input-check`. Même réglage que pour la 7.0.0 (`VESPER_GL=1 VESPER_BLIND=1`) : ils valident les règles, les commandes et les ressources, pas l’image.
+- `release-check` et `thermal-check`, qui échouaient pour la 7.0.0, passent sur une machine environ deux fois plus rapide. Comme rien n’est dessiné, `thermal-check` saute sa comparaison d’images.
+
+Non vérifié : une partie entière en WebGPU, la fluidité sur une vraie carte graphique, WebKit, un téléphone physique.
+
+## Version 7.0.0 — La terre s’ouvre
+
+Vérifié le 25 décembre 2026 sous Node.js 24, dans un conteneur Linux sans carte graphique, puis sur le site public avec le vrai relais.
+
+- 344 tests unitaires et réseau réussis, imports, formatage et compilation de production. La CI de GitHub est passée sur `main`.
+- `waves-check` : 80 vagues terminées à l’Abbaye, sans apparition invalide ni vague bloquée.
+- `coop-check` (35 contrôles), `coop-ward-check` (18) et `foundation-check` (20) jouent des parties à plusieurs navigateurs : pause de chacun, reprise de la partie par un coéquipier, achats, relance.
+- `ward-check` joue toute la mission du Pavillon 13. `tonic-check` (129), `supplies-check` (39), `armory-check` (51), `feel-check` (26), `touch-native-check` (38), `pacing-check` (22), `stability-check` (18), `graphics-lifecycle-check` (33), `blood-check` (39), `reliquary-check` (10), `assault-check` (11), `locomotion-check`, `crawler-check`, `zombie-check`, `remaster-check` et `menu-check` passent aussi.
+- Ces suites ont tourné avec le repli WebGL et des appels de dessin neutralisés (`VESPER_GL=1 VESPER_BLIND=1`) : elles valident les règles, les commandes et les ressources, pas l’image.
+- Images regardées en WebGL, avec un rendu logiciel. Les nouveaux matériaux WebGPU ont été compilés sans erreur dans un banc d’essai ; le sérum et la terre sur l’objectif y ont aussi été regardés.
+- Après la mise en ligne, sur le site public : une partie à deux à l’Abbaye, une au Pavillon 13 et les commandes d’un téléphone émulé.
+
+Deux suites échouent dans ce conteneur. `release-check` attend l’affichage de la partie en moins de 30 secondes : il en faut 52 ici avec un rendu logiciel, et 48 pour la 6.3.1. `thermal-check` demande 30 images par seconde, que cette machine ne tient pas ; la 6.3.1 n’a pas été mesurée.
+
+Non vérifié pour cette version : une partie entière en WebGPU, la fluidité sur une vraie carte graphique, WebKit, un téléphone physique. Les nouveaux sons ont été contrôlés par leurs mesures, sans être écoutés.
+
 ## Version 6.3.0 — Personne ne reste derrière
 
 Vérifié le 24 décembre 2026 sous Node.js 24, dans un conteneur Linux sans carte graphique.

@@ -87,7 +87,15 @@ test("the kits for phones hold every prop, with fewer triangles", () => {
     return props;
   };
   const sum = (list) => list.reduce((n, part) => n + part.triangles, 0);
-  for (const kit of ["abbey", "yard", "machines", "ward", "annex"]) {
+  for (const kit of [
+    "abbey",
+    "yard",
+    "machines",
+    "remains",
+    "relief",
+    "ward",
+    "annex",
+  ]) {
     const full = count(kit),
       mobile = count(kit + "-mobile");
     assert.deepEqual([...mobile.keys()], [...full.keys()], kit);

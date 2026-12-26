@@ -13,7 +13,7 @@ Les sauvegardes locales des versions précédentes restent lisibles. Seuls les r
 
 Ces règles valent sur les deux cartes.
 
-- On monte à pied sur ce qu’un genou peut lever : tombes fermées, dalles, tas de terre, marches, gravats. **Maj** fait passer par-dessus ce qui est plus haut (stèle, banc, charrette, lit). Rien ne se franchit au-delà de 1,36 m.
+- On monte à pied sur ce qu’un genou peut lever : tombes fermées, dalles, tas de terre, marches, gravats. **Maj** fait passer par-dessus ce qui est plus haut (stèle, banc, charrette, lit), une main posée dessus si elle est libre. Un saut lancé un peu trop tôt s’y agrippe au passage. Rien ne se franchit au-delà de 1,36 m.
 - Une tombe ouverte se saute. En marchant, on vacille un instant au bord avant de tomber : reculez. Au fond, personne ne remonte. En solo, la partie est perdue ; en coopération, la terre rend le joueur au bord du trou, à terre, et un coéquipier peut le relever.
 - Les **postes de secours**, des armoires blanches à croix rouge, vendent une dose de sérum : 500 essences à l’Abbaye (trois postes), 300 au Pavillon 13 (deux postes). Elle rend toute la santé en deux secondes et demie et réduit les coups d’un tiers pendant 20 secondes. L’injection dure 3,2 secondes, les deux mains prises ; un coup reçu ne l’arrête pas, une mise à terre la rembourse si l’aiguille n’a rien donné.
 
@@ -76,7 +76,7 @@ Pour jouer à la manette, connectez-la au Mac, lancez une partie puis appuyez su
 
 Les réglages et records sont enregistrés dans le navigateur. Chaque joueur a ses armes, atouts et essences. L’équipe partage les portes, le courant, le Reliquaire et l’extraction. Un joueur éliminé revient à la vague suivante. La partie se termine si toute l’équipe tombe.
 
-En coopération, la pause n’appartient qu’à celui qui l’ouvre : les autres continuent, et le jeu ne s’arrête que lorsque toute l’équipe est en pause. La horde oublie en trois secondes un joueur resté derrière son menu. S’il ne reste que lui debout, elle revient au bout de 25 secondes, et la partie est perdue 90 secondes plus tard sans personne aux commandes.
+En coopération, la pause n’appartient qu’à celui qui l’ouvre : les autres continuent, et le jeu ne s’arrête que lorsque toute l’équipe est en pause. La horde oublie en trois secondes un joueur resté derrière son menu. S’il ne reste que lui debout, elle revient au bout de 25 secondes, et la partie est perdue après 90 secondes sans personne aux commandes.
 
 ## Version 5.4 — Ateliers et Rituels
 
@@ -107,7 +107,7 @@ npm run verify
 npm run verify:full
 ```
 
-`verify` vérifie formatage, imports et dépendances, tests unitaires/réseau, build de production, menu, combat, assauts et intentions des zombies, tactile Chrome/WebKit, coopération, relances et 60 vagues simulées. `verify:full` ajoute les suites de sensations, livraison, parcours navigateur, mémoire graphique, zombies et locomotion, rendu et sang. Les mesures GPU s’exécutent successivement. Ces commandes ferment leurs propres serveurs et n’utilisent pas une partie déjà ouverte.
+`verify` vérifie formatage, imports et dépendances, tests unitaires/réseau, build de production, menu, combat, assauts et intentions des zombies, tactile Chrome/WebKit, coopération, relances et 80 vagues simulées. `verify:full` ajoute les suites de sensations, livraison, parcours navigateur, mémoire graphique, zombies et locomotion, rendu et sang. Les mesures GPU s’exécutent successivement. Ces commandes ferment leurs propres serveurs et n’utilisent pas une partie déjà ouverte.
 
 Commandes rapides : `npm test`, `npm run lint`, `npm run format`. Les scripts `test:*` permettent de cibler un audit sur un serveur déjà lancé ; définir `VESPER_URL` vers le build et, au besoin, `VESPER_RELAY` vers un relais de test. `CHROME_PATH` permet de choisir Chrome. Sur Linux, installer aussi les bibliothèques système avec `npx playwright install --with-deps chromium webkit`.
 
@@ -115,7 +115,7 @@ Commandes rapides : `npm test`, `npm run lint`, `npm run format`. Les scripts `t
 
 `npm run test:input` vérifie la molette et le changement d’arme dans une vraie partie Chrome sur le dernier build de `dist/`, avec un serveur temporaire si `VESPER_URL` n’est pas défini. Il couvre les petites impulsions, le défilement horizontal, l’inertie, les gestes précis et les crans en lignes/pages, en marchant et en courant. Il couvre aussi les sticks, les gâchettes et les boutons d’une manette simulée, avec une reprise sans capture de la souris.
 
-`npm run test:supplies` vérifie les nouveaux objets, leurs effets, leur expiration et la stabilité des ressources avec 24 bonus simultanés. Pour examiner les onze objets et machines sans attendre une partie, ouvrir `http://localhost:5180/scripts/supplies/lab.html` avec le serveur de développement : rotation, zoom, éclairage d’atelier/nuit et activation du courant. `npm run test:tonics` vérifie les quatre boissons et les six armes sur Chrome ordinateur/mobile et WebKit mobile : prises des mains, contact avec la bouche, effet à la gorgée, retour de l’arme, commandes et interruptions. `npm run supplies:build` reconstruit les ressources avec Blender ; `-- --reuse` réutilise les fichiers de travail déjà cuits.
+`npm run test:supplies` vérifie les nouveaux objets, leurs effets, leur expiration et la stabilité des ressources avec 24 bonus simultanés. Pour examiner les quatre bouteilles d’atout sans attendre une partie, ouvrir `http://localhost:5180/scripts/supplies/lab.html` avec le serveur de développement : rotation, zoom, éclairage d’atelier ou de nuit. `npm run test:tonics` vérifie les quatre boissons et les six armes sur Chrome ordinateur/mobile et WebKit mobile : prises des mains, contact avec la bouche, effet à la gorgée, retour de l’arme, commandes et interruptions. `npm run supplies:build` reconstruit les ressources avec Blender ; `-- --reuse` réutilise les fichiers de travail déjà cuits.
 
 La CI utilise `npm run verify -- menu-check waves-check` : formatage, architecture, tests unitaires et réseau, build, menus et vagues simulées. Les essais de commandes en temps réel, de coopération dans le navigateur et de rendu nécessitent une machine graphique ; exécuter `npm run verify` sur cette machine avant une livraison. Les rapports et captures sont produits dans `artifacts/`, exclu de Git. Les résultats et limites des vérifications sont consignés dans [VERIFICATION.md](VERIFICATION.md).
 

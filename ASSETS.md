@@ -1,10 +1,26 @@
 # NÉCROSE — Asset provenance
 
-## Version 7.0.0 — Caméra embarquée
+## Version 7.0.0 — La terre s’ouvre
+
+What this version adds. All of it is original and made offline by scripts of this repository; no external model, picture or recording was added.
+
+**Graves and ossuary.** The kit `remains` (`scripts/decor/remains/`) holds the open graves (`pits.py`) and the walls of bones (`charnel.py`). A skull of these walls takes both its shape and its picture from one sculpt written as distance fields (`scripts/surfaces/relics.mjs`, `sculpt.mjs`). The surfaces `ossuary` and `skulls` are drawn from it; only their dust and their damp come from the CC0 Poly Haven plaster and concrete scans credited below.
+
+**What the dead let go of, first-aid posts.** The kit `relief` (`scripts/decor/relief/`): a medical case, a can of rounds, two ampoules in their cradle, a skull with a crown of nails (`bounty.py`), and the cabinet that sells the serum, with its wheel of syringes (`infirmary.py`). They replace the former pickups of the `machines` kit.
+
+**Syringe.** `public/models/armory/syringe.glb` is modelled in `scripts/armory/blender/weapon_syringe.py` and exported by `scripts/armory/build-gear.mjs`. Its liquid is shader code (`src/armory/dose.js`, `src/gpu/dose.js`). The gesture is an original animation track in `src/armory/syringe.js`, on the arms credited below.
+
+**Holes.** `public/textures/decals/holes-*` holds what each kind of round leaves in each material: colour, normal and depth, roughness. It is procedural, drawn by `scripts/surfaces/decals/holes.mjs` and `rounds.mjs`.
+
+**Sounds.** Added to `public/audio/place/` and synthesised like the others: `crumble`, `patter`, `ricochet`, `hit-bone` (rounds), `burst`, `bury` (graves), `cloth`, `drag` (a body that jumps, lands or crawls), `rise`, `hover`, `gather` (objects in the air), `unclip`, `uncap`, `prick`, `plunge` (syringe).
+
+**Shapes.** `src/content/decor/shapes.js` is measured on the triangles of the kits by `scripts/decor/shapes.mjs`: the volumes a body bumps into and the heights feet walk on.
+
+### Caméra embarquée
 
 Both maps, the infected, the hands and the weapons are rebuilt. Everything below is made offline by scripts of this repository; nothing is generated at runtime and the game calls no external service. No Call of Duty asset, map, logo or audio sample is included.
 
-**Decor.** `public/models/decor/` holds the kits `abbey`, `annex`, `ward`, `yard` and `machines` (masonry, furniture, medical and industrial equipment, corpses under sheets, graves, the coin-fed dispensers and what the dead drop). They are original models written as Blender scripts in `scripts/decor/<kit>/`, with cloth and ropes simulated offline and grime baked into vertex colours. No external model was used. The `-mobile` files are lighter versions of the same kits for phones, computed by `scripts/decor/lighten.mjs`.
+**Decor.** `public/models/decor/` holds the kits `abbey`, `annex`, `ward`, `yard` and `machines` (masonry, furniture, medical and industrial equipment, corpses under sheets, graves, the coin-fed dispensers). They are original models written as Blender scripts in `scripts/decor/<kit>/`, with cloth and ropes simulated offline and grime baked into vertex colours. No external model was used. The `-mobile` files are lighter versions of the same kits for phones, computed by `scripts/decor/lighten.mjs`.
 
 **Surfaces.** The sets listed in `scripts/surfaces/sets/` (tiles, peeling paint, formwork, masonry, cobbles, lime render, mud, stacked bones, winding sheets…) are modelled from height fields by `scripts/surfaces/build.mjs`. Part of their fine detail is taken from the CC0 Poly Haven scans credited below. The atlas of marks (blood, rust, soot, bullet holes, handwriting) in `public/textures/decals/` is procedural and original.
 

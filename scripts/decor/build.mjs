@@ -1,6 +1,6 @@
 // Builds a decor kit: models it in Blender (scripts/decor/<kit>/kit.py on top
 // of forge.py), then quantizes and compresses the result.
-//   node scripts/decor/build.mjs <ward|abbey> [--only a,b] [--sheet dir]
+//   node scripts/decor/build.mjs <kit> [--only a,b] [--sheet dir]
 // Outputs public/models/decor/<kit>.glb, its version for phones (lighten.mjs)
 // and src/content/decor/<kit>.js, the list of props with their triangles and
 // bounds (used for collisions).
